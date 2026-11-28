@@ -832,4 +832,12 @@ function_typed_value` in both halves), and I had not checked that row. Checked s
   `keyed.rs`, `("class-as-value-reassigned", "main") => (None, Some(1))`: `C` is assigned twice, so the ceiling counts it with
   `OBJECTS` off, as `member-two-sources`. Accepted (test-only, needed).
 
+**Step 7 built, `9217ba0` and `7cbcab9`** ([`engine/11-tc4.md`](../../../languages/typescript/engine/11-tc4.md), "TC4 step 7 as
+built"): as corrected; the nine rows answer as written, `class-as-value-called` moved by a digest only (a key keeps a class, as
+Python's does: accepted). The samples did not move. **Step 7-fix, decided (reviewer, 2026-11-28)**: a place declared as data keeps a
+class as it keeps a function (D69). `eval::as_data_typed` and `key::data_typed_slot` filter by one list written twice, and step 7
+updated only the second. The fix makes the list one function, `One::kept_by_data` in `value.rs`, an exhaustive `match` with no `_`
+arm (a variant added later does not compile until it is decided there), used by both: `Fn`, `Closure`, `Anon`, `AnonArrow`,
+`AnonFunction`, `Object`, `Class` true; `Undefined` false. Row `class-as-value-data-typed`. No other change.
+
 Next: [`09-tc5-instances.md`](09-tc5-instances.md)
