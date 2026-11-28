@@ -859,7 +859,7 @@ how many contexts there are, so it can gain cost alone. **8b is not built (D71, 
 `TaskDetailPanel` from `Dashboard`: of 21 open sites, 5 resolve, 10 are known anonymous functions (TC7), 6 stay open.
 
 **Step 8-2a, decided (reviewer, 2026-11-28): see what a function's keys hold.** The compiler's sample doubled its contexts with
-`OBJECTS` (9,360 → 19,853, 334 cut at the cap; `engine/11-tc4.md`, "TC4 step 8-2"), and `checkTypeRelatedTo` (133) and
+`OBJECTS` (10,822 at step 0a, before `OBJECTS`, with 111 cut → 19,853 with 334 cut; `engine/11-tc4.md`, "TC4 step 8-2"), and `checkTypeRelatedTo` (133) and
 `checkTypeAssignableTo` (94) are new in the tail. The graph names a context by its digest only. 8-2a, test code only: `Keys::json_of`
 (the JSON of a key's `CanonKey`, the form its digest is made from), `TypeScript::key_json`, and `TS_MEASURE_KEYS_OF=<qname>[,…]` in
 `measure_contexts`, which prints each named function's distinct keys among the contexts walked. Then the cause is read and the fix
