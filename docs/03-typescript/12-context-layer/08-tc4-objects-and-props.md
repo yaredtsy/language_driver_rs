@@ -928,4 +928,7 @@ cost`, release, depth 1), then step 9.
 (under 2x), peak 1.03x–1.44x, over the +25% line on the compiler (1.44x) and vscode (1.28x); a measure, not a gate (D62, D66). Next:
 step 9, the README's rule for every phase.
 
+**TC4 is closed (reviewer, 2026-11-28)**: the README's rule holds point by point (`engine/11-tc4.md`, "TC4 closed"), with point 8
+read through D69 and D72, which apply to every layer by decision. No tag (D64). Next: TC5.
+
 Next: [`09-tc5-instances.md`](09-tc5-instances.md)
