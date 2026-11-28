@@ -1,0 +1,18 @@
+== main
+-- off
+main
+  run
+  run
+edges:
+main | run | call run
+main | run | call run
+run | cb | unresolved function_typed_value
+-- on
+main
+  run
+  run
+edges:
+main | run | call run @6eee0fda
+main | run | call run
+run | cb | unresolved function_typed_value
+run @6eee0fda | cb | unresolved function_typed_value

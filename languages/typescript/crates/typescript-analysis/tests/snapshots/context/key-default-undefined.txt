@@ -1,0 +1,28 @@
+== main
+-- off
+main
+  d
+    fallback [Passed]
+  d
+    fallback [Passed]
+edges:
+d | fallback | pass fallback
+d | cb | unresolved function_typed_value
+main | d | call d
+main | d | call d
+-- on
+main
+  d
+    fallback [Passed]
+    fallback
+  d
+    fallback [Passed]
+    fallback
+edges:
+d | fallback | pass fallback
+d | cb | call fallback
+d | cb | unresolved function_typed_value
+d @600f3651 | fallback | pass fallback
+d @600f3651 | cb | call fallback
+main | d | call d @600f3651
+main | d | call d
