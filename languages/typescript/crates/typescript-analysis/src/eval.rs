@@ -677,24 +677,18 @@ fn passed(world: &dyn World, env: &Env, index: u32, vars: Vars) -> Value {
 }
 
 /// What a place declared as data keeps of a value (D69, `08-tc4` §10, step 4e: a value before a type): its functions (`Fn`, `Closure`, `Anon`, `AnonArrow`,
-/// `AnonFunction`) as they are and its objects **opened** (`objects_opened`), the whole closed; `Value::data()` when it holds none of these. The type says only
+/// `AnonFunction`) and its classes (`Class`) as they are and its objects **opened** (`objects_opened`), the whole closed (`One::kept_by_data`); `Value::data()` when it holds none of these. The type says only
 /// that what is unknown is data, so a function that reached the place through a cast is still the function.
 ///
 /// The objects are opened because the trust rule (`as_read`, `trust`) never followed a data-typed place: a write through it (`s.k = f`) would not be seen, so
 /// no member of an object it holds can be trusted. `Undefined` is dropped: a data-typed place that was not given a value is data.
 pub(crate) fn as_data_typed(world: &dyn World, value: &Value) -> Value {
     let kept = Value::of(
-        value.known().iter().copied().filter(|one| {
-            matches!(
-                one,
-                One::Fn(_)
-                    | One::Closure(..)
-                    | One::Anon(..)
-                    | One::AnonArrow
-                    | One::AnonFunction
-                    | One::Object(_)
-            )
-        }),
+        value
+            .known()
+            .iter()
+            .copied()
+            .filter(|one| one.kept_by_data()),
         false,
     );
     objects_opened(world, kept)

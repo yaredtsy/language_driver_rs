@@ -67,6 +67,24 @@ pub(crate) enum One {
     Class(DefId),
 }
 
+impl One {
+    /// What a place declared as data still keeps of a value (D69, `08-tc4` §10, steps 4e and 7-fix): what can run (a function, a class) and an object;
+    /// not `Undefined`. The one list for `eval::as_data_typed` and `key::data_typed_slot`: a `match` with no `_` arm, so a variant added later does not
+    /// compile until it is decided here.
+    pub(crate) fn kept_by_data(self) -> bool {
+        match self {
+            One::Fn(_)
+            | One::Closure(..)
+            | One::Anon(..)
+            | One::AnonArrow
+            | One::AnonFunction
+            | One::Object(_)
+            | One::Class(_) => true,
+            One::Undefined => false,
+        }
+    }
+}
+
 /// What can be at a place. `unknown` (nothing known: ask the engine), `data` (nothing callable, and the layer knows it), `wide` (too much to list: no
 /// member, open, and every join with it is it), or a set of members, open when something unknown can be there too.
 ///

@@ -97,22 +97,15 @@ fn admits(param: &Param) -> bool {
 }
 
 /// What a slot of a parameter that is not capable keeps of its argument (D69): the functions (`Fn`, `Closure`, `Anon`, `AnonArrow`, `AnonFunction`), the
-/// classes (`Class`) and the objects (`Object`), **closed**; unknown when it holds none of these. `Undefined` goes too (a data-typed parameter that was not passed is data, not
+/// classes (`Class`) and the objects (`Object`), **closed** (`One::kept_by_data`); unknown when it holds none of these. `Undefined` goes too (a data-typed parameter that was not passed is data, not
 /// "nothing was passed"). Unknown, not data, so a caller that passes data has the key and the digest it had before this rule, and two callers of data share a
 /// context.
 fn data_typed_slot(value: &Value) -> Value {
-    let kept = value.known().iter().copied().filter(|one| {
-        matches!(
-            one,
-            One::Fn(_)
-                | One::Closure(..)
-                | One::Anon(..)
-                | One::AnonArrow
-                | One::AnonFunction
-                | One::Object(_)
-                | One::Class(_)
-        )
-    });
+    let kept = value
+        .known()
+        .iter()
+        .copied()
+        .filter(|one| one.kept_by_data());
     let kept = Value::of(kept, false);
     if kept.known().is_empty() {
         Value::unknown()
