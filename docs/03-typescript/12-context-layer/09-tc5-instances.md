@@ -40,7 +40,8 @@ Patterns C1–C6 of [02](02-patterns.md); line f of the tour; the scenario `two-
 
 ## 3. Values
 
-`One::Instance { class, exact }`: an object of this class. No fields (TC8), no identity.
+`One::Instance(class)`: an object of this class. No fields (TC8), no identity. (Corrected at §9 row 1: there is no `exact` flag. The
+paragraph below is kept for the two sources; its last sentences about the flag are superseded.)
 
 It has two sources, and they are not equally strong:
 
@@ -133,8 +134,8 @@ method) · `instance-static-class` · `instance-declared-wider` · `instance-eit
 `instance-this-dispatch` · `instance-this-in-constructor` · `instance-this-in-arrow-def` · `instance-this-not-relevant` (one context) ·
 `instance-literal-this` · `instance-class-value` (`new C()` with `C` a parameter, then a method) · `instance-javascript` ·
 `instance-entry` (asked at `emit`: today's tree).
-Added by the review: `instance-exact-and-static` (`emit(new Json())` and `emit(this.json)`: two keys, the same edges today, and the flag in
-both digests).
+Added by the review: `instance-exact-and-static` (`emit(new Json())` and `emit(this.json)`). **Corrected at §9 row 1: one key, one
+context** (Python's `Fp::Opaque`). `instance-external-base`: the engine's answer stays, counted (§9 row 4).
 
 | Test | |
 |---|---|
@@ -147,6 +148,8 @@ both digests).
 
 ## 8. Steps
 
+As first planned; **superseded by §9's table** ("The steps, as they will be built").
+
 | # | Do | Proof |
 |---|---|---|
 | 1 | `sem`: `New`, the static class, `Sem::member` | table snapshots; unit tests of `member` on the `extends` fixtures that exist |
@@ -157,5 +160,64 @@ both digests).
 | 6 | the four projects | `ENGINE.md` |
 | 7 | (mine) `policy.md`, `ENGINE.md` | reviewed |
 | 8 | the layer on by default (D64): `Options::new` gives `Precision::Precise`; what asks for the default options moves (the CLI without a precision, a driver's request), what names its precision does not (the context table's two halves, the scenarios' default trees); the tag notes say the default trees changed | the list of what moved, each read; then the first tag that carries the layer (the owner's) |
+
+## 9. Checked against the code (reviewer, 2026-11-28, at `f7fb98d`, after TC4)
+
+Read against `value.rs`, `eval.rs` (`member`, `for_key`, `reaches_a_call`), `key.rs` (`KeyData`, `bind`, `CanonKey`), `walk.rs`
+(`resolve_from_env`, `members`, `keyed`, `construction`), `sem/flow.rs` (`site`, `expr_of`, `written_identifiers`, `this_uses`),
+`relevance.rs`, `needs.rs`, `caps.rs`, and Python's `interp/key.rs`, `member.rs`, `value.rs`. The engine's answers below were probed
+with `typescript-cli calls … --precise` built at HEAD, on a scratch file holding each row of §1.
+
+**What holds.**
+
+- `Caps::INSTANCES` (16) exists and nothing reads it.
+- `One::Class` (TC4 step 7) is a value, and `walk::members` constructs it at a `new` and a JSX tag: an instance is one step from there.
+- What the engine answers today: an interface method (`w.write()`, `w: Writer`) is `function_typed_value`, origin "a parameter" (D43);
+  an abstract `this.step()` is `function_typed_value`, origin "this"; `const w: Writer = new JsonWriter(); w.write()` is
+  `function_typed_value`; a class-typed receiver is the declared class's method (`w: Base` → `Base.write`), an inherited one the
+  base's (`CsvWriter` → `Base.write`); a `declare class` method is a `Call` to its signature (a leaf); `emitI(this.json)` resolves
+  nothing inside `emitI`.
+- So **the open cases need no new path.** TC4 step 5's open-entry path (`resolve_from_env`, first branch) already evaluates a member
+  callee and draws each function the value holds. Once `member()` of an `Instance(C)` is `C`'s method, the interface, the abstract
+  method, the untyped `.js` parameter and `const w: Writer` all resolve through it. Only the **class-typed** receiver, where the engine
+  named a def, needs a new rule: the replacement of §4.
+- TC4 step 5 already writes a class-typed member callee as `OneOf([Def(the engine's method), Member(r, m)])` when `r` reads a name
+  (`sem/flow.rs` `site`), which the add-beside path reads. A receiver that is not a name (`new Upload().run()`) is not kept there: row 3.
+- `CanonKey` grows by fields that are skipped when empty (`captured`): a `this` skipped when unknown keeps every digest.
+
+**What changes** (each decided here; none is the owner's):
+
+| # | The plan said | The code (or Python) says | So |
+|---|---|---|---|
+| 1 | §3: `Instance { class, exact }`; the two sources are different values and keys "from the first day"; "Python keeps the same two apart (`OriginKey::is_built_here`)" | Python keeps them apart **only inside the walk that built the object**, for the edge's `Basis`. Its key writes both as `Fp::Opaque(class)` (`interp/key.rs`: "the digest would only differ"), and an object rebuilt from a key is `OriginKey::Entry`, never built here | **`One::Instance(DefId)`, no flag.** `emit(new Json())` and `emit(this.json)` give one key. "Built here" is a fact of the walk (a `New` in the same body), read when core's `Target` carries a basis; since the key never holds it, no digest moves then. Row `instance-exact-and-static` shows **one** context |
+| 2 | §2: `Expr::New(site)`, the class the site's engine answer constructs | TC4 made a class a value: `expr_of` writes `Expr::Class` for a class name, and a `Class` held by a parameter is constructed | **`Expr::New(Box<Expr>)`**: the `new`'s callee expression. Each `Class(C)` of its value gives `Instance(C)`; anything else in it (a function, unknown, open) leaves the value open. One rule for `new JsonWriter()` and for `new C()` with `C` a parameter (`instance-class-value`). A library class is unknown |
+| 3 | §2: the static class "for each argument and each receiver" | the table is read once per program and is plain data; `eval` has no engine (§15.4) | read **into the table**: `Arg::class: Option<DefId>`, and for a call whose callee is a property access, `SiteFlow::receiver: Option<Expr>` (the access's object, as `expr_of` writes it: `new Upload().run()` has no name there, so the `OneOf` of TC4 step 5 does not keep it) and `SiteFlow::receiver_class: Option<DefId>`; a class is asked only where the `Expr` is not already a value (not a def, an anonymous function, a class, data, `undefined`, an object, a `new`). `eval` does not read them; `key::bind` uses `Arg::class` where the argument's value has no known member (D69: a value before a type). **[measure]** the table's read time on the compiler, step 1 |
+| 4 | §4: dispatch as one loop over `eval(r)` | two paths exist (the open entry, the add-beside of D59); a member's value does not keep its receiver | (a) `member()` of `Instance(C)` asks `World::member(C, m)`: a def with a body is `Fn(def)` (bare: what the method of a nested class captures is unknown, which is sound); a signature or nothing is unknown; a library method is unknown and counted `instance_member_external` (a value never holds a library function, so no `External` target comes from a value; the engine's open answer stays). (b) **the replacement**, the one new rule, where the engine named defs and no open entry: the site has a `receiver` `r` and its callee's name `m`, the layer knows `INSTANCES`, `eval(r)` is closed and not empty, and every member is an `Instance(C)` whose `World::member(C, m)` is a def that is one of the engine's defs or overrides one (`C` is that def's class or below it: `World::bases`). Then the targets are those defs alone, counted `instance_dispatch_replaced`. Otherwise today's rule. (c) `members()`: an `Instance` called as a function leaves the value open |
+| 5 | §5: `Key.this` | `KeyData` has `params` and `captured` | `KeyData::this: Value`; `CanonKey::this` skipped when unknown, so every digest stays, and a pin with a `this` is added last. Set **per target**: a call at a site with a `receiver` `r` gets the members of `eval(r)` that lead to it (`Instance(C)` whose `member(C, m)` is the target, `Object` whose `m` holds it), open if `eval(r)` is; with no value, the receiver's static class; a construction gets `{Instance(C)}`; a `super(…)` the caller's own `this` (`FlowKind::Super`); anything else unknown |
+| 6 | §5: "`this` is a member of `needs`" | `needs` and capture lists are lists of `VarId` | the `this` of def `d` is the variable `VarId { def: d, at: u32::MAX }` (`VarId::this_of`: no name starts there), written `CanonVar { name: "this", nth: 0 }` (no variable can be named `this`). TC3's needs, captures and relevance then carry it with no path of their own. `Expr::This(d)`: `d` is the nearest def around the `this` that has a `this` of its own (a function, a method, an accessor, a constructor, and a class property whose initializer is an arrow: its `this` is the instance). An anonymous `function () {}` has its own and is not a def: `Unknown` |
+| 7 | §5: `this` relevant by TC2 §8's rule | `World::relevant` is one `bool` per parameter, empty for a def with none | it returns `Relevant { params, this }`; `this` is marked as a parameter is, from the atoms `Expr::This(own def)` |
+| 8 | §5's note: a parameter property's write | `written_identifiers` takes every write-access `Identifier`, so `this._x = …`'s `_x` | as the note says, at step 4 |
+| 9 | (not said) | `for_key`, `reaches_a_call`, `kept_by_data`, `member_order`, `canon` and the trust rule match `One` with no `_` arm | `Instance`: kept by data; reaches a call (it has methods); never opened by the trust rule (it has no members to write before TC8); `Canon::Instance(StableDef)` last; ordered with `Class` |
+| 10 | the README's point 8 | no off file for `INSTANCES` | `instances-off.txt` blessed first, before any code reads the bit |
+| 11 | §8 step 1 | the rule since TC4 (handoffs 15, 16): the design is probed by the coder, not by a reviewer's patch | each step's first commit blesses its rows with today's code; the second makes the change and stops if anything else moves |
+| 12 | (not said) | a project class passed through generic code (vscode's `this._register(new Emitter())`) puts an `Instance` in a relevant slot, so each class splits a context although no method is called on it there | **[measure]** at step 2, on V-NOC, the private codebase and the compiler: contexts, and the top three functions by contexts. If a helper splits by class for nothing, the remedy (relevance by kind: a slot is relevant for an instance only when a member call reaches it) is decided then, not before |
+
+**The steps, as they will be built:**
+
+| # | Do | Proof |
+|---|---|---|
+| 1 | 1a: the rows of steps 2–4 blessed with today's code, and `instances-off.txt`. 1b: `sem`: `Sem::member`, `Sem::bases` (through `World`); the table: `Expr::New`, `Expr::This`, `Arg::class`, `SiteFlow::receiver`, `SiteFlow::receiver_class`, `FlowKind::Super`; `eval` gives `New` and `This` unknown | table snapshots (`tour.flow.txt`); unit tests of `member` and `bases` on the `extends` fixtures; no graph moves; the table's read time on the compiler |
+| 2 | `One::Instance`; `eval` of `New`; `member()` of an instance; the static class in `bind`; `INSTANCES` in `Caps::BUILT` | `instance-interface`, `-static-class`, `-declared-wider`, `-javascript`, `-either`, `-class-value`, `-entry`, `-exact-and-static`, `-external-base`, `-signature-only`; row 12 measured |
+| 3 | the replacement (row 4 b); the replaced-edge test (the allowance by site accepts a site only where each removed edge has an override among the new targets) | `instance-base-class`, `-inherited`, `-two-callers` |
+| 4 | `this`: 4a `KeyData::this`, a method call's `this`, the receiver's static class, relevance, the pins; 4b a constructor's `this` (`new`, `super`), `this` captured by a nested def, an object literal's `this`, the parameter property's write | `instance-this-*`, `instance-literal-this` |
+| 5 | the precise tree of `two-callers` | the scenario passes |
+| 6 | the four projects | `engine/12-tc5.md` |
+| 7 | (mine) `policy.md`, `ENGINE.md` | reviewed |
+| 8 | the layer on by default (§8 row 8) | as §8 says |
+
+**`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
+built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
+`Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
+bound to that object. So Python's tree is §6's. The commit that writes the file says TypeScript wrote it, from these rules.
 
 Next: [`10-tc6-return-values.md`](10-tc6-return-values.md)
