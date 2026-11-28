@@ -1059,7 +1059,11 @@ fn object_opened_by_method_is_counted() {
         } else {
             assert_eq!(on, None, "{id}");
         }
-        assert_eq!(said(Caps::BUILT - Caps::OBJECTS), None, "{id} off");
+        assert_eq!(
+            said(Caps::BUILT - Caps::OBJECTS - Caps::INSTANCES),
+            None,
+            "{id} off"
+        );
     }
 }
 
@@ -1076,7 +1080,7 @@ fn the_memos_are_kept_per_bit() {
             "main",
         ),
     ];
-    let off = Caps::BUILT - Caps::OBJECTS;
+    let off = Caps::BUILT - Caps::OBJECTS - Caps::INSTANCES;
     for (fixture, file, entry) in rows {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
         let graph_of = |sem: &Sem, layer: Caps| {

@@ -1969,7 +1969,7 @@ mod tests {
     #[test]
     fn objects_are_off_without_their_bit() {
         let env = env(vec![], vec![]);
-        let world = world_knowing(&env, Caps::BUILT - Caps::OBJECTS);
+        let world = world_knowing(&env, Caps::BUILT - Caps::OBJECTS - Caps::INSTANCES);
         let of = |expr: Expr| eval(&world, &env, &expr);
         let literal = || object_expr(vec![named("a", def(1))]);
         assert_eq!(of(literal()), Value::unknown());
