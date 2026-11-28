@@ -884,14 +884,21 @@ of a key's normal form, both exact.**
 - Rows `key-undefined-beside-unknown`, `key-empty-object`. Proof: no edge line of any snapshot changes; only digests and the
   number of contexts may.
 
-**Step 8-2c, decided (owner, D72, 2026-11-28): a key holds only what brings a call.** After 8-2b. In `eval::for_key`: a slot or member
-whose reduced value holds no function (`Fn`, `Closure`, `Anon`, `AnonArrow`, `AnonFunction`), no `Class` and no object that keeps a
-member is `Value::unknown()`; and `reaches_a_call` no longer counts `Undefined` (an object member that is only `undefined` is dropped,
-the object then not complete, so it reads unknown). `undefined` beside a function or an object stays as it is. Edges may only be
-added, never removed: the engine's answer beside a default the layer had drawn alone, and at an `x?.()` the layer had emptied. Rows
-`key-undefined-alone`, `key-default-undefined`, `key-data-alone`, `key-function-beside-undefined` (the exception's guard), added to
-`policy.md` when 8-2b is reviewed (not before: the coder runs the context tests in this tree while 8-2b is built). Measured on
-the printed keys: `checkTypeRelatedTo` 64 → 14, `checkTypeAssignableTo` 64 → 13. Not changed: whether a key's object is complete (no
-split by it among the printed keys).
+**Step 8-2c, decided (owner, D72 as changed, 2026-11-28): a default is always joined, and a key holds only what brings a call.**
+After 8-2b, in two commits of code so that each one's added edges can be listed apart:
+- **8-2c-2, defaults.** `eval::defaulted` always gives `join(value.without(Undefined), default)`, whatever `value` is (today only when it
+  holds `Undefined` or is open). Edges added: the default beside what a caller passed (the "fallback edges").
+- **8-2c-3, keys.** In `eval::for_key`: `Undefined` is dropped from every value (slot, member, captured value); a value that then holds no
+  function (`Fn`, `Closure`, `Anon`, `AnonArrow`, `AnonFunction`), no `Class` and no object that keeps a member is `Value::unknown()`;
+  `reaches_a_call` no longer counts `Undefined`. Edges added: the engine's answer where the layer had emptied a call through a value
+  that was only `undefined`; contexts merge.
+- **Gate, both commits: edges may only be added.** On the fixtures: no edge line disappears from any snapshot. On the compiler and
+  V-NOC's `Dashboard` (the reviewer, with the coder's CLI binary saved before each commit): for each function and site, the targets
+  over all its contexts after include the targets before; the edges added by 8-2c-2 are listed apart from those of 8-2c-3.
+- Rows (`policy.md`, added at 8-2b's review, not before: the coder runs the context tests in this tree while 8-2b is built):
+  `default-joined-always` (`d(handler)` with `cb = fallback`: `handler` and `fallback`), `key-undefined-alone`, `key-default-undefined`,
+  `key-data-alone`, `key-function-beside-undefined` (`{handler, undefined}` is `{handler}` in the key; the context still calls `handler`
+  and `fallback`).
+- Not changed: whether a key's object is complete (no split by it among the printed keys).
 
 Next: [`09-tc5-instances.md`](09-tc5-instances.md)
