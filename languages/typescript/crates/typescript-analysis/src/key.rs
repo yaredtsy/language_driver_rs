@@ -373,6 +373,26 @@ impl Keys {
         ))
     }
 
+    /// The JSON of `key`'s canonical form, the bytes its digest is made from (tests and measures only).
+    #[cfg(test)]
+    pub(crate) fn json_of(
+        &self,
+        key: KeyId,
+        stable: impl Fn(DefId) -> StableDef,
+        stable_var: impl Fn(VarId) -> CanonVar,
+        list: impl Fn(Captures) -> CaptureList,
+        objects: impl Fn(ObjectId) -> ObjectData,
+    ) -> String {
+        let names = Names {
+            stable: &stable,
+            stable_var: &stable_var,
+            list: &list,
+            objects: &objects,
+        };
+        serde_json::to_string(&CanonKey::of(self.data(key), &names))
+            .expect("a canonical key is written as JSON")
+    }
+
     /// What `key` holds, a key of this table.
     pub(crate) fn data(&self, key: KeyId) -> &KeyData {
         &self.table[key.0 as usize]

@@ -1284,11 +1284,60 @@ fn the_member_cut_counts_one_dialog() {
     }
 }
 
+/// Step 8-2a: the keys of `Dialog` in `props-unread-member` are two, and the JSON that prints them names the function each holds.
+#[test]
+fn the_keys_of_dialog_are_printed() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/context/props-unread-member");
+    let sem = Sem::open(&root, Path::new("src/main.tsx")).unwrap();
+    let main = sem.entry("src/main.tsx", "main", 0, STYLE).unwrap();
+    let (solver, _) = solve_from(&sem, main, Some(Caps::BUILT));
+    let lang = solver.lang();
+    let mut keys: Vec<KeyId> = Vec::new();
+    for (func, key) in &lang.walked {
+        if sem.describe(*func, STYLE).qname == "Dialog" && !keys.contains(key) {
+            keys.push(*key);
+        }
+    }
+    let mut json: Vec<String> = keys.iter().map(|key| lang.key_json(*key)).collect();
+    json.sort();
+    json.dedup();
+    assert_eq!(json.len(), 2, "{json:#?}");
+    assert_eq!(json.iter().filter(|text| text.contains("openA")).count(), 1);
+    assert_eq!(json.iter().filter(|text| text.contains("openB")).count(), 1);
+    assert!(
+        json.iter()
+            .all(|text| !(text.contains("openA") && text.contains("openB")))
+    );
+}
+
 fn print_spread(label: &str, (spread, name): &(Spread, String)) {
     println!(
         "             {label} median {}  p95 {}  max {} ({name})  >=8 {}  >=64 {}",
         spread.median, spread.p95, spread.max, spread.at_least_8, spread.at_least_64
     );
+}
+
+/// `TS_MEASURE_KEYS_OF=<qname>[,<qname>…]`: for each name, in the order given, the distinct keys of the contexts walked of the functions with that qname
+/// (`describe(func).qname`, e.g. `createTypeChecker.<locals>.checkTypeRelatedTo`), each as the JSON its digest is made from, sorted. Step 8-2a.
+fn print_keys_of(lang: &TypeScript<'_>, sem: &Sem) {
+    let Ok(list) = std::env::var("TS_MEASURE_KEYS_OF") else {
+        return;
+    };
+    for qname in list.split(',').filter(|name| !name.is_empty()) {
+        let mut keys: Vec<KeyId> = Vec::new();
+        for (func, key) in &lang.walked {
+            if sem.describe(*func, STYLE).qname == qname && !keys.contains(key) {
+                keys.push(*key);
+            }
+        }
+        let mut lines: Vec<String> = keys.iter().map(|key| lang.key_json(*key)).collect();
+        lines.sort();
+        println!("             keys of {qname}: {}", lines.len());
+        for line in lines {
+            println!("               {line}");
+        }
+    }
 }
 
 /// N6 (`06-tc2` §10, step 4b) on a real project: for each entry of a sample file, three solves of its whole graph (off, on without `RELEVANCE`, on with it) and how many
@@ -1361,6 +1410,7 @@ fn measure_contexts() {
                     );
                     let (bind, cut) = distinct_totals(solver.lang(), &measure.bound);
                     println!("             total distinct keys: bind {bind}  member-cut {cut}");
+                    print_keys_of(solver.lang(), sem);
                 }
             }
         }

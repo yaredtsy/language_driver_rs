@@ -223,6 +223,34 @@ impl<'p> TypeScript<'p> {
             .intern(data, stable, stable_var, list, objects)
     }
 
+    /// The JSON of the canonical form of `key`, the bytes its digest is made from, with the names `intern_key` gives (tests and measures only).
+    #[cfg(test)]
+    pub(crate) fn key_json(&self, key: KeyId) -> String {
+        let unknown = || StableDef::Path {
+            module: String::new(),
+            qname: String::new(),
+            nth: 0,
+        };
+        let stable = |def: DefId| {
+            self.sem
+                .func(def)
+                .map_or_else(unknown, |func| self.sem.describe(func, self.style).id)
+        };
+        let stable_var = |var: VarId| {
+            let (name, nth) = self.sem.var_name(var, self.style).unwrap_or_default();
+            CanonVar {
+                def: stable(var.def),
+                name,
+                nth,
+            }
+        };
+        let list = |captures: Captures| World::captured(self, captures);
+        let objects = |id: ObjectId| World::object_data(self, id);
+        self.keys
+            .borrow()
+            .json_of(key, stable, stable_var, list, objects)
+    }
+
     /// Whether every def `data` names is one of this program: the defs of its values (a closure's own def, not the lists it holds, and not what an object holds:
     /// they were made from this program's values, and walking them again on every key would copy each list), and the def of each variable it captured.
     fn names_are_known(&self, data: &KeyData) -> bool {
