@@ -884,4 +884,13 @@ of a key's normal form, both exact.**
 - Rows `key-undefined-beside-unknown`, `key-empty-object`. Proof: no edge line of any snapshot changes; only digests and the
   number of contexts may.
 
+**Step 8-2c, decided (owner, D72, 2026-11-28): a key holds only what brings a call.** After 8-2b. In `eval::for_key`: a slot or member
+whose reduced value holds no function (`Fn`, `Closure`, `Anon`, `AnonArrow`, `AnonFunction`), no `Class` and no object that keeps a
+member is `Value::unknown()`; and `reaches_a_call` no longer counts `Undefined` (an object member that is only `undefined` is dropped,
+the object then not complete, so it reads unknown). `undefined` beside a function or an object stays as it is. Edges may only be
+added, never removed: the engine's answer beside a default the layer had drawn alone, and at an `x?.()` the layer had emptied. Rows
+`key-undefined-alone`, `key-default-undefined`, `key-data-alone`, `key-function-beside-undefined` (the exception's guard). Measured on
+the printed keys: `checkTypeRelatedTo` 64 → 14, `checkTypeAssignableTo` 64 → 13. Not changed: whether a key's object is complete (no
+split by it among the printed keys).
+
 Next: [`09-tc5-instances.md`](09-tc5-instances.md)
