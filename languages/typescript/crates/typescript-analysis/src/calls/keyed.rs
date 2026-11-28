@@ -1105,6 +1105,185 @@ fn per_callee(sem: &Sem, bound: &[(DefId, KeyData)]) -> (Spread, String) {
     (spread(sets.values().map(HashSet::len).collect()), name)
 }
 
+/// An object cut to the members read: those members, and whether the object was complete.
+type CutObject = (Vec<(Box<str>, Value)>, bool);
+
+/// One parameter slot of a key in its cut form (`08-tc4` §10, step 8): what the slot holds that is not an object, and each object it holds reduced to the
+/// members the callee reads, with whether the object was complete.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct CutSlot {
+    rest: Value,
+    objects: Vec<CutObject>,
+}
+
+/// A `KeyData` in its cut form: the cut slots, and the captured list as it is.
+type CutForm = (Vec<CutSlot>, Box<[(VarId, Value)]>);
+
+/// For each parameter `i` of `callee`, the names `m` of the `Member(Param(i), m)` its table reads (`needs::each_expr`, objects on). `None` when the callee
+/// has no table: it reads nothing we can see, and its keys are not cut.
+fn reads(lang: &TypeScript<'_>, callee: DefId) -> Option<Vec<BTreeSet<Box<str>>>> {
+    let flow = World::flow(lang, callee)?;
+    let mut found: Vec<BTreeSet<Box<str>>> = vec![BTreeSet::new(); flow.params.len()];
+    crate::needs::each_expr(&flow, true, &mut |expr| {
+        if let Expr::Member(inner, name) = expr
+            && let Expr::Param(i) = **inner
+            && let Some(set) = found.get_mut(i as usize)
+        {
+            set.insert(name.clone());
+        }
+    });
+    Some(found)
+}
+
+/// `data` in its cut form: in each slot, every top-level object keeps only the members `reads` has for that slot (a slot past the list keeps none), and the
+/// objects go in a list sorted by their written form and without repeats (a `Value` has no order of its own). A wide slot stays as it is. With no `reads`
+/// the key is counted as it is: the slot's value whole, no objects taken out.
+fn cut_form(
+    lang: &TypeScript<'_>,
+    data: &KeyData,
+    reads: Option<&Vec<BTreeSet<Box<str>>>>,
+) -> CutForm {
+    let slots = data
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, value)| {
+            let Some(reads) = reads else {
+                return CutSlot {
+                    rest: value.clone(),
+                    objects: Vec::new(),
+                };
+            };
+            if value.is_wide() {
+                return CutSlot {
+                    rest: value.clone(),
+                    objects: Vec::new(),
+                };
+            }
+            let rest = Value::of(
+                value
+                    .known()
+                    .iter()
+                    .copied()
+                    .filter(|one| !matches!(one, One::Object(_))),
+                value.is_open(),
+            );
+            let read = reads.get(i);
+            let mut objects: Vec<CutObject> = value
+                .known()
+                .iter()
+                .filter_map(|one| match one {
+                    One::Object(id) => Some(World::object_data(lang, *id)),
+                    _ => None,
+                })
+                .map(|object| {
+                    let members = object
+                        .members
+                        .iter()
+                        .filter(|(name, _)| read.is_some_and(|read| read.contains(name)))
+                        .cloned()
+                        .collect();
+                    (members, object.complete)
+                })
+                .collect();
+            objects.sort_by_cached_key(|object| format!("{object:?}"));
+            objects.dedup();
+            CutSlot { rest, objects }
+        })
+        .collect();
+    (slots, data.captured.clone())
+}
+
+/// The distinct cut forms of each callee's `bind` results (`cut_form`).
+fn member_cut_sets(
+    lang: &TypeScript<'_>,
+    bound: &[(DefId, KeyData)],
+) -> HashMap<DefId, HashSet<CutForm>> {
+    let mut table: HashMap<DefId, Option<Vec<BTreeSet<Box<str>>>>> = HashMap::new();
+    let mut sets: HashMap<DefId, HashSet<CutForm>> = HashMap::new();
+    for (callee, data) in bound {
+        let read = table.entry(*callee).or_insert_with(|| reads(lang, *callee));
+        sets.entry(*callee)
+            .or_default()
+            .insert(cut_form(lang, data, read.as_ref()));
+    }
+    sets
+}
+
+/// `per_callee` after the cut: how many distinct key datas each callee would have if each object in a key kept only the members the callee reads, through
+/// `spread`, and the qname of the callee with the smallest `DefId` among those with the most. The ceiling of step 8b.
+fn member_cut_per_callee(
+    lang: &TypeScript<'_>,
+    sem: &Sem,
+    bound: &[(DefId, KeyData)],
+) -> (Spread, String) {
+    let sets = member_cut_sets(lang, bound);
+    let most = sets.values().map(HashSet::len).max().unwrap_or(0);
+    let name = sets
+        .iter()
+        .filter(|(_, set)| set.len() == most)
+        .map(|(def, _)| *def)
+        .min()
+        .and_then(|def| sem.func(def))
+        .map(|func| sem.describe(func, STYLE).qname)
+        .unwrap_or_default();
+    (spread(sets.values().map(HashSet::len).collect()), name)
+}
+
+/// The sum over callees of the distinct key datas, before (`bind`) and after the cut (`member-cut`).
+fn distinct_totals(lang: &TypeScript<'_>, bound: &[(DefId, KeyData)]) -> (usize, usize) {
+    let mut sets: HashMap<DefId, HashSet<&KeyData>> = HashMap::new();
+    for (callee, data) in bound {
+        sets.entry(*callee).or_default().insert(data);
+    }
+    let bind = sets.values().map(HashSet::len).sum();
+    let cut = member_cut_sets(lang, bound)
+        .values()
+        .map(HashSet::len)
+        .sum();
+    (bind, cut)
+}
+
+/// The two numbers of `Dialog`-like callees: the distinct key datas of `callee` and its distinct cut forms.
+#[cfg(test)]
+fn counts_of(lang: &TypeScript<'_>, callee: DefId) -> (usize, usize) {
+    let measure = lang.measure.borrow();
+    let one: HashSet<&KeyData> = measure
+        .bound
+        .iter()
+        .filter(|(def, _)| *def == callee)
+        .map(|(_, data)| data)
+        .collect();
+    let cut = member_cut_sets(lang, &measure.bound)
+        .remove(&callee)
+        .map_or(0, |set| set.len());
+    (one.len(), cut)
+}
+
+#[test]
+fn the_member_cut_counts_one_dialog() {
+    for (fixture, callee, want) in [
+        ("props-unread-member", "Dialog", (2, 1)),
+        ("props-member-call", "Panel", (1, 1)),
+    ] {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/context")
+            .join(fixture);
+        let sem = Sem::open(&root, Path::new("src/main.tsx")).unwrap();
+        let main = sem.entry("src/main.tsx", "main", 0, STYLE).unwrap();
+        let def = sem.def_id(sem.entry("src/main.tsx", callee, 0, STYLE).unwrap());
+        let (solver, _) = solve_from(&sem, main, Some(Caps::BUILT));
+        assert_eq!(
+            counts_of(solver.lang(), def),
+            want,
+            "{fixture}: key datas and cut forms of {callee}"
+        );
+        let measure = solver.lang().measure.borrow();
+        let (spread, _) = member_cut_per_callee(solver.lang(), &sem, &measure.bound);
+        assert_eq!(spread.max, want.1, "{fixture}: the most cut forms");
+    }
+}
+
 fn print_spread(label: &str, (spread, name): &(Spread, String)) {
     println!(
         "             {label} median {}  p95 {}  max {} ({name})  >=8 {}  >=64 {}",
@@ -1113,7 +1292,8 @@ fn print_spread(label: &str, (spread, name): &(Spread, String)) {
 }
 
 /// N6 (`06-tc2` §10, step 4b) on a real project: for each entry of a sample file, three solves of its whole graph (off, on without `RELEVANCE`, on with it) and how many
-/// contexts per function the keys make. `cargo test --release -p typescript-analysis --lib measure_contexts -- --ignored --nocapture`.
+/// contexts per function the keys make, and, for the full layer, how many of them would stay if each object in a key kept only the members the callee reads
+/// (the ceiling of step 8b, `08-tc4` §10). `cargo test --release -p typescript-analysis --lib measure_contexts -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement on a real project, driven by TS_MEASURE_ROOT and TS_MEASURE_SAMPLE"]
 fn measure_contexts() {
@@ -1173,6 +1353,15 @@ fn measure_contexts() {
                     "bind per callee",
                     &per_callee(sem, &solver.lang().measure.borrow().bound),
                 );
+                if layer == Some(Caps::BUILT) {
+                    let measure = solver.lang().measure.borrow();
+                    print_spread(
+                        "member-cut     ",
+                        &member_cut_per_callee(solver.lang(), sem, &measure.bound),
+                    );
+                    let (bind, cut) = distinct_totals(solver.lang(), &measure.bound);
+                    println!("             total distinct keys: bind {bind}  member-cut {cut}");
+                }
             }
         }
     }
