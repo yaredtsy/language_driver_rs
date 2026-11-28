@@ -215,6 +215,28 @@ with `typescript-cli calls … --precise` built at HEAD, on a scratch file holdi
 | 7 | (mine) `policy.md`, `ENGINE.md` | reviewed |
 | 8 | the layer on by default (§8 row 8) | as §8 says |
 
+**Step 2, as decided for the build (2026-11-29).** Instances get a value; `INSTANCES` joins `Caps::BUILT`.
+
+- `One::Instance(DefId)`, last; `Canon::Instance(StableDef)`, last, with its pin. `kept_by_data`, `reaches_a_call`: true (an instance
+  has methods); `member_order`: with `Class`; `changed_by_methods`, the trust rule: nothing (no members to write before TC8); nesting
+  depth 0; `names_are_known`: its class.
+- `eval`: `New(x)`, with the bit only: each `Class(C)` of `x`'s value is `Instance(C)`; the value is open if `x`'s is or holds anything
+  else; a wide `x` is unknown. `This` stays unknown (step 4). `member()` of `Instance(C)`: `World::member(C, m)`; `Def(d)` is `Fn(d)`
+  (bare), anything else unknown.
+- The static class: `bind`'s reader takes the whole `Arg`; `walk::key_of` passes `eval::or_static_class(world, value, arg.class)`, which
+  gives `{Instance(C)}` (closed) where the value is exactly unknown (no member, open, not wide) and the bit is on; anything else as it was.
+- **One reading for the solve, needs and relevance.** `needs::Reads { objects, instances }` (`Reads::of(world)`) replaces the `objects:
+  bool` of `each_in` / `each_expr` and of the needs and relevance memos (a memo shared by requests is keyed by every bit it reads,
+  handoff 13): `New(x)` reads `x` when `instances`. The solve's row order (`eval::reads_of_row`) reads with `Reads::of(world)`; the trust
+  rule and the member-cut measure keep today's reading (`objects: true, instances: false`), so they do not move.
+- `walk::members`: an `Instance` called as a function leaves the value open.
+- `instance_member_external` is counted in `walk`, not in `eval` (an `eval` note counts each evaluation, not each site): at the start of
+  `resolve_from_env`'s open-entry branch, once per site, when the site has a `receiver`, its callee names `m` (a `Member`, alone or the one
+  `Member` of a `OneOf`), and an `Instance(C)` of the receiver's value has `World::member(C, m) == External`.
+- What moves: the step-2 rows as `policy.md` says (the three step-3 rows show the add-beside half), the tour (line f, `main`),
+  `member-named-by-type-instance` (a digest; the same edges). The three remaining `Caps::BUILT - Caps::OBJECTS` are pinned with
+  `- Caps::INSTANCES` first (`engine/12-tc5.md`).
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
