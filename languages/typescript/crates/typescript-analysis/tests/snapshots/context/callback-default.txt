@@ -19,6 +19,7 @@ main
     fallback
   run
     fallback [Passed]
+    fallback
     handler
   handler [Passed]
 edges:
@@ -26,6 +27,7 @@ main | run | call run @600f3651
 main | run | call run @3fa907f4
 main | handler | pass handler
 run @3fa907f4 | fallback | pass fallback
+run @3fa907f4 | cb | call fallback
 run @3fa907f4 | cb | call handler
 run @600f3651 | fallback | pass fallback
 run @600f3651 | cb | call fallback

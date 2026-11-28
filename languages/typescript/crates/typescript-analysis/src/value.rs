@@ -150,7 +150,8 @@ impl Value {
         matches!(self.0, Repr::Wide)
     }
 
-    /// Whether `one` is a member.
+    /// Whether `one` is a member (only the tests of `without` ask).
+    #[cfg(test)]
     pub(crate) fn contains(&self, one: One) -> bool {
         // `known` is sorted
         self.known().binary_search(&one).is_ok()

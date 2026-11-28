@@ -199,14 +199,11 @@ fn eval_below(world: &dyn World, env: &Env, expr: &Expr, below: u32, vars: Vars)
     }
 }
 
-/// `value` where something may not have been passed: when it holds `Undefined` or is open, `default`'s value takes `Undefined`'s place (the rest of `value`
-/// stays); else `value`. One rule for a parameter's default (`passed`) and a pattern element's `= d` (`Expr::Default`).
+/// `value` with `default`'s value joined in, always (D72): a default is a choice the layer does not decide, as both sides of an `if` are walked, so what was
+/// passed and the default are both kept. `Undefined` is taken out of `value` because it is what the default replaces. One rule for a parameter's default
+/// (`passed`) and a pattern element's `= d` (`Expr::Default`).
 fn defaulted(world: &dyn World, value: Value, default: impl FnOnce() -> Value) -> Value {
-    if value.contains(One::Undefined) || value.is_open() {
-        join(world, &value.without(One::Undefined), &default())
-    } else {
-        value
-    }
+    join(world, &value.without(One::Undefined), &default())
 }
 
 /// The object with these members, as a value: interned by the world; no object (more than `MAX_MEMBERS` members) is unknown, counted
@@ -1297,8 +1294,11 @@ mod tests {
             eval(&world, &env, &Expr::Param(0))
         };
         assert_eq!(value(false, undefined()), func(5));
-        // passed: the default is not used
-        assert_eq!(value(false, func(1)), func(1));
+        // passed: the default is joined all the same (D72)
+        assert_eq!(
+            value(false, func(1)),
+            Value::of([One::Fn(d(1)), One::Fn(d(5))], false)
+        );
         // the open key
         let open = env(rows(false), vec![]);
         assert_eq!(
@@ -1309,8 +1309,8 @@ mod tests {
             value(false, Value::of([One::Fn(d(1)), One::Undefined], false)),
             Value::of([One::Fn(d(1)), One::Fn(d(5))], false)
         );
-        // `null` was passed: a default is for `undefined` only
-        assert_eq!(value(false, Value::data()), Value::data());
+        // `null` was passed: data brings no call, so the default is what is left
+        assert_eq!(value(false, Value::data()), func(5));
         assert_eq!(value(true, undefined()), Value::of([One::Fn(d(5))], true));
     }
 
@@ -2210,15 +2210,15 @@ mod tests {
             func(2),
             "a missing member of a complete object is undefined"
         );
-        // something there: it
+        // something there: it, and the default beside it (D72)
         assert_eq!(
             default(member_expr(object_expr(vec![named("a", def(1))]), "a")),
-            func(1)
+            Value::of([One::Fn(d(1)), One::Fn(d(2))], false)
         );
         // nothing known: the default, and open
         assert_eq!(default(Expr::Unknown), opened(func(2)));
-        // a value that is not nothing is left as it is (`null` is data)
-        assert_eq!(default(Expr::Data), Value::data());
+        // `null` is data: it brings no call, so the default is what is left
+        assert_eq!(default(Expr::Data), func(2));
     }
 
     /// A parameter's default and a pattern element's default are one rule (`defaulted`): the same answers for the same value.
