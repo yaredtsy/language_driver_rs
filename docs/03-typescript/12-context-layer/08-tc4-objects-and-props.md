@@ -843,4 +843,14 @@ arm (a variant added later does not compile until it is decided there), used by 
 **Step 7-fix built, `5dc40dd`** (`engine/11-tc4.md`): as decided; the row moved, nothing else did, and the samples did not. **Step 7 is
 closed.** Next is step 8 (the four projects, `TaskDetailPanel` from its parent, the ceiling of relevance by member).
 
+**Step 8, as decided (reviewer, 2026-11-28, at `4ddfd9a`).** Two halves. **8-1, the coder's**: the ceiling of relevance by member, as a
+fourth spread of the ignored test `calls/keyed.rs` `measure_contexts` (TC2's N6), printed for its `Caps::BUILT` solve only. For each
+callee, the key datas of `Measure::bound` are counted again after a **cut**: in each parameter slot, every top-level object keeps only
+the members the callee's table reads as `Member(Param(i), name)` (`needs::each_expr` with `objects` on: site callees and arguments,
+hand-overs, defaults, and row assignments, so a pattern parameter's elements count). It is a ceiling: a parameter used whole is cut
+too, so 8b can gain at most this much. Proved on `props-unread-member` (`Dialog`: 2 → 1). **8-2, mine**: the four projects (the sweep's
+comparison and site measure on the samples, `scripts/ts-try.sh cost` at depth 1; TypeScript `v5.9.3` cloned again), `TaskDetailPanel`
+from its parent (of its callback-prop calls, how many resolve), the ceiling on the samples, and the counters of 3c, D68, D69 and step
+5's `variable_assigned_more_than_once`. 8b is built only if the ceiling pays (D67's rule).
+
 Next: [`09-tc5-instances.md`](09-tc5-instances.md)
