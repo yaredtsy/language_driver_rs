@@ -915,4 +915,10 @@ The same gate checks it. A pin that holds a wide slot may move for the same reas
 in 8-2c-2: `#[cfg(test)]`, accepted. (4) The `uniq -u` check cannot see the `*-off.txt` files (one line per row, the same in all five);
 the coder's per-file, word-level check is the proof for them.
 
+**Step 8-2c built, `bf0d2e3`, `692b750`, `b9d287b`** (`engine/11-tc4.md`, "TC4 step 8-2c as built"): the gate holds on V-NOC, the
+compiler and the private codebase (no edge removed; the compiler gains 6 fallback edges, 42 engine answers and 10 calls from contexts
+no longer cut); the compiler is back to 10,762 contexts, 134 cut. **Step 8-2c-fix, decided**: one row, `props-optional-not-passed`, the
+one way left for the layer to empty a call (a member a complete object lacks), with its `callee_undefined` count and the site in the
+emptied list. Whether that emptying should stay is a question of D72's reach, put to the owner.
+
 Next: [`09-tc5-instances.md`](09-tc5-instances.md)
