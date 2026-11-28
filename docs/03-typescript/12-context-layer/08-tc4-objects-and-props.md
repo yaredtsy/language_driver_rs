@@ -919,6 +919,6 @@ the coder's per-file, word-level check is the proof for them.
 compiler and the private codebase (no edge removed; the compiler gains 6 fallback edges, 42 engine answers and 10 calls from contexts
 no longer cut); the compiler is back to 10,762 contexts, 134 cut. **Step 8-2c-fix, decided**: one row, `props-optional-not-passed`, the
 one way left for the layer to empty a call (a member a complete object lacks), with its `callee_undefined` count and the site in the
-emptied list. Whether that emptying should stay is a question of D72's reach, put to the owner.
+emptied list. It stays (D73, owner, 2026-11-28).
 
 Next: [`09-tc5-instances.md`](09-tc5-instances.md)
