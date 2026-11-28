@@ -924,4 +924,8 @@ emptied list. It stays (D73, owner, 2026-11-28).
 **Step 8-2c-fix built, `1973bfe`**: D73 is guarded; step 8-2c is closed. Left of step 8: the cost on the four projects (`ts-try.sh
 cost`, release, depth 1), then step 9.
 
+**Step 8 done (reviewer, 2026-11-28).** The cost on the four projects (`engine/11-tc4.md`, "TC4 step 8-2: the cost"): time 1.23x–1.83x
+(under 2x), peak 1.03x–1.44x, over the +25% line on the compiler (1.44x) and vscode (1.28x); a measure, not a gate (D62, D66). Next:
+step 9, the README's rule for every phase.
+
 Next: [`09-tc5-instances.md`](09-tc5-instances.md)
