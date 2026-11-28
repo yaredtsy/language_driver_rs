@@ -865,4 +865,23 @@ how many contexts there are, so it can gain cost alone. **8b is not built (D71, 
 `measure_contexts`, which prints each named function's distinct keys among the contexts walked. Then the cause is read and the fix
 designed (as 4c).
 
+**Step 8-2a built, `abd4763`**; the compiler's keys read (`engine/11-tc4.md`). **Step 8-2b, decided (reviewer, 2026-11-28): two rules
+of a key's normal form, both exact.**
+
+- **(A) In a key, `undefined` beside unknown is unknown.** Every reader of a value treats `{undefined, open}` as it treats unknown:
+  `eval::defaulted` takes the default for both (it tests `contains(Undefined) || is_open()`); a call through it keeps the engine's
+  open answer either way (the value is open, so `resolve_from_env` draws the open entries and never empties the site); a member of it
+  reads open; the trust rule and `changed_by_methods` ignore `Undefined`. Only the callee's `callee_undefined` counter can differ. So a
+  key that keeps both splits contexts that walk the same calls.
+- **(B) In a key, an object that keeps no member and is not complete is unknown.** It reads every member unknown, a spread of it
+  follows the not-complete rule, a call through it is open, as for unknown.
+- **Where.** `eval::for_key`, the one function that writes a value as a key holds it (applied to every slot and every captured value
+  by `TypeScript::intern_key`): (A) at every level, including a value with no object (before the early return); (B) where an object
+  is reduced; a member is reduced first and kept only if the **reduced** member can reach a call (so a member that is
+  `{undefined, open}` becomes unknown and is dropped). Nothing else changes.
+- **Not built**: `undefined` beside a value that is not open (`{errors: undefined}` against `{errors: []}`) stays a split: telling
+  that it cannot matter needs the member's type or what the callee reads (D69, D71).
+- Rows `key-undefined-beside-unknown`, `key-empty-object`. Proof: no edge line of any snapshot changes; only digests and the
+  number of contexts may.
+
 Next: [`09-tc5-instances.md`](09-tc5-instances.md)
