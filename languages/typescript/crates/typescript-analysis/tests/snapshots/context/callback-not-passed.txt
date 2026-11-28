@@ -9,7 +9,8 @@ run | cb | unresolved function_typed_value
 main
   run
 edges:
-main | run | call run @600f3651
+main | run | call run
+run | cb | unresolved function_typed_value
 == run
 -- off
 run

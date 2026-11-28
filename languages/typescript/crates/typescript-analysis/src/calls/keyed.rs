@@ -42,9 +42,6 @@ const UNKNOWN_A: [u8; 16] = [
 const ANON: [u8; 16] = [
     227, 59, 111, 114, 81, 178, 31, 219, 156, 77, 31, 52, 186, 66, 183, 107,
 ];
-const UNDEFINED: [u8; 16] = [
-    96, 15, 54, 81, 114, 34, 137, 20, 173, 89, 117, 222, 99, 2, 190, 64,
-];
 const A_OR_B: [u8; 16] = [
     55, 225, 1, 109, 241, 243, 47, 117, 120, 129, 24, 217, 191, 92, 235, 3,
 ];
@@ -256,8 +253,9 @@ fn kinds(
         &[
             // the spread, the conditional, the two arrows sharing one
             ("run", &[ZEROS, A_OR_B, ANON]),
-            ("opt", &[UNDEFINED]),
-            ("withDefault", &[UNDEFINED]),
+            // a call that passes nothing has the open key since TC4 step 8-2c (D72: undefined is never kept in a key)
+            ("opt", &[ZEROS]),
+            ("withDefault", &[ZEROS]),
             // a rest parameter
             ("many", &[ZEROS]),
             // a `string` first
@@ -289,9 +287,9 @@ fn each_kind_of_argument_makes_its_key() {
     // what the key says about each parameter that is called, written by hand (the edges are a set, so a site under two keys is one line):
     //  - `run`: `a` or `b` (`either`), an arrow (`arrowOne`, `arrowTwo`), and the open key of the spread, which keeps the engine's answer
     //  - `Box.constructor`: `a` (`new Box(a)`, and `Pair`'s `super(cb)`) and `b` (`new Sub(b)`)
-    //  - `withDefault`: the default, `a`, for the call that passes nothing
+    //  - `withDefault`: the default, `a`, for the call that passes nothing, beside the engine's answer (the open key, D72)
     //  - `second`: `a`, the second parameter, after a `string`
-    //  - `opt`: nothing was passed, so there is no callee and no edge
+    //  - `opt`: nothing was passed, so the open key: the engine's answer, `function_typed_value`, stays (D72)
     //  - `many` (a rest parameter) and `tagged` (a template passes no arguments) keep the engine's answer
     assert_eq!(
         readable(fixture, &with),
@@ -299,9 +297,7 @@ fn each_kind_of_argument_makes_its_key() {
             readable(fixture, &without),
             &[
                 "Box.constructor | cb | unresolved function_typed_value",
-                "opt | cb | unresolved function_typed_value",
                 "second | cb | unresolved function_typed_value",
-                "withDefault | cb | unresolved function_typed_value",
             ],
             &[
                 "Box.constructor | cb | call a",
@@ -622,7 +618,7 @@ fn the_table_of_rows_is_read_whole() {
     assert_eq!(&every[..entries.len()], &entries[..]);
 }
 
-/// Nine functions through one conditional are more than a set holds: the one context of `run` that the graph walked has a key of one slot, wide.
+/// Nine functions through one conditional are more than a set holds: the one context of `run` that the graph walked has a key of no slot at all: a wide value is unknown in a key since TC4 step 8-2c (D72), and a key lists no trailing unknowns.
 #[test]
 fn nine_functions_make_a_wide_slot() {
     let sem = open("tests/fixtures/context/callback-wide");
@@ -636,7 +632,7 @@ fn nine_functions_make_a_wide_slot() {
         .collect();
     assert_eq!(runs.len(), 1, "one context of run");
     let data = lang.keys.borrow().data(runs[0].1).clone();
-    assert_eq!(&*data.params, &[Value::wide()]);
+    assert!(data.params.is_empty(), "{:?}", data.params);
 }
 
 /// A context of `graph` walked alone, by a language that remembers nothing, has exactly the edges the graph has leaving it: what the solver kept for a context

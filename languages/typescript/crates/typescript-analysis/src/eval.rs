@@ -453,30 +453,33 @@ pub(crate) fn anon_kinds(world: &dyn World, value: &Value) -> Value {
     })
 }
 
-/// `value` as a key holds it (`08-tc4` §10, "Step 4c"): every object in it **reduced**, every other member and whether it is open as they were. A reduced object
-/// keeps the members whose value can reach a call (`reaches_a_call`: a function, `undefined`, or an object that keeps a member; a bare unknown does not), each
-/// itself written by `for_key` (the objects inside are reduced too, and a slot's own `open` stays), and drops the others; it is complete only when it was and nothing was dropped. It is made again through the world's interning (`made_object`), so objects that reduce to the
-/// same members are one object, and the value stays sorted and without duplicates.
+/// `value` as a key holds it (`08-tc4` §10, "Step 4c" and "Step 8-2c"; D72): **a key holds only functions, classes and objects that keep one.** `Undefined` is
+/// dropped from the value, and from every member, slot and captured value it holds (it brings no call, and a default replaces it: `defaulted`); every object is
+/// **reduced**; and a value that then holds no function (`Fn`, `Closure`, `Anon`, `AnonArrow`, `AnonFunction`), no class and no object is `Value::unknown()`: data,
+/// `undefined`, a bare unknown and a wide value are one key (a wide value has no member to draw: the engine's answer stands, and the callee's own writes are kept beside it, so this can only add edges).
+///
+/// A reduced object keeps the members that, once written by `for_key` themselves (the objects inside are reduced too, and a slot's own `open` stays), can reach a
+/// call (`reaches_a_call`), and drops the others; it is complete only when it was and nothing was dropped. An object that keeps no member and is not complete
+/// is not kept at all: it is unknown, so the value is marked open instead. It is made again through the world's interning (`made_object`), so objects that
+/// reduce to the same members are one object, and the value stays sorted and without duplicates.
 ///
 /// Why: data cannot reach a call, so it is no reason for a context. A function called from many places with `{ duration: 12 }`, `{ duration: 40 }`, … would
 /// get one context for each literal for nothing (`engine/11-tc4.md` has the numbers: 261 contexts of one function, 349 cuts at the cap of 64 in one sample).
 /// This is the rule relevance has for a whole parameter (`relevance::relevant`), for the members of an object. The callee then reads the reduced object: a member
 /// that was dropped reads unknown, since the object is no longer complete, which is sound (a member that was unknown reads unknown too). Only a key is reduced; the values inside a body are not.
 pub(crate) fn for_key(world: &dyn World, value: &Value) -> Value {
-    if !value
-        .known()
-        .iter()
-        .any(|one| matches!(one, One::Object(_)))
-    {
-        return value.clone();
+    // a wide value has no member to draw: the engine's answer stands, as for an unknown
+    if value.is_wide() {
+        return Value::unknown();
     }
+    let mut open = value.is_open();
     let mut reduced = Value::of(
         value
             .known()
             .iter()
-            .filter(|one| !matches!(one, One::Object(_)))
+            .filter(|one| !matches!(one, One::Object(_) | One::Undefined))
             .copied(),
-        value.is_open(),
+        false,
     );
     for one in value.known() {
         if let One::Object(id) = one {
@@ -484,21 +487,33 @@ pub(crate) fn for_key(world: &dyn World, value: &Value) -> Value {
             let mut complete = data.complete;
             let mut members = Vec::new();
             for (name, member) in data.members.iter() {
-                if reaches_a_call(world, member) {
-                    members.push((name.clone(), for_key(world, member)));
+                let member = for_key(world, member);
+                if reaches_a_call(world, &member) {
+                    members.push((name.clone(), member));
                 } else {
                     complete = false;
                 }
             }
-            reduced = reduced.join(&made_object(world, members, complete));
+            if members.is_empty() && !complete {
+                // an object that keeps nothing and may have more is unknown
+                open = true;
+            } else {
+                reduced = reduced.join(&made_object(world, members, complete));
+            }
         }
+    }
+    if open {
+        reduced = reduced.join(&Value::unknown());
+    }
+    if reduced.known().is_empty() {
+        return Value::unknown();
     }
     reduced
 }
 
-/// Whether `value` can reach a call: one of its known members is a function (`Fn`, `Closure`, `Anon`, `AnonArrow`, `AnonFunction`), `Undefined` (it selects a default), or an
-/// object that keeps at least one member when reduced. Data (no known member) cannot, and neither does a value that is only open (a bare unknown); an object that
-/// keeps nothing is data for this purpose.
+/// Whether `value` can reach a call: one of its known members is a function (`Fn`, `Closure`, `Anon`, `AnonArrow`, `AnonFunction`), a class, or an
+/// object that keeps at least one member when reduced. Data (no known member) cannot, nor can `Undefined` (it brings no call, D72), nor a value that is only
+/// open (a bare unknown); an object that keeps nothing is data for this purpose.
 ///
 /// Whether the value is open does not count (step 4c-fix): in the callee an unknown member and a missing member of an object that is not complete read the same,
 /// unknown, so keeping the unknown member would split a key by member names for nothing (`{ count: messages.length }` at 150 cuts of one sample). What is lost is
@@ -506,12 +521,8 @@ pub(crate) fn for_key(world: &dyn World, value: &Value) -> Value {
 /// An unknown-or-`save` member is kept, since `save` can be called.
 fn reaches_a_call(world: &dyn World, value: &Value) -> bool {
     value.known().iter().any(|one| match one {
-        One::Fn(_)
-        | One::Closure(..)
-        | One::Anon(..)
-        | One::AnonArrow
-        | One::AnonFunction
-        | One::Undefined => true,
+        One::Fn(_) | One::Closure(..) | One::Anon(..) | One::AnonArrow | One::AnonFunction => true,
+        One::Undefined => false,
         // a constructor runs
         One::Class(_) => true,
         One::Object(id) => world
@@ -2539,12 +2550,10 @@ mod tests {
         let data = Value::data;
         let fun = || func(1);
         let nothing_known = |value: Value| members_of(&world, &value);
+        let unknown = Value::unknown;
 
-        // { a: data } -> {} not complete
-        assert_eq!(
-            nothing_known(reduced(&world, make(vec![("a", data())], true))),
-            (vec![], false)
-        );
+        // { a: data } -> unknown: an object that keeps nothing and is not complete is not kept (D72)
+        assert_eq!(reduced(&world, make(vec![("a", data())], true)), unknown());
         // {} complete -> the same object
         let empty = make(vec![], true);
         assert_eq!(reduced(&world, empty.clone()), empty);
@@ -2564,40 +2573,50 @@ mod tests {
             )),
             (vec![("f".to_owned(), fun())], false)
         );
-        // { u: Undefined } -> itself
-        let with_undefined = make(vec![("u", undefined())], true);
-        assert_eq!(reduced(&world, with_undefined.clone()), with_undefined);
-        // { o: open } -> {} not complete: a bare unknown member is dropped
-        let with_open = make(vec![("o", Value::unknown())], true);
-        assert_eq!(nothing_known(reduced(&world, with_open)), (vec![], false));
+        // { u: Undefined } -> unknown: `undefined` brings no call
+        assert_eq!(
+            reduced(&world, make(vec![("u", undefined())], true)),
+            unknown()
+        );
+        // { u: Undefined | Fn } -> { u: Fn }: `undefined` is dropped from a member
+        let undefined_or_fn = Value::of([One::Fn(d(1)), One::Undefined], false);
+        assert_eq!(
+            nothing_known(reduced(&world, make(vec![("u", undefined_or_fn)], true))),
+            (vec![("u".to_owned(), fun())], true)
+        );
+        // { o: open } -> unknown: a bare unknown member is dropped
+        assert_eq!(
+            reduced(&world, make(vec![("o", unknown())], true)),
+            unknown()
+        );
         // { o: open ∪ Fn } -> itself (complete, `o` still open)
-        let open_or_fn = fun().join(&Value::unknown());
+        let open_or_fn = fun().join(&unknown());
         let with_open_or_fn = make(vec![("o", open_or_fn.clone())], true);
         assert_eq!(reduced(&world, with_open_or_fn.clone()), with_open_or_fn);
         assert_eq!(
             nothing_known(reduced(&world, with_open_or_fn)),
             (vec![("o".to_owned(), open_or_fn)], true)
         );
-        // { o: open ∪ { b: data } } -> {} not complete
-        let open_or_data = make(vec![("b", data())], true).join(&Value::unknown());
+        // { o: open ∪ { b: data } } -> unknown: the member is reduced before it is asked whether it reaches a call
+        let open_or_data = make(vec![("b", data())], true).join(&unknown());
         assert_eq!(
-            nothing_known(reduced(&world, make(vec![("o", open_or_data)], true))),
-            (vec![], false)
+            reduced(&world, make(vec![("o", open_or_data)], true)),
+            unknown()
         );
-        // { inner: { u: Undefined } } -> itself
+        // { inner: { u: Undefined } } -> unknown
         let inner_undefined = make(vec![("inner", make(vec![("u", undefined())], true))], true);
-        assert_eq!(reduced(&world, inner_undefined.clone()), inner_undefined);
+        assert_eq!(reduced(&world, inner_undefined), unknown());
         // { f: Fn, o: open } -> { f: Fn } not complete
         assert_eq!(
             nothing_known(reduced(
                 &world,
-                make(vec![("f", fun()), ("o", Value::unknown())], true)
+                make(vec![("f", fun()), ("o", unknown())], true)
             )),
             (vec![("f".to_owned(), fun())], false)
         );
-        // { inner: { a: data } } -> {} not complete
+        // { inner: { a: data } } -> unknown
         let inner_data = make(vec![("inner", make(vec![("a", data())], true))], true);
-        assert_eq!(nothing_known(reduced(&world, inner_data)), (vec![], false));
+        assert_eq!(reduced(&world, inner_data), unknown());
         // { inner: { f: Fn } } -> itself
         let inner_fn = make(vec![("inner", make(vec![("f", fun())], true))], true);
         assert_eq!(reduced(&world, inner_fn.clone()), inner_fn);
@@ -2613,25 +2632,26 @@ mod tests {
             nothing_known(members[0].1.clone()),
             (vec![("f".to_owned(), fun())], false)
         );
-        // a value that holds { a: data } and { b: data } is one object after
+        // a value that holds { a: data } and { b: data } is unknown: both objects keep nothing
         let two = make(vec![("a", data())], true).join(&make(vec![("b", data())], true));
         assert_eq!(two.known().len(), 2);
-        let one = reduced(&world, two);
-        assert_eq!(one.known().len(), 1);
-        assert_eq!(nothing_known(one), (vec![], false));
-        // a value with no object is unchanged
-        let no_object = Value::of([One::Fn(d(1)), One::Undefined], false);
-        assert_eq!(reduced(&world, no_object.clone()), no_object);
-        // an open value that holds { a: data }: {} not complete, still open
-        let open_with = make(vec![("a", data())], true).join(&Value::unknown());
-        let got = reduced(&world, open_with);
-        assert!(got.is_open());
-        assert_eq!(got.known().len(), 1);
-        let One::Object(id) = got.known()[0] else {
-            panic!("not an object: {got:?}")
-        };
-        let object = world.object_data(id);
-        assert!(object.members.is_empty() && !object.complete);
+        assert_eq!(reduced(&world, two), unknown());
+        // `undefined` is dropped from a value; what brings a call stays
+        assert_eq!(
+            reduced(&world, Value::of([One::Fn(d(1)), One::Undefined], false)),
+            fun()
+        );
+        // a value that holds no function, class or object is unknown: undefined, data, a bare unknown and a wide value are one key
+        for value in [undefined(), data(), unknown(), Value::wide()] {
+            assert_eq!(reduced(&world, value.clone()), unknown(), "{value:?}");
+        }
+        // a function beside an open slot stays both
+        let open_fn = fun().join(&unknown());
+        assert_eq!(reduced(&world, open_fn.clone()), open_fn);
+        // an open value that holds { a: data } is unknown; with a function it keeps the function, open
+        let open_with = make(vec![("a", data())], true).join(&unknown());
+        assert_eq!(reduced(&world, open_with.clone()), unknown());
+        assert_eq!(reduced(&world, open_with.join(&fun())), open_fn);
     }
 
     #[test]

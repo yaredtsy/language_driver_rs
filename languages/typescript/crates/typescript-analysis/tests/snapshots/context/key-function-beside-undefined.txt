@@ -17,8 +17,8 @@ main
     fallback
   handler [Passed]
 edges:
-d @5f513228 | fallback | pass fallback
-d @5f513228 | cb | call fallback
-d @5f513228 | cb | call handler
-main | d | call d @5f513228
+d @3fa907f4 | fallback | pass fallback
+d @3fa907f4 | cb | call fallback
+d @3fa907f4 | cb | call handler
+main | d | call d @3fa907f4
 main | handler | pass handler

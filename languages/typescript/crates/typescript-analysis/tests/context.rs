@@ -413,13 +413,13 @@ fn the_layer_lists_the_site_it_emptied() {
             .clone()
     };
     let run = def_of_run(&on);
-    let site = {
+    {
         let edges: Vec<_> = off.edges.iter().filter(|e| e.from.func == run).collect();
         assert_eq!(edges.len(), 1, "run's only edge in the default graph");
         assert!(matches!(edges[0].to, EdgeTo::Unresolved(_)));
-        edges[0].site
-    };
-    assert_eq!(emptied, [(run, site)]);
+    }
+    // since TC4 step 8-2c (D72) a call that passes nothing has the open key: the engine's answer stands, so `main` empties nothing
+    assert!(emptied.is_empty(), "{emptied:?}");
     // the open key: the engine's answer stands, nothing is emptied
     let (_, _, emptied) = graphs_of(&project, &row, "run");
     assert!(emptied.is_empty(), "{emptied:?}");
@@ -438,8 +438,8 @@ fn the_counters_follow_the_edges() {
     let cases: [(&str, &str, Option<u64>, Option<u64>); 4] = [
         // replaced by the two functions: no unresolved edge is left, so none is counted
         ("callback-either", "pick", None, None),
-        // `undefined` alone: no edge, one note
-        ("callback-not-passed", "main", None, Some(1)),
+        // `undefined` alone is the open key since TC4 step 8-2c (D72): the engine's answer stands, counted as before, and no `callee_undefined`
+        ("callback-not-passed", "main", Some(1), None),
         // TC3 step 2 reads the write (`cb = cb || fallback`): `handler` and `fallback`, a complete set, so no open entry is left to count
         ("callback-reassigned", "main", None, None),
         // an entry with the open key: the engine's answer stands, counted as before

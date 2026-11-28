@@ -32,16 +32,16 @@ main
   Box
   encode [Passed]
 edges:
-Box.run @035855fd | f | call encode
-each @035855fd | f | call encode
-main | each | call each @035855fd
+Box.run @a551f1e1 | f | call encode
+each @a551f1e1 | f | call encode
+main | each | call each @a551f1e1
 main | encode | pass encode
-main | narrow | call narrow @035855fd
+main | narrow | call narrow @a551f1e1
 main | encode | pass encode
-main | new Box<string>().run | call Box.run @035855fd
+main | new Box<string>().run | call Box.run @a551f1e1
 main | Box | construct Box no init
 main | encode | pass encode
-narrow @035855fd | f | call encode
+narrow @a551f1e1 | f | call encode
 == each
 -- off
 each

@@ -12,6 +12,6 @@ main
   Box
   run [Passed]
 edges:
-Box @07a92ab2 | props.children | unresolved function_typed_value
-main | Box | call Box @07a92ab2
+Box | props.children | unresolved function_typed_value
+main | Box | call Box
 main | run | pass run

@@ -13,6 +13,5 @@ main
   run
 edges:
 main | run | call run
-main | run | call run @4e1530ff
+main | run | call run
 run | cb | unresolved function_typed_value
-run @4e1530ff | cb | unresolved function_typed_value
