@@ -17,15 +17,22 @@
 #       [sample]  a file of sample lines (`<file>` TAB `<qualname>`), its entries whole; without it, every def and file at depth 1
 #       [rounds]  default 3
 #
+#   scripts/ts-try.sh contexts <root> <file> <entry|sample> [keys-of]
+#       the contexts measure (measure_contexts, release build): per entry, contexts and cuts with the layer off / on / on with relevance, and the spread per function
+#       <entry|sample>  a qualname (`Panel.render`, the entry in <file>), or a sample file (`<file>` TAB `<qualname>` [TAB `<occurrence>`] per line)
+#       [keys-of]       qualnames, comma separated (`Dialog,createTypeChecker.<locals>.checkTypeRelatedTo`): print the distinct keys of each, as JSON (step 8-2a)
+#
 # Examples:
 #   scripts/ts-try.sh calls ~/work/app src/App.tsx App
 #   scripts/ts-try.sh calls ~/work/app src/App.tsx "" --timing
 #   scripts/ts-try.sh sweep ~/work/app src/App.tsx
 #   scripts/ts-try.sh sweep ~/vscode/src vs/base/common/event.ts 1 vs/base/common
 #   scripts/ts-try.sh cost ~/work/app src/App.tsx "" 3
+#   scripts/ts-try.sh contexts ~/work/app src/App.tsx Dashboard Dialog
+#   scripts/ts-try.sh contexts ~/corpus/typescript-5.9.3 src/compiler/program.ts my-sample.txt createTypeChecker.\<locals\>.checkTypeRelatedTo
 set -euo pipefail
 
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 3 ] || usage
 
 start_dir=$PWD
@@ -51,6 +58,21 @@ case "$mode" in
     [ -z "${2:-}" ] || export TS_SWEEP_ONLY="$2"
     [ -z "${3:-}" ] || export TS_SWEEP_ENTRY="$3"
     exec cargo test -p typescript-analysis --test sweep -- --ignored --nocapture
+    ;;
+  contexts)
+    what=${1:-}
+    [ -n "$what" ] || usage
+    sample=$what
+    if [ ! -f "$what" ] && [ ! -f "$start_dir/$what" ]; then
+      sample=$(mktemp)
+      trap 'rm -f "$sample"' EXIT
+      printf '%s\t%s\n' "$file" "$what" >"$sample"
+    else
+      case "$sample" in /*) ;; *) sample="$start_dir/$sample" ;; esac
+    fi
+    export TS_MEASURE_ROOT="$root" TS_MEASURE_SAMPLE="$sample"
+    [ -z "${2:-}" ] || export TS_MEASURE_KEYS_OF="$2"
+    cargo test -j2 --release -p typescript-analysis --lib measure_contexts -- --ignored --nocapture --test-threads=1
     ;;
   cost)
     sample=${1:-}
