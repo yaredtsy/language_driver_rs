@@ -901,4 +901,9 @@ After 8-2b, in two commits of code so that each one's added edges can be listed 
   and `fallback`).
 - Not changed: whether a key's object is complete (no split by it among the printed keys).
 
+**8-2b folded into 8-2c (reviewer, 2026-11-28).** The 8-2c prompt was given before 8-2b was built (no 8-2b commit; the coder stopped on
+the missing rows). So 8-2c-1 also adds 8-2b's two fixtures (`key-undefined-beside-unknown`, `key-empty-object`), and 8-2c-3 also builds
+8-2b's rule (B) and its reduce-before-test order; 8-2b's rule (A) is never built (D72's "`undefined` never in a key" replaces it). The
+five rows of 8-2c are in `policy.md` now.
+
 Next: [`09-tc5-instances.md`](09-tc5-instances.md)
