@@ -389,7 +389,7 @@ mod tests {
             let on = world(tables(form.clone()));
             assert_eq!(*needs(&on, g), [var(dd, 1)], "{form:?}");
             let mut off = world(tables(form.clone()));
-            off.2 = Caps::BUILT - Caps::OBJECTS;
+            off.2 = Caps::BUILT - Caps::OBJECTS - Caps::INSTANCES;
             assert!(needs(&off, g).is_empty(), "{form:?} off");
         }
     }

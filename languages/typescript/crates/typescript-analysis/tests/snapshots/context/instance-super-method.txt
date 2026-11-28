@@ -1,0 +1,35 @@
+== main
+-- off
+main
+  Sub.m
+    Base.m
+      base
+    sub
+  Sub
+  Base.make
+    made
+edges:
+Base.m | base | call base
+Base.make | made | call made
+Sub.m | super.m | call Base.m
+Sub.m | sub | call sub
+main | new Sub().m | call Sub.m
+main | Sub | construct Sub no init
+main | Base.make | call Base.make
+-- on
+main
+  Sub.m
+    Base.m
+      base
+    sub
+  Sub
+  Base.make
+    made
+edges:
+Base.m | base | call base
+Base.make | made | call made
+Sub.m | super.m | call Base.m
+Sub.m | sub | call sub
+main | new Sub().m | call Sub.m
+main | Sub | construct Sub no init
+main | Base.make | call Base.make

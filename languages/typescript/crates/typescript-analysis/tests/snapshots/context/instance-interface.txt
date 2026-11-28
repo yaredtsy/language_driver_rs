@@ -1,0 +1,26 @@
+== main
+-- off
+main
+  emit
+  JsonWriter
+edges:
+emit | w.write | unresolved function_typed_value
+main | emit | call emit
+main | JsonWriter | construct JsonWriter no init
+-- on
+main
+  emit
+  JsonWriter
+edges:
+emit | w.write | unresolved function_typed_value
+main | emit | call emit
+main | JsonWriter | construct JsonWriter no init
+== emit
+-- off
+emit
+edges:
+emit | w.write | unresolved function_typed_value
+-- on
+emit
+edges:
+emit | w.write | unresolved function_typed_value

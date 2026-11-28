@@ -1,0 +1,26 @@
+== main
+-- off
+main
+  emit
+edges:
+emit | w.write | unresolved function_typed_value
+main | emit | call emit
+-- on
+main
+  emit
+edges:
+emit | w.write | unresolved function_typed_value
+main | emit | call emit
+== Holder.go
+-- off
+Holder.go
+  emit
+edges:
+Holder.go | emit | call emit
+emit | w.write | unresolved function_typed_value
+-- on
+Holder.go
+  emit
+edges:
+Holder.go | emit | call emit
+emit | w.write | unresolved function_typed_value

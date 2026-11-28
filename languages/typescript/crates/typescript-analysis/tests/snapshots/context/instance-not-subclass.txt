@@ -1,0 +1,23 @@
+== main
+-- off
+main
+  emit
+    Writer.write
+      base
+  Other
+edges:
+Writer.write | base | call base
+emit | w.write | call Writer.write
+main | emit | call emit
+main | Other | construct Other no init
+-- on
+main
+  emit
+    Writer.write
+      base
+  Other
+edges:
+Writer.write | base | call base
+emit | w.write | call Writer.write
+main | emit | call emit
+main | Other | construct Other no init

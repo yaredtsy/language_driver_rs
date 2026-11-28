@@ -1,0 +1,17 @@
+== main
+-- off
+main
+  emit
+  Ambient
+edges:
+emit | w.write | unresolved function_typed_value
+main | emit | call emit
+main | Ambient | construct Ambient no init
+-- on
+main
+  emit
+  Ambient
+edges:
+emit | w.write | unresolved function_typed_value
+main | emit | call emit
+main | Ambient | construct Ambient no init

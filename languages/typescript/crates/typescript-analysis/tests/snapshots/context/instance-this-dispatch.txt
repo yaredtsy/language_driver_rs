@@ -1,0 +1,25 @@
+== main
+-- off
+main
+  Job.run
+  Upload
+  Job.run
+  Download
+edges:
+Job.run | this.step | unresolved function_typed_value
+main | new Upload().run | call Job.run
+main | Upload | construct Upload no init
+main | new Download().run | call Job.run
+main | Download | construct Download no init
+-- on
+main
+  Job.run
+  Upload
+  Job.run
+  Download
+edges:
+Job.run | this.step | unresolved function_typed_value
+main | new Upload().run | call Job.run
+main | Upload | construct Upload no init
+main | new Download().run | call Job.run
+main | Download | construct Download no init

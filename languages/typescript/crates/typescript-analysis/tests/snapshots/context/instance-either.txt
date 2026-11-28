@@ -1,0 +1,21 @@
+== main
+-- off
+main
+  emit
+  JsonWriter
+  CsvWriter
+edges:
+emit | w.write | unresolved function_typed_value
+main | emit | call emit
+main | JsonWriter | construct JsonWriter no init
+main | CsvWriter | construct CsvWriter no init
+-- on
+main
+  emit
+  JsonWriter
+  CsvWriter
+edges:
+emit | w.write | unresolved function_typed_value
+main | emit | call emit
+main | JsonWriter | construct JsonWriter no init
+main | CsvWriter | construct CsvWriter no init

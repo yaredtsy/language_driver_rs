@@ -1,0 +1,23 @@
+== main
+-- off
+main
+  Sub
+    Base
+      Base.setup
+        base
+edges:
+Base.constructor | this.setup | call Base.setup
+Base.setup | base | call base
+Sub.constructor | super | construct Base init Base.constructor
+main | Sub | construct Sub init Sub.constructor
+-- on
+main
+  Sub
+    Base
+      Base.setup
+        base
+edges:
+Base.constructor | this.setup | call Base.setup
+Base.setup | base | call base
+Sub.constructor | super | construct Base init Base.constructor
+main | Sub | construct Sub init Sub.constructor

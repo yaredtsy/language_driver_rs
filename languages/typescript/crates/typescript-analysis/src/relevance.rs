@@ -419,7 +419,7 @@ mod tests {
             };
             let mut on = world(tables());
             assert_eq!(*relevant(&on, d(0)), [true], "{callee:?}");
-            on.1 = Caps::BUILT - Caps::OBJECTS;
+            on.1 = Caps::BUILT - Caps::OBJECTS - Caps::INSTANCES;
             assert_eq!(*relevant(&on, d(0)), [false], "{callee:?} off");
         }
     }

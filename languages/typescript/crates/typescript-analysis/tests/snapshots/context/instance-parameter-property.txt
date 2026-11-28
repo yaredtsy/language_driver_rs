@@ -1,0 +1,21 @@
+== main
+-- off
+main
+  Box
+    CsvWriter
+  JsonWriter
+edges:
+Box.constructor | CsvWriter | construct CsvWriter no init
+Box.constructor | w.write | unresolved function_typed_value
+main | Box | construct Box init Box.constructor
+main | JsonWriter | construct JsonWriter no init
+-- on
+main
+  Box
+    CsvWriter
+  JsonWriter
+edges:
+Box.constructor | CsvWriter | construct CsvWriter no init
+Box.constructor | w.write | unresolved function_typed_value
+main | Box | construct Box init Box.constructor
+main | JsonWriter | construct JsonWriter no init

@@ -1,0 +1,27 @@
+== main
+-- off
+main
+  K.later
+    K.later.<locals>.go
+      K.flush
+        one
+  K2
+edges:
+K.flush | one | call one
+K.later | go | call K.later.<locals>.go
+K.later.<locals>.go | this.flush | call K.flush
+main | new K2().later | call K.later
+main | K2 | construct K2 no init
+-- on
+main
+  K.later
+    K.later.<locals>.go
+      K.flush
+        one
+  K2
+edges:
+K.flush | one | call one
+K.later | go | call K.later.<locals>.go
+K.later.<locals>.go | this.flush | call K.flush
+main | new K2().later | call K.later
+main | K2 | construct K2 no init

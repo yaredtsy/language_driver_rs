@@ -1,0 +1,29 @@
+== main
+-- off
+main
+  Job.run
+    log
+  Upload
+  Job.run
+    log
+  Download
+edges:
+Job.run | log | call log
+main | new Upload().run | call Job.run
+main | Upload | construct Upload no init
+main | new Download().run | call Job.run
+main | Download | construct Download no init
+-- on
+main
+  Job.run
+    log
+  Upload
+  Job.run
+    log
+  Download
+edges:
+Job.run | log | call log
+main | new Upload().run | call Job.run
+main | Upload | construct Upload no init
+main | new Download().run | call Job.run
+main | Download | construct Download no init

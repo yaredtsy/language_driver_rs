@@ -453,6 +453,38 @@ fn the_objects_bit_off_is_tc3() {
     );
 }
 
+/// With `INSTANCES` off the layer is TC4 exactly (`Caps::PARAMS | Caps::LOCALS | Caps::CAPTURES | Caps::MODULES | Caps::RELEVANCE | Caps::OBJECTS`): every entry of
+/// every row, written out whole, in `snapshots/context/instances-off.txt`. Blessed before TC5 step 2 changed any code and never changed since: the proof that the bit
+/// off is the layer of TC4.
+#[test]
+fn the_instances_bit_off_is_tc4() {
+    let mut text = String::new();
+    for (fixture, file, entry) in every_entry() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(&fixture);
+        let sem = Sem::open(&root, Path::new(&file)).unwrap();
+        let start = sem
+            .entry(&file, &entry, 0, STYLE)
+            .unwrap_or_else(|| panic!("{fixture}: no entry `{entry}`"));
+        let (_, graph) = solve_from(
+            &sem,
+            start,
+            Some(
+                Caps::PARAMS
+                    | Caps::LOCALS
+                    | Caps::CAPTURES
+                    | Caps::MODULES
+                    | Caps::RELEVANCE
+                    | Caps::OBJECTS,
+            ),
+        );
+        text.push_str(&format!("== {fixture} {entry}\n{graph:?}\n"));
+    }
+    analyzer_testkit::expect_file(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/context/instances-off.txt"),
+        &text,
+    );
+}
+
 /// Relevance moves no edge (`07-tc3`, "Relevance"): for every entry of every row, the edges with `RELEVANCE` on and off, each as (from def, site text, call /
 /// pass / construct / external / unresolved target) without digests, are the same set, and the bit never makes more contexts. Only contexts merge.
 #[test]
@@ -500,8 +532,11 @@ fn the_variable_counters_count_where_the_table_says() {
         let start = sem
             .entry(&file, &entry, 0, STYLE)
             .unwrap_or_else(|| panic!("{fixture}: no entry `{entry}`"));
-        let unmodelled =
-            (fixture.ends_with("/local-write-unmodelled") && entry == "main").then_some(1);
+        // `instance-parameter-property`: `this.w = …` in `Box`'s constructor is read as a write of the parameter `w` until TC5 step 4b (`policy.md`, the row's text)
+        let unmodelled = ((fixture.ends_with("/local-write-unmodelled")
+            || fixture.ends_with("/instance-parameter-property"))
+            && entry == "main")
+            .then_some(1);
         // what the engine named and the layer added to: `h()` under `const h = flag ? a : b`, and both calls of `let h = a; h(); h = b; h();`
         let (added, more_than_once) = match (fixture.rsplit('/').next().unwrap(), entry.as_str()) {
             ("local-either", "main") => (Some(1), None),
@@ -524,7 +559,7 @@ fn the_variable_counters_count_where_the_table_says() {
         // TC3's layer: the rows of TC4 step 4 are read with `OBJECTS` on, and `the_counters_of_the_object_rows` (`tests/context.rs`) says what they count
         for (layer, unmodelled, added, more_than_once) in [
             (
-                Caps::BUILT - Caps::OBJECTS,
+                Caps::BUILT - Caps::OBJECTS - Caps::INSTANCES,
                 unmodelled,
                 added,
                 more_than_once,
@@ -943,7 +978,7 @@ fn data_members_make_no_context() {
     // `d` is unknown, and an unknown member is dropped too (step 4c-fix): `{ d: Date.now() }` is the same key
     assert_eq!(calls[3].1, calls[0].1, "{{ d: Date.now() }} is one key too");
 
-    let (_, off) = solve(&sem, Some(Caps::BUILT - Caps::OBJECTS));
+    let (_, off) = solve(&sem, Some(Caps::BUILT - Caps::OBJECTS - Caps::INSTANCES));
     assert_eq!(contexts(&off)["report"].len(), 1);
 }
 
@@ -979,7 +1014,7 @@ fn the_trust_counters_are_said_once_per_body_and_only_with_objects() {
         assert_eq!(said(qname, Caps::BUILT), expected, "{qname}");
         // objects off: the layer says nothing of them
         assert_eq!(
-            said(qname, Caps::BUILT - Caps::OBJECTS),
+            said(qname, Caps::BUILT - Caps::OBJECTS - Caps::INSTANCES),
             [None, None, None],
             "{qname} off"
         );
