@@ -906,4 +906,13 @@ the missing rows). So 8-2c-1 also adds 8-2b's two fixtures (`key-undefined-besid
 8-2b's rule (B) and its reduce-before-test order; 8-2b's rule (A) is never built (D72's "`undefined` never in a key" replaces it). The
 five rows of 8-2c are in `policy.md` now.
 
+**8-2c-3's questions, answered (reviewer, 2026-11-28; 8-2c-1 `bf0d2e3` and 8-2c-2 `692b750` built).** (1) The two pinned digests of a
+call that passes nothing (`opt`, `withDefault` in `calls/keyed.rs`) move from the `undefined` key to the open key: that is D72's
+effect, and no digest is stored anywhere yet (D64: no tag before TC5), so the pins are rewritten with a comment naming D72. (2) A
+**wide** slot (too many functions to list) is unknown in a key too: every reader treats it as unknown at a call (no member to draw), and
+where the callee joins it with its own writes, unknown keeps those writes where wide swallowed them, so the change can only add edges.
+The same gate checks it. A pin that holds a wide slot may move for the same reason. (3) `Value::contains` lost its last non-test caller
+in 8-2c-2: `#[cfg(test)]`, accepted. (4) The `uniq -u` check cannot see the `*-off.txt` files (one line per row, the same in all five);
+the coder's per-file, word-level check is the proof for them.
+
 Next: [`09-tc5-instances.md`](09-tc5-instances.md)
