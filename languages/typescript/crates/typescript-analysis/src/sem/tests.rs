@@ -1122,3 +1122,85 @@ fn measure_the_seen_files_under_node_modules() {
         started.elapsed()
     );
 }
+
+/// TC5 step 1: what `Sem::member_of_class` and `Sem::bases` answer on the fixtures of the `instance-*` rows (`09-tc5` §9 row 4). Each test opens its project once.
+mod instances {
+    use super::*;
+    use crate::flow::{DefId, MemberOf};
+
+    fn open(fixture: &str) -> Sem {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/context")
+            .join(fixture);
+        Sem::open(&root, Path::new("src/main.ts")).unwrap()
+    }
+
+    fn def(sem: &Sem, qualname: &str) -> DefId {
+        sem.def_id(
+            sem.entry("src/main.ts", qualname, 0, STYLE)
+                .unwrap_or_else(|| panic!("no def {qualname}")),
+        )
+    }
+
+    fn member(sem: &Sem, class: &str, name: &str) -> MemberOf {
+        sem.member_of_class(def(sem, class), name, STYLE)
+    }
+
+    fn bases(sem: &Sem, class: &str) -> Vec<DefId> {
+        sem.bases(def(sem, class), STYLE).to_vec()
+    }
+
+    #[test]
+    fn a_member_is_the_nearest_def_up_the_base_classes() {
+        let sem = open("instance-base-class");
+        let (json, writer) = (def(&sem, "JsonWriter"), def(&sem, "Writer"));
+        assert_eq!(
+            member(&sem, "JsonWriter", "write"),
+            MemberOf::Def(def(&sem, "JsonWriter.write"))
+        );
+        assert_eq!(
+            member(&sem, "CsvWriter", "write"),
+            MemberOf::Def(def(&sem, "Writer.write"))
+        );
+        assert_eq!(member(&sem, "Writer", "nope"), MemberOf::Nothing);
+        assert_eq!(bases(&sem, "JsonWriter"), [json, writer]);
+        assert_eq!(bases(&sem, "Writer"), [writer]);
+    }
+
+    #[test]
+    fn implements_is_not_a_base() {
+        let sem = open("instance-interface");
+        assert_eq!(
+            member(&sem, "JsonWriter", "write"),
+            MemberOf::Def(def(&sem, "JsonWriter.write"))
+        );
+        assert_eq!(bases(&sem, "JsonWriter"), [def(&sem, "JsonWriter")]);
+    }
+
+    #[test]
+    fn an_abstract_method_is_a_signature_and_an_inherited_one_is_a_def() {
+        let sem = open("instance-this-dispatch");
+        assert_eq!(
+            member(&sem, "Upload", "step"),
+            MemberOf::Def(def(&sem, "Upload.step"))
+        );
+        assert_eq!(
+            member(&sem, "Upload", "run"),
+            MemberOf::Def(def(&sem, "Job.run"))
+        );
+        assert_eq!(member(&sem, "Job", "step"), MemberOf::Signature);
+    }
+
+    #[test]
+    fn a_method_with_no_body_is_a_signature() {
+        let sem = open("instance-signature-only");
+        assert_eq!(member(&sem, "Ambient", "write"), MemberOf::Signature);
+    }
+
+    #[test]
+    fn a_member_of_a_library_base_is_external_and_the_chain_stops_there() {
+        let sem = open("instance-external-base");
+        assert_eq!(member(&sem, "Bag", "clear"), MemberOf::External);
+        assert_eq!(bases(&sem, "Bag"), [def(&sem, "Bag")]);
+    }
+}

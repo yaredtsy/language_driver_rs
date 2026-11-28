@@ -439,7 +439,9 @@ fn holds_name(expr: &Expr) -> bool {
         | Expr::Class(_)
         | Expr::Object(_)
         | Expr::Omit(..)
-        | Expr::Default(..) => false,
+        | Expr::Default(..)
+        | Expr::New(_)
+        | Expr::This(_) => false,
     }
 }
 
@@ -468,7 +470,9 @@ fn reads_many_sources(env: &Env, expr: &Expr) -> bool {
         | Expr::Class(_)
         | Expr::Object(_)
         | Expr::Omit(..)
-        | Expr::Default(..) => None,
+        | Expr::Default(..)
+        | Expr::New(_)
+        | Expr::This(_) => None,
     };
     row.map(|row| &env.flow.vars[row]).is_some_and(|var| {
         var.capable && var.assigned.len() + usize::from(var.param.is_some()) >= 2

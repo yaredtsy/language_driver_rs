@@ -12,6 +12,7 @@ use super::view::{
     Binding, CallOrNew, Generic, TypeReference, elements_of, expression_of, initializer_of, spelled,
 };
 use super::*;
+use crate::flow::{DefId, MemberOf};
 
 /// Whether a function drawn at a call fits the type of the callee (`Sem::fits`). Plain words: no engine type crosses out of `sem` (rule 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +117,18 @@ pub(crate) enum Init<'p> {
     /// the project's to look into.
     External,
     /// The chain reaches a base the checker cannot name as a class (`extends mixin(Base)`, a value of type `any`): we do not know.
+    Unknown,
+}
+
+/// One step from a class to its base class (`Sem::base_class_of`).
+enum BaseStep<'p> {
+    /// The class has no `extends`.
+    NoBase,
+    /// The base is a project class.
+    Class(Func<'p>),
+    /// The base is outside project code, every declaration of it.
+    External,
+    /// The base cannot be named as a class.
     Unknown,
 }
 
@@ -772,53 +785,176 @@ impl Sem {
             if let Some(constructor) = self.constructor_of(class, style) {
                 return Init::Enter(constructor);
             }
-            let Some(node) = self.node_of(class, style) else {
-                return Init::Unknown;
-            };
-            let Some(heritage) = ast::get_class_extends_heritage_element(node) else {
-                return Init::Nothing;
-            };
-            let Some(base) = expression_of(heritage) else {
-                return Init::Unknown;
-            };
-            let _scope = self.region.enter();
-            let mut checker = self.checker();
-            let mut resolved: Vec<Resolved<'_>> = Vec::new();
-            let mut declarations = declarations_of(&mut checker, base);
-            if declarations.is_empty() {
-                // a library's class (`Error`) is an interface and a `var`: the same fallback as a `new` of it
-                if let Some(external) = self.external_declarations(&mut checker, base) {
-                    resolved = external;
-                }
-            } else {
-                declarations.dedup();
-                for declaration in declarations {
-                    let found = self.classify(&mut checker, declaration, style);
-                    if !resolved.contains(&found) {
-                        resolved.push(found);
-                    }
-                }
-            }
-            match resolved.as_slice() {
-                [Resolved::Def(base_class)]
-                    if self.kind_of(*base_class, style) == DefKind::Class =>
-                {
+            match self.base_class_of(class, style) {
+                BaseStep::NoBase => return Init::Nothing,
+                BaseStep::External => return Init::External,
+                BaseStep::Unknown => return Init::Unknown,
+                BaseStep::Class(base_class) => {
                     // a class that extends itself is an error in the program, not a loop here
-                    if seen.contains(base_class) {
+                    if seen.contains(&base_class) {
                         return Init::Unknown;
                     }
-                    seen.push(*base_class);
-                    class = *base_class;
+                    seen.push(base_class);
+                    class = base_class;
                 }
-                [_, ..]
-                    if resolved
-                        .iter()
-                        .all(|r| matches!(r, Resolved::External { .. })) =>
-                {
-                    return Init::External;
-                }
-                _ => return Init::Unknown,
             }
+        }
+    }
+
+    /// One step from a class to its base class, as `init_chain` and `bases` take it: the `extends` expression's declarations, each as `classify` says.
+    fn base_class_of<'p>(&'p self, class: Func<'p>, style: MarkerStyle<'_>) -> BaseStep<'p> {
+        let Some(node) = self.node_of(class, style) else {
+            return BaseStep::Unknown;
+        };
+        let Some(heritage) = ast::get_class_extends_heritage_element(node) else {
+            return BaseStep::NoBase;
+        };
+        let Some(base) = expression_of(heritage) else {
+            return BaseStep::Unknown;
+        };
+        let _scope = self.region.enter();
+        let mut checker = self.checker();
+        let mut resolved: Vec<Resolved<'_>> = Vec::new();
+        let mut declarations = declarations_of(&mut checker, base);
+        if declarations.is_empty() {
+            // a library's class (`Error`) is an interface and a `var`: the same fallback as a `new` of it
+            if let Some(external) = self.external_declarations(&mut checker, base) {
+                resolved = external;
+            }
+        } else {
+            declarations.dedup();
+            for declaration in declarations {
+                let found = self.classify(&mut checker, declaration, style);
+                if !resolved.contains(&found) {
+                    resolved.push(found);
+                }
+            }
+        }
+        match resolved.as_slice() {
+            [Resolved::Def(base_class)] if self.kind_of(*base_class, style) == DefKind::Class => {
+                BaseStep::Class(*base_class)
+            }
+            [_, ..]
+                if resolved
+                    .iter()
+                    .all(|r| matches!(r, Resolved::External { .. })) =>
+            {
+                BaseStep::External
+            }
+            _ => BaseStep::Unknown,
+        }
+    }
+
+    /// `class`, then each project base class in order (TC5, `09-tc5` §9 row 4): it stops at the first base that is not a project class (a library class, an
+    /// unknown expression). Kept per program. A number of another program gives `class` alone.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
+    pub(crate) fn bases(&self, class: DefId, style: MarkerStyle<'_>) -> Arc<[DefId]> {
+        if let Some(found) = self.flows.bases.borrow().get(&class) {
+            return Arc::clone(found);
+        }
+        let mut chain = vec![class];
+        if let Some(mut at) = self.func(class) {
+            while let BaseStep::Class(base) = self.base_class_of(at, style) {
+                let id = self.def_id(base);
+                // a class that extends itself is an error in the program, not a loop here
+                if chain.contains(&id) {
+                    break;
+                }
+                chain.push(id);
+                at = base;
+            }
+        }
+        let chain: Arc<[DefId]> = chain.into();
+        self.flows
+            .bases
+            .borrow_mut()
+            .insert(class, Arc::clone(&chain));
+        chain
+    }
+
+    /// What `name` is on an instance of the project class `class` (TC5, `09-tc5` §9 row 4): the property of the class's instance type, then its declarations.
+    /// Each in a library counts **library**; each that is a def with a body (a method, an accessor, a property whose initializer is an arrow or a function
+    /// expression the outline holds) counts **def**; each other counts **signature**. Exactly one distinct def is `Def` (the overload signatures beside their
+    /// implementation do not matter); two or more are `Signature`; else any library is `External`; else `Signature`. Kept per program per `(class, name)`.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
+    pub(crate) fn member_of_class(
+        &self,
+        class: DefId,
+        name: &str,
+        style: MarkerStyle<'_>,
+    ) -> MemberOf {
+        let key = (class, Box::<str>::from(name));
+        if let Some(found) = self.flows.members.borrow().get(&key) {
+            return *found;
+        }
+        let found = self.member_of_class_unkept(class, name, style);
+        self.flows.members.borrow_mut().insert(key, found);
+        found
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
+    fn member_of_class_unkept(&self, class: DefId, name: &str, style: MarkerStyle<'_>) -> MemberOf {
+        let Some(node) = self.func(class).and_then(|func| self.node_of(func, style)) else {
+            return MemberOf::Nothing;
+        };
+        let _scope = self.region.enter();
+        let mut checker = self.checker();
+        let Some(symbol) = symbol_of_declaration(&mut checker, node) else {
+            return MemberOf::Nothing;
+        };
+        let instance = checker.get_declared_type_of_symbol_exported(symbol);
+        let Some(property) = checker.get_property_of_type_exported(instance, name) else {
+            return MemberOf::Nothing;
+        };
+        let (mut defs, mut library) = (Vec::new(), false);
+        for &declaration in property.declarations() {
+            let Some(file_node) = ast::get_source_file_of_node(declaration) else {
+                continue;
+            };
+            let file = File {
+                node: file_node,
+                _sem: PhantomData,
+                _one_thread: PhantomData,
+            };
+            if !self.is_project_code(file) {
+                library = true;
+                continue;
+            }
+            let Some(file_defs) = self.file_defs(file, style) else {
+                continue;
+            };
+            // a method or an accessor is the def; a property that holds an arrow or a function expression is the def of that expression
+            let holder = match declaration.kind() {
+                Kind::PropertyDeclaration | Kind::PropertyAssignment => {
+                    initializer_of(declaration).map(unwrap_expression)
+                }
+                _ => Some(declaration),
+            };
+            let Some(index) = holder
+                .filter(|node| {
+                    node.body().is_some()
+                        && matches!(
+                            node.kind(),
+                            Kind::MethodDeclaration
+                                | Kind::GetAccessor
+                                | Kind::SetAccessor
+                                | Kind::ArrowFunction
+                                | Kind::FunctionExpression
+                        )
+                })
+                .and_then(|node| file_defs.def_of.get(&node).copied())
+            else {
+                continue;
+            };
+            let id = self.def_id(Func::def(file, index));
+            if !defs.contains(&id) {
+                defs.push(id);
+            }
+        }
+        match defs.as_slice() {
+            [only] => MemberOf::Def(*only),
+            [] if library => MemberOf::External,
+            _ => MemberOf::Signature,
         }
     }
 

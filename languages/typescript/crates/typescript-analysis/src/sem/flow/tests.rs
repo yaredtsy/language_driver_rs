@@ -107,7 +107,15 @@ fn expr(sem: &Sem, own: DefId, text: &str, expr: &Expr) -> String {
             self::expr(sem, own, text, value),
             self::expr(sem, own, text, default)
         ),
+        Expr::New(callee) => format!("new {}", self::expr(sem, own, text, callee)),
+        Expr::This(id) => format!("this {}", qualname(sem, *id)),
     }
+}
+
+/// The qualname of a def of this program.
+fn qualname(sem: &Sem, def: DefId) -> String {
+    let func = sem.func(def).expect("a def of this program");
+    sem.describe(func, STYLE).qualname
 }
 
 /// A site as `<kind> <callee> (<args>)`, plus ` in anon#<i>`; `(-)` for arguments that were not read.
@@ -119,6 +127,7 @@ fn show(sem: &Sem, own: DefId, text: &str, site: &SiteFlow) -> String {
         FlowKind::Tagged => "tagged",
         FlowKind::Decorator => "decorator",
         FlowKind::Accessor => "accessor",
+        FlowKind::Super => "super",
     };
     let args = match &site.args {
         None => "-".to_owned(),
@@ -126,7 +135,10 @@ fn show(sem: &Sem, own: DefId, text: &str, site: &SiteFlow) -> String {
             .iter()
             .map(|arg| {
                 let spread = if arg.spread { "..." } else { "" };
-                format!("{spread}{}", expr(sem, own, text, &arg.value))
+                let class = arg.class.map_or(String::new(), |class| {
+                    format!(" [class {}]", qualname(sem, class))
+                });
+                format!("{spread}{}{class}", expr(sem, own, text, &arg.value))
             })
             .collect::<Vec<_>>()
             .join(", "),
@@ -134,8 +146,14 @@ fn show(sem: &Sem, own: DefId, text: &str, site: &SiteFlow) -> String {
     let anon = site
         .anon
         .map_or(String::new(), |index| format!(" in anon#{index}"));
+    let receiver = site.receiver.as_ref().map_or(String::new(), |receiver| {
+        let class = site.receiver_class.map_or(String::new(), |class| {
+            format!(" [class {}]", qualname(sem, class))
+        });
+        format!(" on {}{class}", expr(sem, own, text, receiver))
+    });
     format!(
-        "{kind} {} ({args}){anon}",
+        "{kind} {}{receiver} ({args}){anon}",
         expr(sem, own, text, &site.callee)
     )
 }
@@ -265,7 +283,9 @@ fn holds_a_def(expr: &Expr) -> bool {
         | Expr::Param(_)
         | Expr::Anon(_)
         | Expr::Class(_)
-        | Expr::Var(_) => false,
+        | Expr::Var(_)
+        | Expr::New(_)
+        | Expr::This(_) => false,
     }
 }
 
@@ -289,7 +309,7 @@ fn the_table_of_flow_reads_each_callee_and_argument() {
             "call ? (anon#1, def flow.<locals>.named)",
             "call ? (oneof(def held | def target), oneof(param#0 | def held), oneof(param#0 | def held), oneof(param#0 | def held))",
             "call ? (data, data, data, data, data, data, data)",
-            "call ? (class Shape, ?, ?, {held: def held}, ?, param#1)",
+            "call ? (class Shape, new class Shape, ?, {held: def held}, ?, param#1)",
             "new class Shape ()",
             "jsx def Card ({title: data})",
             "call ? (anon#2)",
@@ -640,6 +660,14 @@ impl crate::eval::World for OfSem<'_> {
     fn module_value(&self, _var: crate::flow::VarId) -> crate::value::Value {
         unreachable!("the tables are not evaluated here")
     }
+
+    fn member(&self, class: DefId, name: &str) -> crate::flow::MemberOf {
+        self.0.member_of_class(class, name, STYLE)
+    }
+
+    fn bases(&self, class: DefId) -> Arc<[DefId]> {
+        self.0.bases(class, STYLE)
+    }
 }
 
 /// The defs of `file` (whose text is `text`), in outline order, then the file's own code as `FILE`, each with its name.
@@ -895,7 +923,7 @@ fn a_name_of_a_parameter_is_its_place() {
             "call param#0 ()",
             "call var x@16 ()",
             "call ? ()",
-            "call ? (anon#0)",
+            "call ? on ? (anon#0)",
             "call var cb@21 () in anon#0",
             "call ? (anon#1)",
             "call param#0 () in anon#1",
@@ -917,7 +945,10 @@ fn a_name_of_a_parameter_is_its_place() {
     assert_eq!(site("overParams", 0), ["call param#0 ()"]);
     assert_eq!(site("Holder.constructor", 0), ["call param#0 ()"]);
     assert_eq!(site("Holder.handler", 0), ["call param#0 ()"]);
-    assert_eq!(site("Holder.run", 0), ["call ? ()"]);
+    assert_eq!(
+        site("Holder.run", 0),
+        ["call member(this Holder.run, cb) on this Holder.run ()"]
+    );
 }
 
 /// An untyped parameter is `any`, which can hold a function.
@@ -958,7 +989,9 @@ fn vars_in(expr: &Expr, out: &mut Vec<crate::flow::VarId>) {
         | Expr::Def(_)
         | Expr::Class(_)
         | Expr::Param(_)
-        | Expr::Anon(_) => {}
+        | Expr::Anon(_)
+        | Expr::New(_)
+        | Expr::This(_) => {}
     }
 }
 
@@ -1164,4 +1197,61 @@ fn a_data_typed_variable_records_what_it_is_assigned() {
     );
     assert!(!row.open);
     assert_eq!(row.uses, Uses::default());
+}
+
+/// TC5 step 1: the table writes the facts step 2 and step 4 read: `Arg::class`, `SiteFlow::receiver` and `receiver_class`, `Expr::This`, `FlowKind::Super`. The
+/// tables of the `instance-*` rows, as `show` prints them.
+mod instances {
+    use super::*;
+
+    fn sites_of(fixture: &str, qualname: &str) -> Vec<String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/context")
+            .join(fixture);
+        let sem = Sem::open(&root, Path::new("src/main.ts")).unwrap();
+        super::sites(&sem, "src/main.ts", qualname, 0)
+    }
+
+    #[test]
+    fn an_argument_whose_type_is_a_class_carries_it() {
+        // `main(j: JsonWriter)` calls `emit(j)`; `Holder.go` calls `emit(this.json)`, the field declared `JsonWriter`
+        assert_eq!(
+            sites_of("instance-static-class", "main"),
+            ["call def emit (param#0 [class JsonWriter])"]
+        );
+        assert_eq!(
+            sites_of("instance-static-class", "Holder.go"),
+            ["call def emit (member(this Holder.go, json) [class JsonWriter])"]
+        );
+    }
+
+    #[test]
+    fn an_argument_the_layer_already_has_a_value_for_carries_no_class() {
+        // `emit(new JsonWriter())`: a `new` is a value of the layer
+        assert_eq!(
+            sites_of("instance-interface", "main"),
+            [
+                "call def emit (new class JsonWriter)",
+                "new class JsonWriter ()"
+            ]
+        );
+    }
+
+    #[test]
+    fn this_in_an_arrow_def_is_the_enclosing_methods() {
+        // `go` is an arrow def inside `later`; its `this` is `later`'s, and the static type of `this` is a type parameter, so no class
+        assert_eq!(
+            sites_of("instance-this-in-arrow-def", "K.later.<locals>.go"),
+            ["call def K.flush on this K.later ()"]
+        );
+    }
+
+    #[test]
+    fn a_call_of_super_is_a_site_of_its_own_kind() {
+        // the callee of `super()` is nothing the table names; the kind says what it is
+        assert_eq!(
+            sites_of("instance-this-in-constructor", "Sub.constructor"),
+            ["super ? ()"]
+        );
+    }
 }

@@ -298,7 +298,7 @@ mod tests {
 
     use super::*;
     use crate::caps::Caps;
-    use crate::flow::{Expr, Flow, Param, Part, Uses, Var};
+    use crate::flow::{Expr, Flow, MemberOf, Param, Part, Uses, Var};
     use crate::nested::{CaptureList, ObjectData};
     use crate::value::{Captures, ObjectId, Value};
 
@@ -367,6 +367,14 @@ mod tests {
         }
 
         fn module_value(&self, _var: VarId) -> Value {
+            unreachable!("these tests do not evaluate")
+        }
+
+        fn member(&self, _class: DefId, _name: &str) -> MemberOf {
+            unreachable!("these tests do not evaluate")
+        }
+
+        fn bases(&self, _class: DefId) -> Arc<[DefId]> {
             unreachable!("these tests do not evaluate")
         }
     }

@@ -486,6 +486,7 @@ mod tests {
         Arg {
             value: Expr::Def(d(index)),
             spread,
+            class: None,
         }
     }
 

@@ -167,6 +167,12 @@ pub(crate) struct SiteFlow {
     /// What the site is: a `new` and a JSX tag construct a class held by a value, a call does not (TC4 step 7).
     pub(crate) kind: FlowKind,
     pub(crate) callee: Expr,
+    /// For a call whose callee is a property access (`r.m()`, `r?.m()`, `r["m"]()`): `r`, as `expr_of` writes it. `None` for every other site and kind.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
+    pub(crate) receiver: Option<Expr>,
+    /// The project class `receiver`'s static type is an instance of, read as `Arg::class` is.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
+    pub(crate) receiver_class: Option<DefId>,
     /// `Some` for a call or a `new` (its arguments) and for JSX (one `Expr::Object`: the attributes, TC4). `None` for the other kinds: **not read**, which a
     /// later phase takes as unknown, never as "no argument".
     pub(crate) args: Option<Box<[Arg]>>,
@@ -190,6 +196,22 @@ pub(crate) enum FlowKind {
     Tagged,
     Decorator,
     Accessor,
+    /// `super(…)`: a call of the base class's constructor (TC5: its `this` is the caller's).
+    Super,
+}
+
+/// What a member name is on an instance of a project class (`09-tc5` §9 row 4), as `Sem::member_of_class` answers it.
+#[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MemberOf {
+    /// A def with a body: the class's own, or the nearest base class's.
+    Def(DefId),
+    /// Declared with no body (abstract, ambient, a field with no function), or more than one def: not guessed.
+    Signature,
+    /// Declared by a library (the bundled libraries, a package).
+    External,
+    /// No such member.
+    Nothing,
 }
 
 /// One argument of a call.
@@ -198,6 +220,9 @@ pub(crate) struct Arg {
     pub(crate) value: Expr,
     /// `...xs`: `value` is what is spread, and it is not one argument.
     pub(crate) spread: bool,
+    /// The project class the argument's static type is an instance of (`09-tc5` §9 row 3); read only where `value` is not already a value: `None` for a def,
+    /// an anonymous function, a class, data, `undefined`, an object, a `new`, and for a spread.
+    pub(crate) class: Option<DefId>,
 }
 
 /// An anonymous function written in a body.
@@ -239,6 +264,10 @@ pub(crate) enum Expr {
     Default(Box<Expr>, Box<Expr>),
     /// A name the checker resolves to a project class (TC4 step 7): constructed by `new` and by a JSX tag, never called.
     Class(DefId),
+    /// `new X(…)`: an instance of what `X` is (TC5). `X` is the callee expression; never `Unknown` (that is `Unknown`).
+    New(Box<Expr>),
+    /// `this`: the receiver of `def`, the nearest def around it that has a `this` of its own (TC5, `09-tc5` §9 row 6).
+    This(DefId),
 }
 
 /// One part of an `Expr::Object`.

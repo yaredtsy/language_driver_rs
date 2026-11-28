@@ -73,7 +73,7 @@ params:
 vars:
   opts@12 param#0 capable uses(receiver, called: onDone)
 sites:
-  call member(param#0, onDone) ()
+  call member(param#0, onDone) on param#0 ()
 anons: 0
 handed: none
 == Panel
@@ -100,7 +100,7 @@ params:
 vars:
   w@17 param#0 capable uses(receiver, called: write)
 sites:
-  call member(param#0, write) ()
+  call member(param#0, write) on param#0 ()
 anons: 0
 handed: none
 == pick
@@ -130,10 +130,10 @@ sites:
   call var h@24 ()
   call def open ({onDone: def encode})
   jsx def Panel ({onClose: def join})
-  call def send (?)
+  call def send (new class Json)
   new class Json ()
   call def pick ()
-  call ? ()
+  call ? on ? ()
   call def twice (def encode)
   call ? ()
   call def each (anon#0)
@@ -191,7 +191,7 @@ handed:
 params: none
 vars: none
 sites:
-  call def send (?)
+  call def send (new class Json)
   new class Json ()
 anons: 0
 handed: none
@@ -200,7 +200,7 @@ params: none
 vars: none
 sites:
   call def pick ()
-  call ? ()
+  call ? on ? ()
 anons: 0
 handed: none
 == lineH

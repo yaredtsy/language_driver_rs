@@ -123,6 +123,8 @@ impl Marks<'_> {
             | Expr::Anon(_)
             | Expr::Class(_)
             | Expr::Var(_) => {}
+            // read from TC5 step 2 (`New`) and step 4 (`This`)
+            Expr::New(_) | Expr::This(_) => {}
         }
     }
 
@@ -181,7 +183,7 @@ mod tests {
 
     use super::*;
     use crate::caps::Caps;
-    use crate::flow::{Arg, FlowKind, HandedFlow, Param, SiteFlow, Var, VarId};
+    use crate::flow::{Arg, FlowKind, HandedFlow, MemberOf, Param, SiteFlow, Var, VarId};
     use crate::nested::CaptureList;
     use crate::value::{Captures, Value};
 
@@ -244,6 +246,14 @@ mod tests {
         fn module_value(&self, _var: VarId) -> Value {
             unreachable!("these tests do not evaluate")
         }
+
+        fn member(&self, _class: DefId, _name: &str) -> MemberOf {
+            unreachable!("these tests do not evaluate")
+        }
+
+        fn bases(&self, _class: DefId) -> Arc<[DefId]> {
+            unreachable!("these tests do not evaluate")
+        }
     }
 
     fn d(index: u32) -> DefId {
@@ -282,11 +292,14 @@ mod tests {
             span: Span { start: 0, end: 0 },
             kind: FlowKind::Call,
             callee,
+            receiver: None,
+            receiver_class: None,
             args: Some(
                 args.into_iter()
                     .map(|value| Arg {
                         value,
                         spread: false,
+                        class: None,
                     })
                     .collect(),
             ),

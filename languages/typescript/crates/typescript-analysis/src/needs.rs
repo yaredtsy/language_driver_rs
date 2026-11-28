@@ -205,6 +205,8 @@ pub(crate) fn each_in(expr: &Expr, objects: bool, each: &mut dyn FnMut(&Expr)) {
         | Expr::Var(_)
         | Expr::Anon(_)
         | Expr::Class(_) => {}
+        // read from TC5 step 2 (`New`) and step 4 (`This`)
+        Expr::New(_) | Expr::This(_) => {}
     }
 }
 
@@ -239,7 +241,7 @@ mod tests {
 
     use super::*;
     use crate::caps::Caps;
-    use crate::flow::{Arg, FlowKind, SiteFlow, Var};
+    use crate::flow::{Arg, FlowKind, MemberOf, SiteFlow, Var};
     use crate::nested::CaptureList;
     use crate::value::{Captures, Value};
     use typescript_syntax::Span;
@@ -307,6 +309,14 @@ mod tests {
         fn module_value(&self, _var: VarId) -> Value {
             unreachable!("these tests do not evaluate")
         }
+
+        fn member(&self, _class: DefId, _name: &str) -> MemberOf {
+            unreachable!("these tests do not evaluate")
+        }
+
+        fn bases(&self, _class: DefId) -> Arc<[DefId]> {
+            unreachable!("these tests do not evaluate")
+        }
     }
 
     fn d(index: u32) -> DefId {
@@ -344,6 +354,8 @@ mod tests {
                     span: Span { start: 0, end: 0 },
                     kind: FlowKind::Call,
                     callee,
+                    receiver: None,
+                    receiver_class: None,
                     args: Some(Box::new([] as [Arg; 0])),
                     anon: None,
                 })

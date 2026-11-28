@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use indexmap::IndexSet;
 use tsrs_ast::modifierflags::ModifierFlags;
 use tsrs_ast::{Symbol, SymbolFlags};
-use tsrs_checker::{Type, TypeFlags};
+use tsrs_checker::{ObjectFlags, Type, TypeFlags};
 
 use super::collect::{CallNode, SiteKind, unwrap_expression};
 use super::handed::HandOvers;
@@ -20,7 +20,8 @@ use super::view::{
 };
 use super::*;
 use crate::flow::{
-    AnonFlow, Arg, DefId, Expr, Flow, FlowKind, HandedFlow, Param, Part, SiteFlow, Uses, Var, VarId,
+    AnonFlow, Arg, DefId, Expr, Flow, FlowKind, HandedFlow, MemberOf, Param, Part, SiteFlow, Uses,
+    Var, VarId,
 };
 use crate::trust::Trust;
 
@@ -43,6 +44,12 @@ pub(super) struct Flows {
     relevance: RefCell<PerBit<Arc<[bool]>>>,
     /// What the program says of each variable's object (`trust::trust_of_component`): trusted or not, and the methods called on it. Kept the same way as `relevance`: a fact of the code.
     trust: RefCell<HashMap<VarId, Trust>>,
+    /// A class and its project base classes (`Sem::bases`): a fact of the code.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
+    pub(super) bases: RefCell<HashMap<DefId, Arc<[DefId]>>>,
+    /// What a member name is on an instance of a class (`Sem::member_of_class`): a fact of the code.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
+    pub(super) members: RefCell<HashMap<(DefId, Box<str>), MemberOf>>,
 }
 
 /// The next program's number. It never reaches an output: it only tells two programs' numbers apart.
@@ -57,6 +64,8 @@ impl Flows {
             needs: RefCell::new(HashMap::new()),
             relevance: RefCell::new(HashMap::new()),
             trust: RefCell::new(HashMap::new()),
+            bases: RefCell::new(HashMap::new()),
+            members: RefCell::new(HashMap::new()),
         }
     }
 }
@@ -1042,6 +1051,9 @@ impl Reader<'_, '_> {
     fn site(&mut self, call: &CallNode, anons: &[AnonFlow]) -> SiteFlow {
         let kind = match call.kind {
             SiteKind::Call if call.call.kind() == Kind::NewExpression => FlowKind::New,
+            SiteKind::Call if unwrap_expression(call.expr).kind() == Kind::SuperKeyword => {
+                FlowKind::Super
+            }
             SiteKind::Call => FlowKind::Call,
             SiteKind::Jsx => FlowKind::Jsx,
             SiteKind::Tagged => FlowKind::Tagged,
@@ -1060,8 +1072,16 @@ impl Reader<'_, '_> {
                 }
             }
         }
+        // `r.m()`: what `r` is, and the project class its type is an instance of (TC5); read by nothing before TC5 step 2
+        let (receiver, receiver_class) = match self.receiver_of(call.expr, kind) {
+            Some((object, value)) => {
+                let class = self.static_class(object, &value);
+                (Some(value), class)
+            }
+            None => (None, None),
+        };
         let args = match kind {
-            FlowKind::Call | FlowKind::New => Some(
+            FlowKind::Call | FlowKind::New | FlowKind::Super => Some(
                 arguments_of(call.call)
                     .iter()
                     .map(|&argument| self.argument(argument))
@@ -1071,6 +1091,7 @@ impl Reader<'_, '_> {
                 vec![Arg {
                     value: self.jsx_attributes(call.call),
                     spread: false,
+                    class: None,
                 }]
                 .into(),
             ),
@@ -1085,9 +1106,90 @@ impl Reader<'_, '_> {
             span: call.span,
             kind,
             callee,
+            receiver,
+            receiver_class,
             args,
             anon,
         }
+    }
+
+    /// For a call whose callee is a property access (`r.m()`, `r?.m()`, `r["m"]()` with a string key): the node of `r` and what `expr_of` writes for it.
+    fn receiver_of(&mut self, callee: P<Node>, kind: FlowKind) -> Option<(P<Node>, Expr)> {
+        if kind != FlowKind::Call {
+            return None;
+        }
+        let access = unwrap_expression(callee);
+        match access.kind() {
+            Kind::PropertyAccessExpression => {}
+            Kind::ElementAccessExpression => {
+                let string_key = ElementAccess::cast(access)
+                    .map(ElementAccess::argument)
+                    .filter(|argument| {
+                        matches!(
+                            argument.kind(),
+                            Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral
+                        )
+                    })
+                    .and_then(|argument| self.property_name(argument));
+                string_key?;
+            }
+            _ => return None,
+        }
+        let object = expression_of(access)?;
+        let value = self.expr_of(object);
+        Some((object, value))
+    }
+
+    /// The project class the static type of `node` is an instance of (`09-tc5` §9 row 3), for a `value` that is not already a value of the layer. A class
+    /// type, or a reference to a generic class; an interface, a union, `any`, a type parameter, `this`'s type and a library class are none.
+    fn static_class(&mut self, node: P<Node>, value: &Expr) -> Option<DefId> {
+        if matches!(
+            value,
+            Expr::Def(_)
+                | Expr::Anon(_)
+                | Expr::Class(_)
+                | Expr::Data
+                | Expr::Undefined
+                | Expr::Object(_)
+                | Expr::New(_)
+        ) {
+            return None;
+        }
+        let ty = self.checker.get_type_at_location(node);
+        if !ty.flags().intersects(TypeFlags::Object) {
+            return None;
+        }
+        let flags = ty.object_flags();
+        let symbol = if flags.intersects(ObjectFlags::Class) {
+            ty.symbol()
+        } else if flags.intersects(ObjectFlags::Reference) {
+            let target = ty.target()?;
+            if !target.object_flags().intersects(ObjectFlags::Class) {
+                return None;
+            }
+            target.symbol()
+        } else {
+            None
+        }?;
+        let declaration = symbol.value_declaration()?;
+        if !matches!(
+            declaration.kind(),
+            Kind::ClassDeclaration | Kind::ClassExpression
+        ) {
+            return None;
+        }
+        let file = File {
+            node: ast::get_source_file_of_node(declaration)?,
+            _sem: PhantomData,
+            _one_thread: PhantomData,
+        };
+        if !self.sem.is_project_code(file) {
+            return None;
+        }
+        let defs = self.sem.file_defs(file, self.style)?;
+        let &index = defs.def_of.get(&declaration)?;
+        (defs.outline.defs[index].kind == DefKind::Class)
+            .then(|| self.sem.def_id(Func::def(file, index)))
     }
 
     /// The one argument of a JSX site (`08-tc4` §2): an `Object` of the attributes of `tag`, a `JsxOpeningElement` or a `JsxSelfClosingElement`, and last
@@ -1168,11 +1270,15 @@ impl Reader<'_, '_> {
             return Arg {
                 value: expression_of(argument).map_or(Expr::Unknown, |inner| self.expr_of(inner)),
                 spread: true,
+                class: None,
             };
         }
+        let value = self.expr_of(argument);
+        let class = self.static_class(argument, &value);
         Arg {
-            value: self.expr_of(argument),
+            value,
             spread: false,
+            class,
         }
     }
 
@@ -1385,6 +1491,28 @@ impl Reader<'_, '_> {
         }
     }
 
+    /// `this` at `node`: the def whose receiver it is. The `this` container skips arrows, so an arrow's `this` is its enclosing def's; a class's arrow property
+    /// is the exception, a def of its own whose `this` is the instance. An anonymous `function () {}`, a field initializer, a static block and a file's top
+    /// are not a def with a receiver the table can name: `Unknown`.
+    fn this_of(&mut self, node: P<Node>) -> Expr {
+        let container = ast::get_this_container(node, false, false);
+        if let Some(&index) = self.defs.def_of.get(&container) {
+            return Expr::This(self.sem.def_id(Func::def(self.file, index)));
+        }
+        if container.kind() == Kind::PropertyDeclaration
+            && let Some(initializer) = initializer_of(container).map(unwrap_expression)
+            && initializer.kind() == Kind::ArrowFunction
+            && let Some(&index) = self.defs.def_of.get(&initializer)
+        {
+            let text = self.file.node.text();
+            let (arrow, at) = (own_span(text, initializer), own_span(text, node));
+            if arrow.start <= at.start && at.end <= arrow.end {
+                return Expr::This(self.sem.def_id(Func::def(self.file, index)));
+            }
+        }
+        Expr::Unknown
+    }
+
     /// What the expression is, as far as the code alone says (`crate::flow::Expr`).
     fn expr_of(&mut self, node: P<Node>) -> Expr {
         let node = unwrap_expression(node);
@@ -1459,6 +1587,12 @@ impl Reader<'_, '_> {
                     _ => Expr::Unknown,
                 }
             }
+            // `new X(…)`: an instance of what `X` is (TC5)
+            Kind::NewExpression => {
+                new_of(expression_of(node).map_or(Expr::Unknown, |callee| self.expr_of(callee)))
+            }
+            // `this`: the receiver of the nearest def around it that has a `this` of its own (TC5)
+            Kind::ThisKeyword => self.this_of(node),
             Kind::ObjectLiteralExpression => {
                 let mut parts = Vec::new();
                 for &property in properties_of(node) {
@@ -1557,7 +1691,18 @@ fn reads_a_name(expr: &Expr) -> bool {
         | Expr::Object(_)
         | Expr::Omit(..)
         | Expr::Default(..)
-        | Expr::OneOf(_) => false,
+        | Expr::OneOf(_)
+        // TC5 step 4 decides `this`
+        | Expr::New(_)
+        | Expr::This(_) => false,
+    }
+}
+
+/// The only maker of `Expr::New`: `Unknown` when the callee is.
+fn new_of(callee: Expr) -> Expr {
+    match callee {
+        Expr::Unknown => Expr::Unknown,
+        callee => Expr::New(Box::new(callee)),
     }
 }
 

@@ -18,7 +18,7 @@ params:
 vars:
   o@3 param#0 capable uses(receiver, called: a)
 sites:
-  call member(param#0, a) ()
+  call member(param#0, a) on param#0 ()
 anons: 0
 handed: none
 == writes
@@ -35,7 +35,7 @@ params:
 vars:
   x@5 param#0 capable uses(receiver, called: a)
 sites:
-  call member(param#0, a) ()
+  call member(param#0, a) on param#0 ()
 anons: 0
 handed: none
 == writesThrough
@@ -101,7 +101,7 @@ vars:
   b@34 capable = member(param#1, b)
   later@35 capable = param#0
 sites:
-  call member(var o@33, a) ()
+  call member(var o@33, a) on var o@33 ()
 anons: 0
 handed:
   x param#0
@@ -146,7 +146,7 @@ params:
 vars:
   props@42 param#0 capable uses(receiver, called: a)
 sites:
-  call member(member(param#0, o), a) ()
+  call member(member(param#0, o), a) on member(param#0, o) ()
 anons: 0
 handed: none
 == jsx
@@ -186,7 +186,7 @@ params:
 vars:
   o@47 param#0 capable uses(receiver, called: c)
 sites:
-  call member(param#0, c) ()
+  call member(param#0, c) on param#0 ()
 anons: 0
 handed: none
 == deep
@@ -219,7 +219,7 @@ vars:
   n@55 param#1
 sites:
   call def down (param#0, data)
-  call member(param#0, a) ()
+  call member(param#0, a) on param#0 ()
 anons: 0
 handed:
   o param#0
@@ -312,9 +312,9 @@ handed: none
 params: none
 vars: none
 sites:
-  call member(var FILE:sharedHolder@68, a) ()
-  call member(var FILE:ownHolder@69, a) ()
-  call member(var FILE:sharedHolder@68, a) ()
+  call member(var FILE:sharedHolder@68, a) on var FILE:sharedHolder@68 ()
+  call member(var FILE:ownHolder@69, a) on var FILE:ownHolder@69 ()
+  call member(var FILE:sharedHolder@68, a) on var FILE:sharedHolder@68 ()
 anons: 0
 handed: none
 == counter.n.k
@@ -343,7 +343,7 @@ params: none
 vars: none
 this: uses(receiver, called: k)
 sites:
-  call def counter.n.k ()
+  call def counter.n.k on member(this counter.call, n) ()
 anons: 0
 handed: none
 == plain

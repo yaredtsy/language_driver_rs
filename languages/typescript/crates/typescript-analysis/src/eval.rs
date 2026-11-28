@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::caps::Caps;
 use crate::env::{Env, MODULE_READS_MODULE, VARIABLE_ROUNDS_CAPPED};
-use crate::flow::{DefId, Expr, Flow, Part, VarId};
+use crate::flow::{DefId, Expr, Flow, MemberOf, Part, VarId};
 use crate::needs::each_in;
 use crate::nested::{CaptureList, ObjectData, VALUE_WIDENED_DEPTH, VALUE_WIDENED_MEMBERS};
 use crate::trust::{self, Calls, Trust};
@@ -58,6 +58,12 @@ pub(crate) trait World {
     /// The value of `var`, a variable of a file's own code (`DefId::index` is `None`): its row of that file's table, solved under the open key, kept for the
     /// request. Unknown when the file has no table.
     fn module_value(&self, var: VarId) -> Value;
+    /// What `name` is on an instance of the project class `class` (TC5, `09-tc5` §9 row 4).
+    #[expect(dead_code, reason = "read by TC5 step 2")]
+    fn member(&self, class: DefId, name: &str) -> MemberOf;
+    /// `class`, then each project base class in order (TC5, `09-tc5` §9 row 4).
+    #[expect(dead_code, reason = "read by TC5 step 2")]
+    fn bases(&self, class: DefId) -> Arc<[DefId]>;
 }
 
 /// A world that counts nothing: `solve` asks the same questions many times over while it settles, and the facts are said once, in its last round.
@@ -117,6 +123,14 @@ impl World for Quiet<'_> {
     fn module_value(&self, var: VarId) -> Value {
         self.0.module_value(var)
     }
+
+    fn member(&self, class: DefId, name: &str) -> MemberOf {
+        self.0.member(class, name)
+    }
+
+    fn bases(&self, class: DefId) -> Arc<[DefId]> {
+        self.0.bases(class)
+    }
 }
 
 /// Where the value of a variable comes from while an expression is evaluated.
@@ -155,6 +169,8 @@ fn eval_below(world: &dyn World, env: &Env, expr: &Expr, below: u32, vars: Vars)
         Expr::Param(_) => Value::unknown(),
         Expr::Anon(index) => Value::of([One::Anon(env.def, *index)], false),
         Expr::Var(id) => variable(world, env, *id, vars),
+        // TC5 step 2 gives `New` a value, step 4 `This`
+        Expr::New(_) | Expr::This(_) => Value::unknown(),
         // TC4 (`08-tc4` §3, §4): behind `OBJECTS`, which is not built yet; with it off these are unknown, as before step 2
         Expr::Member(..) | Expr::Object(_) | Expr::Omit(..) | Expr::Default(..)
             if !world.knows(Caps::OBJECTS) =>
@@ -1048,6 +1064,14 @@ mod tests {
                 .get(&var)
                 .cloned()
                 .unwrap_or_else(Value::unknown)
+        }
+
+        fn member(&self, _class: DefId, _name: &str) -> MemberOf {
+            MemberOf::Nothing
+        }
+
+        fn bases(&self, class: DefId) -> Arc<[DefId]> {
+            Arc::from([class])
         }
     }
 
