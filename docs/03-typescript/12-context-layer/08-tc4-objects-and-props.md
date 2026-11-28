@@ -889,7 +889,8 @@ whose reduced value holds no function (`Fn`, `Closure`, `Anon`, `AnonArrow`, `An
 member is `Value::unknown()`; and `reaches_a_call` no longer counts `Undefined` (an object member that is only `undefined` is dropped,
 the object then not complete, so it reads unknown). `undefined` beside a function or an object stays as it is. Edges may only be
 added, never removed: the engine's answer beside a default the layer had drawn alone, and at an `x?.()` the layer had emptied. Rows
-`key-undefined-alone`, `key-default-undefined`, `key-data-alone`, `key-function-beside-undefined` (the exception's guard). Measured on
+`key-undefined-alone`, `key-default-undefined`, `key-data-alone`, `key-function-beside-undefined` (the exception's guard), added to
+`policy.md` when 8-2b is reviewed (not before: the coder runs the context tests in this tree while 8-2b is built). Measured on
 the printed keys: `checkTypeRelatedTo` 64 → 14, `checkTypeAssignableTo` 64 → 13. Not changed: whether a key's object is complete (no
 split by it among the printed keys).
 
