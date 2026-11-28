@@ -390,8 +390,10 @@ fn a_digest_that_is_not_zeros_is_written_by_its_first_eight_hex_digits() {
     assert_eq!(lines, plain);
 }
 
-/// The walk lists the site it emptied (`08-tc4` §0, step 0b): `run`'s `cb?.()` in `callback-not-passed` when asked at `main` (nobody passes `cb`: it is only
-/// `undefined`), and no site when the callee is open (asked at `run`) or when the layer finds functions (`callback-either`).
+/// The walk lists the site it emptied (`08-tc4` §0, step 0b). Since D72 that is only a member a complete object lacks (D73, row
+/// `props-optional-not-passed`): `Dialog`'s `props.onOpen?.()` when asked at `main`, where the element passes `onClose` and nothing else. No site is listed
+/// when the callee is open (`callback-not-passed` asked at `run`), when nothing is passed (the open key: `callback-not-passed` asked at `main`), or when the
+/// layer finds functions (`callback-either`).
 #[test]
 fn the_layer_lists_the_site_it_emptied() {
     let row_of = |id: &str| {
@@ -400,6 +402,58 @@ fn the_layer_lists_the_site_it_emptied() {
             .find(|row| row.id == id)
             .unwrap_or_else(|| panic!("no row `{id}`"))
     };
+    // the positive case: a member that a complete object lacks
+    let row = row_of("props-optional-not-passed");
+    let (_, project) = open_row(&row);
+    let (off, on, emptied) = graphs_of(&project, &row, "main");
+    let dialog = on
+        .defs
+        .iter()
+        .find(|def| def.qname == "Dialog")
+        .expect("a def `Dialog`")
+        .id
+        .clone();
+    // the default graph draws two `Unresolved` edges in `Dialog`; the layer on draws one of them fewer: the site it lacks is the one it emptied
+    let unresolved_sites = |graph: &Graph| -> Vec<Site> {
+        graph
+            .edges
+            .iter()
+            .filter(|e| e.from.func == dialog && matches!(e.to, EdgeTo::Unresolved(_)))
+            .map(|e| e.site)
+            .collect()
+    };
+    let off_sites = unresolved_sites(&off);
+    assert_eq!(off_sites.len(), 2, "Dialog's two calls, off: {off_sites:?}");
+    let lacking: Vec<Site> = off_sites
+        .iter()
+        .copied()
+        .filter(|site| {
+            !on.edges
+                .iter()
+                .any(|e| e.from.func == dialog && e.site == *site)
+        })
+        .collect();
+    assert_eq!(lacking.len(), 1, "the one site `on` lacks: {lacking:?}");
+    assert_eq!(emptied.len(), 1, "{emptied:?}");
+    assert_eq!(emptied[0].0, dialog);
+    assert_eq!(emptied[0].1, lacking[0]);
+    // `props.onClose()` is drawn: the layer calls `close` there
+    let close = on
+        .defs
+        .iter()
+        .find(|def| def.qname == "close")
+        .expect("a def `close`")
+        .id
+        .clone();
+    assert!(
+        on.edges.iter().any(|e| e.from.func == dialog
+            && matches!(&e.to, EdgeTo::Context(to, _) if to.func == close)),
+        "Dialog calls close with the layer on"
+    );
+    // the counter follows: said with the layer on, never with it off
+    assert_eq!(on.stats.language.get("callee_undefined"), Some(&1));
+    assert_eq!(off.stats.language.get("callee_undefined"), None);
+
     let row = row_of("callback-not-passed");
     let (_, project) = open_row(&row);
     let (off, on, emptied) = graphs_of(&project, &row, "main");

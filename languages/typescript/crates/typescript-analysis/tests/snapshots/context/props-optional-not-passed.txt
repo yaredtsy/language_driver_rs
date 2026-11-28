@@ -1,0 +1,19 @@
+== main
+-- off
+main
+  Dialog
+  close [Passed]
+edges:
+Dialog | props.onClose | unresolved function_typed_value
+Dialog | props.onOpen | unresolved function_typed_value
+main | Dialog | call Dialog
+main | close | pass close
+-- on
+main
+  Dialog
+    close
+  close [Passed]
+edges:
+Dialog @7b0c50d8 | props.onClose | call close
+main | Dialog | call Dialog @7b0c50d8
+main | close | pass close
