@@ -921,4 +921,7 @@ no longer cut); the compiler is back to 10,762 contexts, 134 cut. **Step 8-2c-fi
 one way left for the layer to empty a call (a member a complete object lacks), with its `callee_undefined` count and the site in the
 emptied list. It stays (D73, owner, 2026-11-28).
 
+**Step 8-2c-fix built, `1973bfe`**: D73 is guarded; step 8-2c is closed. Left of step 8: the cost on the four projects (`ts-try.sh
+cost`, release, depth 1), then step 9.
+
 Next: [`09-tc5-instances.md`](09-tc5-instances.md)
