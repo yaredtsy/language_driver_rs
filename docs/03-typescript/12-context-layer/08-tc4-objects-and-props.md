@@ -289,7 +289,7 @@ calls are answered):
 | 6 | a JSX tag that is a value | `props-component-as-prop`, `props-spread-through`, `props-children`, `props-unread-member` (two contexts) |
 | 7 | `Class` | `class-as-value*`, `props-class-component`; the construction appears in the callee's context (`uncovered_class` does **not** drop: "Step 7, as decided" below) |
 | 8 | the four projects; `TaskDetailPanel` from its parent; the ceiling of relevance by member | `engine/11-tc4.md` |
-| 8b | relevance by member, only if step 8 says it pays | `props-unread-member` flips |
+| 8b | relevance by member, only if step 8 says it pays: **not built (D71)** | `props-unread-member` keeps two contexts |
 | 9 | (mine) `policy.md`, `ENGINE.md`; the README's phase rule | reviewed |
 
 Each step is one prompt; step 1 or 2 may split when its prompt is written.
@@ -855,7 +855,7 @@ from its parent (of its callback-prop calls, how many resolve), the ceiling on t
 
 **Step 8-1 built, `f601605`** (`engine/11-tc4.md`, "TC4 step 8-1 as built"): the ceiling on the samples is at most 11% of the keys on
 V-NOC's `Dashboard` and 9.5% on the private codebase, an upper bound (keys counted before their normal form). 8b changes no edge, only
-how many contexts there are, so it can gain cost alone. **Whether 8b is built is the owner's (D67's "only if there is gain").**
+how many contexts there are, so it can gain cost alone. **8b is not built (D71, owner, 2026-11-28)**: `props-unread-member` keeps two contexts.
 `TaskDetailPanel` from `Dashboard`: of 21 open sites, 5 resolve, 10 are known anonymous functions (TC7), 6 stay open.
 
 Next: [`09-tc5-instances.md`](09-tc5-instances.md)
