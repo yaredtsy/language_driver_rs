@@ -840,4 +840,7 @@ updated only the second. The fix makes the list one function, `One::kept_by_data
 arm (a variant added later does not compile until it is decided there), used by both: `Fn`, `Closure`, `Anon`, `AnonArrow`,
 `AnonFunction`, `Object`, `Class` true; `Undefined` false. Row `class-as-value-data-typed`. No other change.
 
+**Step 7-fix built, `5dc40dd`** (`engine/11-tc4.md`): as decided; the row moved, nothing else did, and the samples did not. **Step 7 is
+closed.** Next is step 8 (the four projects, `TaskDetailPanel` from its parent, the ceiling of relevance by member).
+
 Next: [`09-tc5-instances.md`](09-tc5-instances.md)
