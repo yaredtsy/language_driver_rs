@@ -236,6 +236,13 @@ with `typescript-cli calls … --precise` built at HEAD, on a scratch file holdi
 - What moves: the step-2 rows as `policy.md` says (the three step-3 rows show the add-beside half), the tour (line f, `main`),
   `member-named-by-type-instance` (a digest; the same edges). The three remaining `Caps::BUILT - Caps::OBJECTS` are pinned with
   `- Caps::INSTANCES` first (`engine/12-tc5.md`).
+- **Corrected at the build (the coder's stop).** Every row that passes an instance gets a key that holds it, so `instance-inherited`,
+  `-signature-only` and `-external-base` move by a digest too (the same edges). And `scenarios/two-callers` changes with the layer on
+  (the add-beside half: `Writer.write` beside each writer's own), which two tests held equal to the default: the CLI's
+  `precise_prints_what_no_flag_prints` drops `two-callers` from its list (TC5 changes it on purpose), and
+  `the_shared_scenarios_with_the_layer_on_give_their_trees` reads `two-callers` with `Precision::Default` **until step 3**, a stated
+  stopgap: at step 2 its layer-on tree is neither the default nor the precise one. Step 3 removes the stopgap and names `two-callers` in
+  `PreciseFor`, with `expected.precise.tree` written by hand first (§6; this moves §8's step 5 into step 3).
 
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
