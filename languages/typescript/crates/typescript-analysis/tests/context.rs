@@ -615,7 +615,7 @@ fn the_counters_of_the_member_rows() {
 fn the_counters_of_the_instance_rows() {
     const KEYS: [&str; 2] = ["variable_added_to_engine", "instance_member_external"];
     // (row, entry, the count of each key with the layer on); `None` is a counter that is not said at all
-    let cases: [(&str, &str, [Option<u64>; 2]); 9] = [
+    let cases: [(&str, &str, [Option<u64>; 2]); 10] = [
         ("instance-interface", "main", [None, None]),
         ("instance-interface", "emit", [None, None]),
         ("instance-base-class", "main", [Some(1), None]),
@@ -623,6 +623,7 @@ fn the_counters_of_the_instance_rows() {
         ("instance-two-callers", "main", [Some(2), None]),
         ("instance-inherited", "main", [None, None]),
         ("instance-external-base", "main", [None, Some(1)]),
+        ("instance-external-member-read", "main", [None, Some(1)]),
         ("instance-signature-only", "main", [None, None]),
         ("member-named-by-type-instance", "main", [None, None]),
     ];

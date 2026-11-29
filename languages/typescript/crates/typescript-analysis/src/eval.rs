@@ -846,7 +846,7 @@ fn reads_of_row(world: &dyn World, env: &Env, i: usize) -> Vec<usize> {
         _ => {}
     };
     for assigned in &row.assigned {
-        each_in(assigned, Reads::of(world), &mut each);
+        each_in(assigned, Reads::ALL, &mut each);
     }
     if let Some(index) = row.param
         && let Some(default) = env
@@ -855,7 +855,7 @@ fn reads_of_row(world: &dyn World, env: &Env, i: usize) -> Vec<usize> {
             .get(index as usize)
             .and_then(|param| param.default.as_ref())
     {
-        each_in(default, Reads::of(world), &mut each);
+        each_in(default, Reads::ALL, &mut each);
     }
     found.into_iter().collect()
 }
@@ -2216,6 +2216,23 @@ mod tests {
         assert_eq!(on_done, func(5));
         assert!(!on_done.is_open());
         assert!(world.notes.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_new_reads_its_callee_for_the_order_whether_or_not_the_world_knows_instances() {
+        // `const a = new b; const b = f`: the only reading of `b` is the callee of a `new`; the order is made with every form entered
+        let env = env_with_vars(
+            vec![],
+            vec![],
+            vec![
+                local(10, vec![Expr::New(Box::new(Expr::Var(vid(20))))]),
+                local(20, vec![def(1)]),
+            ],
+        );
+        for caps in [Caps::BUILT, Caps::BUILT - Caps::INSTANCES] {
+            let world = world_knowing(&env, caps);
+            assert_eq!(reads_of_row(&world, &env, 0), [1], "{caps:?}");
+        }
     }
 
     #[test]

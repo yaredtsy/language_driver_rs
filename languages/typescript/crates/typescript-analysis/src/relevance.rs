@@ -443,6 +443,30 @@ mod tests {
     }
 
     #[test]
+    fn a_parameter_read_only_by_a_new_is_relevant_with_instances_and_not_without() {
+        // `f(new p)`: the only reading of the parameter is the callee of a `new` in a site's argument
+        let tables = || {
+            vec![(
+                d(0),
+                table(
+                    None,
+                    vec![param(None)],
+                    vec![],
+                    vec![site(
+                        Expr::Def(d(5)),
+                        vec![Expr::New(Box::new(Expr::Param(0)))],
+                    )],
+                    vec![],
+                ),
+            )]
+        };
+        let mut on = world(tables());
+        assert_eq!(*relevant(&on, d(0)), [true]);
+        on.1 = Caps::BUILT - Caps::INSTANCES;
+        assert_eq!(*relevant(&on, d(0)), [false]);
+    }
+
+    #[test]
     fn a_parameter_reaches_a_call_through_a_local_and_through_a_chain_of_locals() {
         // `const h = cb; h();`
         assert_eq!(

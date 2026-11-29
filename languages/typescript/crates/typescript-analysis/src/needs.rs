@@ -19,6 +19,12 @@ pub(crate) struct Reads {
 }
 
 impl Reads {
+    /// Every form: what the solve's row order reads, since a dependency too many only joins components.
+    pub(crate) const ALL: Reads = Reads {
+        objects: true,
+        instances: true,
+    };
+
     /// What the layer of `world` reads.
     pub(crate) fn of(world: &dyn World) -> Reads {
         Reads {
@@ -428,6 +434,25 @@ mod tests {
             off.2 = Caps::BUILT - Caps::OBJECTS - Caps::INSTANCES;
             assert!(needs(&off, g).is_empty(), "{form:?} off");
         }
+    }
+
+    #[test]
+    fn a_new_reads_its_callee_for_needs_with_instances_and_not_without() {
+        // D = d(0) declares x@1; g = d(1) in D has one row, assigned `new x`: the only reading of x
+        let (dd, g) = (d(0), d(1));
+        let tables = || {
+            let mut inner = row(5, true);
+            inner.assigned = [Expr::New(Box::new(Expr::Var(var(dd, 1))))].into();
+            vec![
+                (dd, table(None, vec![row(1, true)], vec![])),
+                (g, table(Some(dd), vec![inner], vec![])),
+            ]
+        };
+        let on = world(tables());
+        assert_eq!(*needs(&on, g), [var(dd, 1)]);
+        let mut off = world(tables());
+        off.2 = Caps::BUILT - Caps::INSTANCES;
+        assert!(needs(&off, g).is_empty());
     }
 
     #[test]
