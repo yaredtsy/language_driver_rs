@@ -385,7 +385,6 @@ mod tests {
                     kind: FlowKind::Call,
                     callee,
                     receiver: None,
-                    receiver_class: None,
                     args: Some(Box::new([] as [Arg; 0])),
                     anon: None,
                 })

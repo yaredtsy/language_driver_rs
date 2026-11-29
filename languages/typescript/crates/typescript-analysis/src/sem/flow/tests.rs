@@ -147,10 +147,10 @@ fn show(sem: &Sem, own: DefId, text: &str, site: &SiteFlow) -> String {
         .anon
         .map_or(String::new(), |index| format!(" in anon#{index}"));
     let receiver = site.receiver.as_ref().map_or(String::new(), |receiver| {
-        let class = site.receiver_class.map_or(String::new(), |class| {
+        let class = receiver.class.map_or(String::new(), |class| {
             format!(" [class {}]", qualname(sem, class))
         });
-        format!(" on {}{class}", expr(sem, own, text, receiver))
+        format!(" on {}{class}", expr(sem, own, text, &receiver.expr))
     });
     format!(
         "{kind} {}{receiver} ({args}){anon}",

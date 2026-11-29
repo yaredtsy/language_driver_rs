@@ -298,7 +298,6 @@ mod tests {
             kind: FlowKind::Call,
             callee,
             receiver: None,
-            receiver_class: None,
             args: Some(
                 args.into_iter()
                     .map(|value| Arg {

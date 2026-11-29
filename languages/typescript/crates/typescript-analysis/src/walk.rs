@@ -435,24 +435,6 @@ fn member_order(lang: &TypeScript<'_>, one: &One) -> (u8, Option<StableDef>, u32
     }
 }
 
-/// The member name a callee reads: `r.m` is `m`, and so is a `OneOf` that holds exactly one `Member`; any other callee names none.
-fn callee_name(callee: &Expr) -> Option<&str> {
-    match callee {
-        Expr::Member(_, name) => Some(name),
-        Expr::OneOf(members) => {
-            let mut names = members.iter().filter_map(|member| match member {
-                Expr::Member(_, name) => Some(name.as_ref()),
-                _ => None,
-            });
-            match (names.next(), names.next()) {
-                (Some(name), None) => Some(name),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
 /// Whether `expr` is a name the layer tracks (a variable, or a parameter: a parameter is a variable too, D59), or has one among the members of its `OneOf`. A def
 /// or an anonymous function written as the callee is not a name: the engine's answer for it is the whole answer.
 fn holds_name(expr: &Expr) -> bool {
@@ -592,9 +574,8 @@ fn resolve_from_env<'p>(
     }
     if lang.knows(Caps::INSTANCES)
         && let Some(receiver) = &site.receiver
-        && let Some(name) = callee_name(&site.callee)
-        && eval(lang, env, receiver).known().iter().any(|one| {
-            matches!(one, One::Instance(class) if World::member(lang, *class, name) == MemberOf::External)
+        && eval(lang, env, &receiver.expr).known().iter().any(|one| {
+            matches!(one, One::Instance(class) if World::member(lang, *class, &receiver.name) == MemberOf::External)
         })
     {
         lang.note_walk(INSTANCE_MEMBER_EXTERNAL);

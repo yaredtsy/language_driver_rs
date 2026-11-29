@@ -20,8 +20,8 @@ use super::view::{
 };
 use super::*;
 use crate::flow::{
-    AnonFlow, Arg, DefId, Expr, Flow, FlowKind, HandedFlow, MemberOf, Param, Part, SiteFlow, Uses,
-    Var, VarId,
+    AnonFlow, Arg, DefId, Expr, Flow, FlowKind, HandedFlow, MemberOf, Param, Part, Receiver,
+    SiteFlow, Uses, Var, VarId,
 };
 use crate::needs::Reads;
 use crate::trust::Trust;
@@ -1069,13 +1069,12 @@ impl Reader<'_, '_> {
             }
         }
         // `r.m()`: what `r` is, and the project class its type is an instance of (TC5); read by nothing before TC5 step 2
-        let (receiver, receiver_class) = match self.receiver_of(call.expr, kind) {
-            Some((object, value)) => {
-                let class = self.static_class(object, &value);
-                (Some(value), class)
-            }
-            None => (None, None),
-        };
+        let receiver = self
+            .receiver_of(call.expr, kind)
+            .map(|(object, expr, name)| {
+                let class = self.static_class(object, &expr);
+                Receiver { expr, name, class }
+            });
         let args = match kind {
             FlowKind::Call | FlowKind::New | FlowKind::Super => Some(
                 arguments_of(call.call)
@@ -1103,37 +1102,32 @@ impl Reader<'_, '_> {
             kind,
             callee,
             receiver,
-            receiver_class,
             args,
             anon,
         }
     }
 
-    /// For a call whose callee is a property access (`r.m()`, `r?.m()`, `r["m"]()` with a string key): the node of `r` and what `expr_of` writes for it.
-    fn receiver_of(&mut self, callee: P<Node>, kind: FlowKind) -> Option<(P<Node>, Expr)> {
+    /// For a call whose callee is a property access (`r.m()`, `r?.m()`, `r["m"]()` with a string key): the node of `r`, what `expr_of` writes for it, and the
+    /// name called (`called_name`).
+    fn receiver_of(
+        &mut self,
+        callee: P<Node>,
+        kind: FlowKind,
+    ) -> Option<(P<Node>, Expr, Box<str>)> {
         if kind != FlowKind::Call {
             return None;
         }
         let access = unwrap_expression(callee);
-        match access.kind() {
-            Kind::PropertyAccessExpression => {}
-            Kind::ElementAccessExpression => {
-                let string_key = ElementAccess::cast(access)
-                    .map(ElementAccess::argument)
-                    .filter(|argument| {
-                        matches!(
-                            argument.kind(),
-                            Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral
-                        )
-                    })
-                    .and_then(|argument| self.property_name(argument));
-                string_key?;
-            }
-            _ => return None,
+        if !matches!(
+            access.kind(),
+            Kind::PropertyAccessExpression | Kind::ElementAccessExpression
+        ) {
+            return None;
         }
+        let name = self.called_name(access)?;
         let object = expression_of(access)?;
         let value = self.expr_of(object);
-        Some((object, value))
+        Some((object, value, name))
     }
 
     /// The project class the static type of `node` is an instance of (`09-tc5` §9 row 3), for a `value` that is not already a value of the layer. A class

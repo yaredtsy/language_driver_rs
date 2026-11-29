@@ -167,11 +167,8 @@ pub(crate) struct SiteFlow {
     /// What the site is: a `new` and a JSX tag construct a class held by a value, a call does not (TC4 step 7).
     pub(crate) kind: FlowKind,
     pub(crate) callee: Expr,
-    /// For a call whose callee is a property access (`r.m()`, `r?.m()`, `r["m"]()`): `r`, as `expr_of` writes it. `None` for every other site and kind.
-    pub(crate) receiver: Option<Expr>,
-    /// The project class `receiver`'s static type is an instance of, read as `Arg::class` is.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 4"))]
-    pub(crate) receiver_class: Option<DefId>,
+    /// For a call whose callee is a property access (`r.m()`, `r?.m()`, `r["m"]()`): the receiver, and the name called. `None` for every other site and kind.
+    pub(crate) receiver: Option<Receiver>,
     /// `Some` for a call or a `new` (its arguments) and for JSX (one `Expr::Object`: the attributes, TC4). `None` for the other kinds: **not read**, which a
     /// later phase takes as unknown, never as "no argument".
     pub(crate) args: Option<Box<[Arg]>>,
@@ -184,6 +181,18 @@ pub(crate) struct SiteFlow {
         )
     )]
     pub(crate) anon: Option<u32>,
+}
+
+/// The object of a call's callee when the callee is a property access (`r.m()`, `r?.m()`, `r["m"]()`), TC5.
+#[derive(Debug)]
+pub(crate) struct Receiver {
+    /// `r`, as `expr_of` writes it.
+    pub(crate) expr: Expr,
+    /// The name called: the property's name as the table reads one (a private name keeps its `#`; an element access, its string key).
+    pub(crate) name: Box<str>,
+    /// The project class `r`'s static type is an instance of, read as `Arg::class` is.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 4"))]
+    pub(crate) class: Option<DefId>,
 }
 
 /// What a site is, as far as the layer tells them apart.
