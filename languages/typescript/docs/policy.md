@@ -244,6 +244,8 @@ fixture `trust.tsx`, `calls/keyed.rs`), `module_object_shared` (an exported modu
 opened because a method called on it may write `this`; counted at each read evaluated, a cycle's rounds again; rows `method-*`).
 `instance_member_external` (TC5 step 2: at a site whose engine answer is open, an instance the receiver holds has the called name
 from a library, so the engine's answer stays; once per site per walk; row `instance-external-base`).
+`instance_dispatch_replaced` (TC5 step 3: the engine's method replaced by the override the receiver's instances give, `09-tc5` §4; once per
+site per walk; rows `instance-base-class`, `instance-two-callers`, `instance-this-in-constructor`).
 
 Every `Unresolved` reason (`function_typed_value`, `any_or_untyped`, `union_receiver`, `computed_name`, `no_declaration`, `decorator_result`, `anonymous_function_called`) and every `uncovered_*` counter is named in a row above. Five more names exist in `Stats.language` and have no fixture, because no fixture can make them fire:
 

@@ -7,7 +7,9 @@ Pins **rule 2**: the difference between a default resolver and a context-sensiti
 - **Default** (`expected.default.tree`, TypeScript today): the call is resolved from the declared type of `w`, so both callers show `Writer.write`.
   Each caller also shows the class it constructs (a construction with no constructor of its own is a leaf).
 - **Precise** (`expected.precise.tree`, Python): the argument's type is followed into `emit`, so `read_json` shows `JsonWriter.write` and `read_csv` `CsvWriter.write`.
-  The file is Python's to write; it is empty until then.
+  Written by hand for TypeScript's TC5 (2026-11-29) from Python's rules (`docs/03-typescript/12-context-layer/09-tc5-instances.md` §9:
+  `w = JsonWriter()` is keyed `Opaque(JsonWriter)` and `w.write` is `JsonWriter.write` bound to it), since Python has no scenario test to
+  run it with; Python checks it when it has one.
 
 **Rust** (`rust/`, RS4 step 9): `emit<W: Writer>(w: &W)` is generic, and `write` is a **required** trait method (no body). Since
 D44 (RS4 step 9b) the call is `Unresolved(function_typed_value)`, still counted `open_type_param`, so Rust's own tree,

@@ -256,6 +256,33 @@ with `typescript-cli calls … --precise` built at HEAD, on a scratch file holdi
 - Mutation (f) (`instance_member_external` counted in `eval`): row `instance-external-member-read`, a member of an instance read into a
   variable and called once: said once.
 
+**Step 2-fix as built** (`baa705d`): as decided, with two readings corrected by the coder: `relevance::Marks::atoms` has its own
+`New` arm, so mutation (d) is caught by the needs and the order tests, the relevance test guards the arm; and the body's solve evaluates
+through `Quiet` (its notes silenced), so a count in `eval`'s arm gives the site's number and no row can tell it from the count in `walk`.
+A count inside `World::member` (every question) is caught (2 for 1). The row stays.
+
+**Step 3, as decided for the build (2026-11-29).** The replacement, and `two-callers` precise.
+
+- **The receiver carries its name.** At `new Upload().run()` the callee is the engine's `Def` alone, so the name called is not in the
+  table. Step 1's two fields become one: `SiteFlow::receiver: Option<Receiver>`, `struct Receiver { expr: Expr, name: Box<str>, class:
+  Option<DefId> }` (the access's name as `expr_of` reads it: a private name keeps its `#`, an element access its string key).
+  `instance_member_external` reads `receiver.name`; `walk::callee_name` goes.
+- **`walk::replaced`**, asked at the start of `resolve_from_env`'s first branch (the engine has no open entry), before the
+  `LOCALS`/`holds_name` test, since a receiver need not be a name: with `INSTANCES`, every entry of `found` a `Resolved::Def(e)` that is
+  not a class, a receiver `r`, and `eval(r)` closed, not empty, every member an `Instance(C)` for which `World::member(C, name)` is
+  `Def(d)` with `d` one of the `e` or **overriding** one: `class_of(d)` and `class_of(e)` are `World::flow(·).around`, and `class_of(e)`
+  is in `World::bases(class_of(d))`. Then the targets are the distinct `d`, by stable id, as calls (the key comes after, as for any call;
+  no tripwire: the relation stands in for it). If the set of `d` equals the set of `e`, nothing is said (today's rule runs). Otherwise
+  `instance_dispatch_replaced` once, and the site is listed. Any condition not met: today's rule, unchanged.
+- **The allowance.** The walk lists each replaced site with the engine's defs and the new ones (`TypeScript::note_replaced`, as
+  `note_emptied`). `typescript_analysis::testing` returns `Walked { emptied, replaced }` (both `#[non_exhaustive]`); `never_fewer_edges`
+  allows a lost edge to a context of `e` at a site only where a replaced record of that site names `e` and the graph with the layer on has
+  an edge there to each of its new defs; and for each record it checks that the engine's and the new defs are methods of the same name (the
+  qname's last part) and that the graph off has the engine's edges there. The class relation is the code's own check, guarded by the
+  mutation that drops it (`instance-not-subclass` would be replaced).
+- `scenarios/two-callers/expected.precise.tree` is written (by the reviewer, by hand, §6's tree); the stopgap of step 2 goes and
+  `two-callers` joins `PreciseFor`.
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
