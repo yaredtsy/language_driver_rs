@@ -18,6 +18,6 @@ main
   Saver
 edges:
 Saver.save | base | call base
-main | run | call run
+main | run | call run @3c0f9494
 main | Saver | construct Saver no init
-run | s.save | call Saver.save
+run @3c0f9494 | s.save | call Saver.save

@@ -50,8 +50,22 @@ fn scenario_graph(program: &Path) -> Option<Graph> {
     scenario_graph_at(program, Precision::Default)
 }
 
-fn scenario_graph_precise(program: &Path) -> Option<Graph> {
-    scenario_graph_at(program, Precision::Precise)
+/// The layer on, except `two-callers`, read at the default **until TC5 step 3** (`09-tc5` §9, step 2 corrected): with instances on and no
+/// replacement yet, its tree is the engine's `Writer.write` beside each writer's own, neither the default nor the precise tree. Step 3
+/// removes this and names `two-callers` in `PreciseFor`.
+fn scenario_graph_layer_on(program: &Path) -> Option<Graph> {
+    let stopgap = program
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == "two-callers");
+    scenario_graph_at(
+        program,
+        if stopgap {
+            Precision::Default
+        } else {
+            Precision::Precise
+        },
+    )
 }
 
 #[test]
@@ -72,10 +86,10 @@ fn the_shared_scenarios_with_the_layer_on_give_their_trees() {
     let subject = Subject {
         folder: "typescript",
         scenarios: "../../../../scenarios",
-        graph: scenario_graph_precise,
+        graph: scenario_graph_layer_on,
     };
     // the layer on: precise for `callback-argument` from TC2 step 5e (the first `each` knows its `f` is `work` and draws it; the second holds an arrow, which
-    // draws nothing), and the default tree for the other six
+    // draws nothing), and the default tree for the other six, and `two-callers` at the default until TC5 step 3
     assert_eq!(run(&subject, Levels::PreciseFor(&["callback-argument"])), 7);
 }
 

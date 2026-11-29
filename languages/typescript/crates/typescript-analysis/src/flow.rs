@@ -168,10 +168,9 @@ pub(crate) struct SiteFlow {
     pub(crate) kind: FlowKind,
     pub(crate) callee: Expr,
     /// For a call whose callee is a property access (`r.m()`, `r?.m()`, `r["m"]()`): `r`, as `expr_of` writes it. `None` for every other site and kind.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
     pub(crate) receiver: Option<Expr>,
     /// The project class `receiver`'s static type is an instance of, read as `Arg::class` is.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 4"))]
     pub(crate) receiver_class: Option<DefId>,
     /// `Some` for a call or a `new` (its arguments) and for JSX (one `Expr::Object`: the attributes, TC4). `None` for the other kinds: **not read**, which a
     /// later phase takes as unknown, never as "no argument".
@@ -201,7 +200,6 @@ pub(crate) enum FlowKind {
 }
 
 /// What a member name is on an instance of a project class (`09-tc5` §9 row 4), as `Sem::member_of_class` answers it.
-#[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MemberOf {
     /// A def with a body: the class's own, or the nearest base class's.

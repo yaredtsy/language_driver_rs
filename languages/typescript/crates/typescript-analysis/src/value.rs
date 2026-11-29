@@ -44,7 +44,7 @@ impl ObjectId {
 /// One thing a value can hold: a function, a nested function with what it captured, an anonymous function, an anonymous arrow or an anonymous function
 /// expression of which one is not said (how a key, a capture list and an object hold one), "nothing was passed", or an object. TC4 adds classes, TC5
 /// instances. The derived order is `Fn` by def, then `Closure` by def and list, then `Anon` by def and number, then `AnonArrow`, then `Undefined`, then
-/// `Object` by number, then `AnonFunction`, then `Class` by def.
+/// `Object` by number, then `AnonFunction`, then `Class` by def, then `Instance` by def.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum One {
     /// A def with a body.
@@ -65,6 +65,8 @@ pub(crate) enum One {
     AnonFunction,
     /// A project class: what a class name evaluates to (TC4 step 7). A constant, as a function is.
     Class(DefId),
+    /// An object of a project class (TC5): made by `new` of a class value and by an argument's static class. No fields, no identity (`09-tc5` §3).
+    Instance(DefId),
 }
 
 impl One {
@@ -79,7 +81,8 @@ impl One {
             | One::AnonArrow
             | One::AnonFunction
             | One::Object(_)
-            | One::Class(_) => true,
+            | One::Class(_)
+            | One::Instance(_) => true,
             One::Undefined => false,
         }
     }

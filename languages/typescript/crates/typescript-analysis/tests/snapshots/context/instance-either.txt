@@ -12,10 +12,17 @@ main | CsvWriter | construct CsvWriter no init
 -- on
 main
   emit
+    JsonWriter.write
+      encode
+    CsvWriter.write
+      csv
   JsonWriter
   CsvWriter
 edges:
-emit | w.write | unresolved function_typed_value
-main | emit | call emit
+CsvWriter.write | csv | call csv
+JsonWriter.write | encode | call encode
+emit @271cca4b | w.write | call CsvWriter.write
+emit @271cca4b | w.write | call JsonWriter.write
+main | emit | call emit @271cca4b
 main | JsonWriter | construct JsonWriter no init
 main | CsvWriter | construct CsvWriter no init

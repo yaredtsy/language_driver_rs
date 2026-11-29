@@ -1159,14 +1159,21 @@ type CutForm = (Vec<CutSlot>, Box<[(VarId, Value)]>);
 fn reads(lang: &TypeScript<'_>, callee: DefId) -> Option<Vec<BTreeSet<Box<str>>>> {
     let flow = World::flow(lang, callee)?;
     let mut found: Vec<BTreeSet<Box<str>>> = vec![BTreeSet::new(); flow.params.len()];
-    crate::needs::each_expr(&flow, true, &mut |expr| {
-        if let Expr::Member(inner, name) = expr
-            && let Expr::Param(i) = **inner
-            && let Some(set) = found.get_mut(i as usize)
-        {
-            set.insert(name.clone());
-        }
-    });
+    crate::needs::each_expr(
+        &flow,
+        crate::needs::Reads {
+            objects: true,
+            instances: false,
+        },
+        &mut |expr| {
+            if let Expr::Member(inner, name) = expr
+                && let Expr::Param(i) = **inner
+                && let Some(set) = found.get_mut(i as usize)
+            {
+                set.insert(name.clone());
+            }
+        },
+    );
     Some(found)
 }
 

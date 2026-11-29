@@ -12,6 +12,6 @@ main
   emit
   Ambient
 edges:
-emit | w.write | unresolved function_typed_value
-main | emit | call emit
+emit @32cf4593 | w.write | unresolved function_typed_value
+main | emit | call emit @32cf4593
 main | Ambient | construct Ambient no init

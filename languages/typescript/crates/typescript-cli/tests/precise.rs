@@ -86,7 +86,7 @@ fn precise_prints_what_no_flag_prints() {
         "method-on-class",
         "recursion-direct",
         "straight-line",
-        "two-callers",
+        // `two-callers` is the scenario TC5 changes (an instance's own `write` is drawn inside `emit`), so the layer does not print what no flag prints there
     ];
     let outputs: [&[&str]; 4] = [&[], &["--wire"], &["--wire", "--merged"], &["--graph"]];
     for name in scenarios {

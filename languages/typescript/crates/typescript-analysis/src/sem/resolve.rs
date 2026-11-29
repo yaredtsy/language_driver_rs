@@ -847,7 +847,7 @@ impl Sem {
 
     /// `class`, then each project base class in order (TC5, `09-tc5` §9 row 4): it stops at the first base that is not a project class (a library class, an
     /// unknown expression). Kept per program. A number of another program gives `class` alone.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 3"))]
     pub(crate) fn bases(&self, class: DefId, style: MarkerStyle<'_>) -> Arc<[DefId]> {
         if let Some(found) = self.flows.bases.borrow().get(&class) {
             return Arc::clone(found);
@@ -876,7 +876,6 @@ impl Sem {
     /// Each in a library counts **library**; each that is a def with a body (a method, an accessor, a property whose initializer is an arrow or a function
     /// expression the outline holds) counts **def**; each other counts **signature**. Exactly one distinct def is `Def` (the overload signatures beside their
     /// implementation do not matter); two or more are `Signature`; else any library is `External`; else `Signature`. Kept per program per `(class, name)`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
     pub(crate) fn member_of_class(
         &self,
         class: DefId,
@@ -892,7 +891,6 @@ impl Sem {
         found
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
     fn member_of_class_unkept(&self, class: DefId, name: &str, style: MarkerStyle<'_>) -> MemberOf {
         let Some(node) = self.func(class).and_then(|func| self.node_of(func, style)) else {
             return MemberOf::Nothing;

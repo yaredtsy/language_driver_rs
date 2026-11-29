@@ -15,9 +15,13 @@ main
   emit
     Writer.write
       base
+    Other.write
+      other
   Other
 edges:
+Other.write | other | call other
 Writer.write | base | call base
-emit | w.write | call Writer.write
-main | emit | call emit
+emit @b33b92ff | w.write | call Other.write
+emit @b33b92ff | w.write | call Writer.write
+main | emit | call emit @b33b92ff
 main | Other | construct Other no init

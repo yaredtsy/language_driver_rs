@@ -8,9 +8,12 @@ main | emit | call emit
 -- on
 main
   emit
+    JsonWriter.write
+      encode
 edges:
-emit | w.write | unresolved function_typed_value
-main | emit | call emit
+JsonWriter.write | encode | call encode
+emit @f1b932f8 | w.write | call JsonWriter.write
+main | emit | call emit @f1b932f8
 == Holder.go
 -- off
 Holder.go
@@ -21,6 +24,9 @@ emit | w.write | unresolved function_typed_value
 -- on
 Holder.go
   emit
+    JsonWriter.write
+      encode
 edges:
-Holder.go | emit | call emit
-emit | w.write | unresolved function_typed_value
+Holder.go | emit | call emit @f1b932f8
+JsonWriter.write | encode | call encode
+emit @f1b932f8 | w.write | call JsonWriter.write

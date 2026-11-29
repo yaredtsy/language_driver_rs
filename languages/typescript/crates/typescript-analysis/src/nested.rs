@@ -167,7 +167,8 @@ impl Nested {
             | One::AnonArrow
             | One::AnonFunction
             | One::Undefined
-            | One::Class(_) => 0,
+            | One::Class(_)
+            | One::Instance(_) => 0,
         }
     }
 

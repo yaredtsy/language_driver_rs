@@ -10,6 +10,24 @@ use crate::caps::Caps;
 use crate::eval::World;
 use crate::flow::{DefId, Expr, Flow, Part, VarId};
 
+/// What the table's readers enter (`09-tc5` §9, step 2): a member read, an object, an omission and a default with `objects`; the callee of a `new`
+/// with `instances`. A memo shared by requests is keyed by it (handoff 13: every bit a memo reads).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Reads {
+    pub(crate) objects: bool,
+    pub(crate) instances: bool,
+}
+
+impl Reads {
+    /// What the layer of `world` reads.
+    pub(crate) fn of(world: &dyn World) -> Reads {
+        Reads {
+            objects: world.knows(Caps::OBJECTS),
+            instances: world.knows(Caps::INSTANCES),
+        }
+    }
+}
+
 /// The variables of the functions around `def` that `def` needs to be given (`07-tc3` §4), sorted by `VarId`. Empty for a def at the top of its file, and for
 /// a def whose table the world does not have.
 #[cfg(test)]
@@ -132,7 +150,7 @@ fn component(world: &dyn World, def: DefId) -> (Component, Work) {
 /// row is capable. A variable whose declaring table or row the world does not have is not a read.
 fn reads(world: &dyn World, own: DefId, table: &Flow) -> BTreeSet<VarId> {
     let mut found = BTreeSet::new();
-    each_expr(table, world.knows(Caps::OBJECTS), &mut |expr| {
+    each_expr(table, Reads::of(world), &mut |expr| {
         if let Expr::Var(id) = expr
             && id.def != own
             && id.def.index().is_some()
@@ -150,7 +168,7 @@ fn reads(world: &dyn World, own: DefId, table: &Flow) -> BTreeSet<VarId> {
 /// The defs `table` names that are nested in another (`Flow::around` is `Some`): a def at the top of a file captures nothing. In the order of the table.
 fn named(world: &dyn World, table: &Flow) -> Vec<DefId> {
     let mut found: Vec<DefId> = Vec::new();
-    each_expr(table, world.knows(Caps::OBJECTS), &mut |expr| {
+    each_expr(table, Reads::of(world), &mut |expr| {
         if let Expr::Def(handle) = expr
             && !found.contains(handle)
             && world
@@ -163,28 +181,29 @@ fn named(world: &dyn World, table: &Flow) -> Vec<DefId> {
     found
 }
 
-/// `expr` and every expression inside it, outside first: a `OneOf`'s members, and, with `objects` (the layer knows `Caps::OBJECTS`), what an object's members are
-/// read through: the object of a `Member` or an `Omit`, each value of an `Object`'s parts, and both sides of a `Default`. Without `objects` these are leaves, as
-/// before TC4. A `match` with no `_` arm, so a variant a later step adds does not compile until this decides it.
-pub(crate) fn each_in(expr: &Expr, objects: bool, each: &mut dyn FnMut(&Expr)) {
+/// `expr` and every expression inside it, outside first: a `OneOf`'s members, and, with `reads.objects` (the layer knows `Caps::OBJECTS`), what an object's
+/// members are read through: the object of a `Member` or an `Omit`, each value of an `Object`'s parts, and both sides of a `Default`; with `reads.instances`
+/// (`Caps::INSTANCES`), the callee of a `New`. Without them these are leaves, as before TC4 and TC5. `This` is never entered. A `match` with no `_` arm, so a
+/// variant a later step adds does not compile until this decides it.
+pub(crate) fn each_in(expr: &Expr, reads: Reads, each: &mut dyn FnMut(&Expr)) {
     each(expr);
     match expr {
         Expr::OneOf(members) => {
             for member in members {
-                each_in(member, objects, each);
+                each_in(member, reads, each);
             }
         }
         Expr::Member(object, _) | Expr::Omit(object, _) => {
-            if objects {
-                each_in(object, objects, each);
+            if reads.objects {
+                each_in(object, reads, each);
             }
         }
         Expr::Object(parts) => {
-            if objects {
+            if reads.objects {
                 for part in parts {
                     match part {
                         Part::Named(_, value) | Part::Spread(value) => {
-                            each_in(value, objects, each);
+                            each_in(value, reads, each);
                         }
                         Part::Unnamed => {}
                     }
@@ -192,9 +211,9 @@ pub(crate) fn each_in(expr: &Expr, objects: bool, each: &mut dyn FnMut(&Expr)) {
             }
         }
         Expr::Default(value, default) => {
-            if objects {
-                each_in(value, objects, each);
-                each_in(default, objects, each);
+            if reads.objects {
+                each_in(value, reads, each);
+                each_in(default, reads, each);
             }
         }
         Expr::Unknown
@@ -205,31 +224,36 @@ pub(crate) fn each_in(expr: &Expr, objects: bool, each: &mut dyn FnMut(&Expr)) {
         | Expr::Var(_)
         | Expr::Anon(_)
         | Expr::Class(_) => {}
-        // read from TC5 step 2 (`New`) and step 4 (`This`)
-        Expr::New(_) | Expr::This(_) => {}
+        Expr::New(callee) => {
+            if reads.instances {
+                each_in(callee, reads, each);
+            }
+        }
+        // read from TC5 step 4
+        Expr::This(_) => {}
     }
 }
 
 /// Every expression of the table, `OneOf` members included: each site's callee and arguments, each hand-over's value, each parameter's default, and each
-/// row's assigned expressions, each walked by `each_in` (so `objects` says what is entered inside them).
-pub(crate) fn each_expr(table: &Flow, objects: bool, each: &mut dyn FnMut(&Expr)) {
+/// row's assigned expressions, each walked by `each_in` (so `reads` says what is entered inside them).
+pub(crate) fn each_expr(table: &Flow, reads: Reads, each: &mut dyn FnMut(&Expr)) {
     for site in &table.sites {
-        each_in(&site.callee, objects, each);
+        each_in(&site.callee, reads, each);
         for arg in site.args.iter().flatten() {
-            each_in(&arg.value, objects, each);
+            each_in(&arg.value, reads, each);
         }
     }
     for held in &table.handed {
-        each_in(&held.value, objects, each);
+        each_in(&held.value, reads, each);
     }
     for param in &table.params {
         if let Some(default) = &param.default {
-            each_in(default, objects, each);
+            each_in(default, reads, each);
         }
     }
     for var in &table.vars {
         for value in &var.assigned {
-            each_in(value, objects, each);
+            each_in(value, reads, each);
         }
     }
 }

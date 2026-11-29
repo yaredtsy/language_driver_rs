@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::caps::Caps;
 use crate::env::{Env, MODULE_READS_MODULE, VARIABLE_ROUNDS_CAPPED};
 use crate::flow::{DefId, Expr, Flow, MemberOf, Part, VarId};
-use crate::needs::each_in;
+use crate::needs::{Reads, each_in};
 use crate::nested::{CaptureList, ObjectData, VALUE_WIDENED_DEPTH, VALUE_WIDENED_MEMBERS};
 use crate::trust::{self, Calls, Trust};
 use crate::value::{Captures, ObjectId, One, Value};
@@ -59,10 +59,9 @@ pub(crate) trait World {
     /// request. Unknown when the file has no table.
     fn module_value(&self, var: VarId) -> Value;
     /// What `name` is on an instance of the project class `class` (TC5, `09-tc5` §9 row 4).
-    #[expect(dead_code, reason = "read by TC5 step 2")]
     fn member(&self, class: DefId, name: &str) -> MemberOf;
     /// `class`, then each project base class in order (TC5, `09-tc5` §9 row 4).
-    #[expect(dead_code, reason = "read by TC5 step 2")]
+    #[expect(dead_code, reason = "read by TC5 step 3")]
     fn bases(&self, class: DefId) -> Arc<[DefId]>;
 }
 
@@ -169,8 +168,27 @@ fn eval_below(world: &dyn World, env: &Env, expr: &Expr, below: u32, vars: Vars)
         Expr::Param(_) => Value::unknown(),
         Expr::Anon(index) => Value::of([One::Anon(env.def, *index)], false),
         Expr::Var(id) => variable(world, env, *id, vars),
-        // TC5 step 2 gives `New` a value, step 4 `This`
-        Expr::New(_) | Expr::This(_) => Value::unknown(),
+        Expr::New(_) if !world.knows(Caps::INSTANCES) => Value::unknown(),
+        Expr::New(callee) => {
+            let value = eval_below(world, env, callee, below, vars);
+            if value.is_wide() {
+                Value::unknown()
+            } else {
+                let instances = value.known().iter().filter_map(|one| match one {
+                    One::Class(class) => Some(One::Instance(*class)),
+                    _ => None,
+                });
+                // open when the callee's value is, or holds anything that is not a class
+                let open = value.is_open()
+                    || value
+                        .known()
+                        .iter()
+                        .any(|one| !matches!(one, One::Class(_)));
+                Value::of(instances, open)
+            }
+        }
+        // TC5 step 4
+        Expr::This(_) => Value::unknown(),
         // TC4 (`08-tc4` §3, §4): behind `OBJECTS`, which is not built yet; with it off these are unknown, as before step 2
         Expr::Member(..) | Expr::Object(_) | Expr::Omit(..) | Expr::Default(..)
             if !world.knows(Caps::OBJECTS) =>
@@ -405,8 +423,12 @@ fn changed_by_methods(world: &dyn World, value: &Value, calls: &Calls) -> bool {
                             }
                         }
                         One::AnonFunction => return true,
-                        // a constructor's `this` is the new object, and a class cannot be called
-                        One::AnonArrow | One::Undefined | One::Object(_) | One::Class(_) => {}
+                        // a constructor's `this` is the new object, and a class cannot be called; an instance has no members to write before TC8
+                        One::AnonArrow
+                        | One::Undefined
+                        | One::Object(_)
+                        | One::Class(_)
+                        | One::Instance(_) => {}
                     }
                 }
             }
@@ -541,12 +563,25 @@ fn reaches_a_call(world: &dyn World, value: &Value) -> bool {
         One::Undefined => false,
         // a constructor runs
         One::Class(_) => true,
+        // it has methods
+        One::Instance(_) => true,
         One::Object(id) => world
             .object_data(*id)
             .members
             .iter()
             .any(|(_, member)| reaches_a_call(world, member)),
     })
+}
+
+/// `value`, or an instance of `class` where the layer knows nothing of the argument (`09-tc5` §9 row 3; D69: a value before a type): only when `value` is
+/// exactly unknown (no member, open, not wide) and the world knows `INSTANCES`.
+pub(crate) fn or_static_class(world: &dyn World, value: Value, class: Option<DefId>) -> Value {
+    match class {
+        Some(class) if world.knows(Caps::INSTANCES) && value == Value::unknown() => {
+            Value::of([One::Instance(class)], false)
+        }
+        _ => value,
+    }
 }
 
 /// The member `name` of `value` (`08-tc4` §4): the join over its members of what each has there. An object with the name, its value; a complete one without
@@ -568,6 +603,12 @@ fn member(world: &dyn World, value: &Value, name: &str) -> Value {
                 }
             }
             One::Undefined => Value::of([One::Undefined], false),
+            // a method of the instance's class or a base (TC5 step 2): bare, since what a nested class's method captures is unknown; a signature, a library
+            // member or nothing is unknown
+            One::Instance(class) => match world.member(*class, name) {
+                MemberOf::Def(def) => Value::of([One::Fn(def)], false),
+                _ => Value::unknown(),
+            },
             // a static member of a class is TC5's
             One::Fn(_)
             | One::Closure(..)
@@ -805,7 +846,7 @@ fn reads_of_row(world: &dyn World, env: &Env, i: usize) -> Vec<usize> {
         _ => {}
     };
     for assigned in &row.assigned {
-        each_in(assigned, true, &mut each);
+        each_in(assigned, Reads::of(world), &mut each);
     }
     if let Some(index) = row.param
         && let Some(default) = env
@@ -814,7 +855,7 @@ fn reads_of_row(world: &dyn World, env: &Env, i: usize) -> Vec<usize> {
             .get(index as usize)
             .and_then(|param| param.default.as_ref())
     {
-        each_in(default, true, &mut each);
+        each_in(default, Reads::of(world), &mut each);
     }
     found.into_iter().collect()
 }

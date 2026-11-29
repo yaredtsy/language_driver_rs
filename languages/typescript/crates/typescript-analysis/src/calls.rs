@@ -23,7 +23,7 @@ use crate::env::{Env, VARIABLE_WRITE_UNMODELLED};
 use crate::eval::{World, anon_kinds, eval, for_key};
 use crate::flow::{DefId, Expr, Flow, MemberOf, VarId};
 use crate::key::{CanonVar, Key, KeyData, KeyId, Keys};
-use crate::needs::needs_of_component;
+use crate::needs::{Reads, needs_of_component};
 use crate::nested::{CaptureList, Nested, ObjectData};
 use crate::relevance::relevant;
 use crate::sem::{Func, FunctionOrigin, Handed, Sem, UNHANDLED_KEY, Uncovered, counted};
@@ -257,9 +257,11 @@ impl<'p> TypeScript<'p> {
         let known = |def: DefId| self.sem.func(def).is_some();
         let value_is_known = |value: &Value| {
             value.known().iter().all(|one| match one {
-                One::Fn(def) | One::Anon(def, _) | One::Closure(def, _) | One::Class(def) => {
-                    known(*def)
-                }
+                One::Fn(def)
+                | One::Anon(def, _)
+                | One::Closure(def, _)
+                | One::Class(def)
+                | One::Instance(def) => known(*def),
                 One::AnonArrow | One::AnonFunction | One::Undefined | One::Object(_) => true,
             })
         };
@@ -360,30 +362,29 @@ impl World for TypeScript<'_> {
 
     fn needs(&self, def: DefId) -> Arc<[VarId]> {
         // kept by the `Sem`, with the tables it is made from, so a request asks only what no request has
-        let objects = self.knows(Caps::OBJECTS);
-        if let Some(found) = self.sem.needs_memo(def, objects) {
+        let reads = Reads::of(self);
+        if let Some(found) = self.sem.needs_memo(def, reads) {
             return found;
         }
         let component = needs_of_component(self, def);
-        self.sem.remember_needs(component, objects);
+        self.sem.remember_needs(component, reads);
         self.sem
-            .needs_memo(def, objects)
+            .needs_memo(def, reads)
             .expect("the component holds the def asked")
     }
 
     fn needs_known(&self, def: DefId) -> Option<Arc<[VarId]>> {
-        self.sem.needs_memo(def, self.knows(Caps::OBJECTS))
+        self.sem.needs_memo(def, Reads::of(self))
     }
 
     fn relevant(&self, def: DefId) -> Arc<[bool]> {
         // kept by the `Sem` beside `needs`: a fact of the code, worked out once per program
-        let objects = self.knows(Caps::OBJECTS);
-        if let Some(found) = self.sem.relevance_memo(def, objects) {
+        let reads = Reads::of(self);
+        if let Some(found) = self.sem.relevance_memo(def, reads) {
             return found;
         }
         let found: Arc<[bool]> = Arc::from(relevant(self, def));
-        self.sem
-            .remember_relevance(def, objects, Arc::clone(&found));
+        self.sem.remember_relevance(def, reads, Arc::clone(&found));
         found
     }
 
@@ -963,6 +964,7 @@ mod tests {
                 | Caps::MODULES
                 | Caps::RELEVANCE
                 | Caps::OBJECTS
+                | Caps::INSTANCES
         );
     }
 

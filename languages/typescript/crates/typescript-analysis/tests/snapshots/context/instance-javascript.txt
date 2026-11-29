@@ -10,8 +10,11 @@ main | JsonWriter | construct JsonWriter no init
 -- on
 main
   emit
+    JsonWriter.write
+      encode
   JsonWriter
 edges:
-emit | w.write | unresolved any_or_untyped
-main | emit | call emit
+JsonWriter.write | encode | call encode
+emit @cc58cdeb | w.write | call JsonWriter.write
+main | emit | call emit @cc58cdeb
 main | JsonWriter | construct JsonWriter no init

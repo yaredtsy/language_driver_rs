@@ -18,6 +18,6 @@ main
   CsvWriter
 edges:
 Writer.write | base | call base
-emit | w.write | call Writer.write
-main | emit | call emit
+emit @0382dcfc | w.write | call Writer.write
+main | emit | call emit @0382dcfc
 main | CsvWriter | construct CsvWriter no init

@@ -5,10 +5,9 @@
 
 use std::collections::HashSet;
 
-use crate::caps::Caps;
 use crate::eval::World;
 use crate::flow::{DefId, Expr, Flow, Part};
-use crate::needs::each_expr;
+use crate::needs::{Reads, each_expr};
 
 /// For each parameter of `def` (in `Flow::params` order): whether its value can reach a call of the body. Empty for a def whose table the world does not
 /// have (a key is never made for one: `walk::key_of` gives the open key), and for a def with no parameter.
@@ -29,11 +28,11 @@ pub(crate) fn relevant(world: &dyn World, def: DefId) -> Box<[bool]> {
     if flow.params.is_empty() {
         return Box::new([]);
     }
-    let objects = world.knows(Caps::OBJECTS);
+    let reads = Reads::of(world);
     let mut marks = Marks {
         flow: &flow,
         def,
-        objects,
+        reads,
         params: vec![false; flow.params.len()],
         rows: vec![false; flow.vars.len()],
         work: Vec::new(),
@@ -50,7 +49,7 @@ pub(crate) fn relevant(world: &dyn World, def: DefId) -> Box<[bool]> {
     // a nested def named anywhere in the table is given what it needs: a variable of this def that it needs is read by the code it makes
     let mut named: HashSet<DefId> = HashSet::new();
     let mut nested: Vec<DefId> = Vec::new();
-    each_expr(&flow, objects, &mut |expr| {
+    each_expr(&flow, reads, &mut |expr| {
         if let Expr::Def(handle) = expr
             && named.insert(*handle)
         {
@@ -77,8 +76,9 @@ enum Work {
 struct Marks<'a> {
     flow: &'a Flow,
     def: DefId,
-    /// The layer knows `Caps::OBJECTS`: an atom is looked for inside a member read, an object and a default too.
-    objects: bool,
+    /// What the layer reads: with `objects` an atom is looked for inside a member read, an object and a default too; with `instances`, inside the callee of a
+    /// `new`.
+    reads: Reads,
     params: Vec<bool>,
     rows: Vec<bool>,
     work: Vec<Work>,
@@ -96,12 +96,12 @@ impl Marks<'_> {
             }
             Expr::OneOf(members) => members.iter().for_each(|member| self.atoms(member)),
             Expr::Member(object, _) | Expr::Omit(object, _) => {
-                if self.objects {
+                if self.reads.objects {
                     self.atoms(object);
                 }
             }
             Expr::Object(parts) => {
-                if self.objects {
+                if self.reads.objects {
                     for part in parts {
                         match part {
                             Part::Named(_, value) | Part::Spread(value) => self.atoms(value),
@@ -111,7 +111,7 @@ impl Marks<'_> {
                 }
             }
             Expr::Default(value, default) => {
-                if self.objects {
+                if self.reads.objects {
                     self.atoms(value);
                     self.atoms(default);
                 }
@@ -123,8 +123,13 @@ impl Marks<'_> {
             | Expr::Anon(_)
             | Expr::Class(_)
             | Expr::Var(_) => {}
-            // read from TC5 step 2 (`New`) and step 4 (`This`)
-            Expr::New(_) | Expr::This(_) => {}
+            Expr::New(callee) => {
+                if self.reads.instances {
+                    self.atoms(callee);
+                }
+            }
+            // read from TC5 step 4
+            Expr::This(_) => {}
         }
     }
 

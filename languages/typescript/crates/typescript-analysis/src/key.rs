@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use analyzer_core::graph::{StableDef, digest};
 
-use crate::flow::{Arg, DefId, Expr, Param, VarId};
+use crate::flow::{Arg, DefId, Param, VarId};
 use crate::nested::{CaptureList, ObjectData};
 use crate::value::{Captures, ObjectId, One, Value};
 
@@ -125,7 +125,7 @@ pub(crate) fn bind(
     params: &[Param],
     args: &[Arg],
     relevant: &[bool],
-    mut value_of: impl FnMut(&Expr) -> Value,
+    mut value_of: impl FnMut(&Arg) -> Value,
 ) -> KeyData {
     let spread = args.iter().position(|arg| arg.spread);
     let params = params
@@ -138,7 +138,7 @@ pub(crate) fn bind(
             {
                 Value::unknown()
             } else if let Some(arg) = args.get(i) {
-                let value = value_of(&arg.value);
+                let value = value_of(arg);
                 if param.capable {
                     value
                 } else {
@@ -189,6 +189,8 @@ enum Canon {
     AnonFunction,
     /// A project class (`One::Class`). Last, as the canonical form only grows.
     Class(StableDef),
+    /// A project class's instance (`One::Instance`). Last, as the canonical form only grows.
+    Instance(StableDef),
 }
 
 /// A captured variable written with stable ids only: the def that declares it, its name, and which row of that name it is among the rows of that def (by
@@ -275,6 +277,7 @@ where
             One::AnonArrow => Canon::AnonArrow,
             One::AnonFunction => Canon::AnonFunction,
             One::Class(def) => Canon::Class((names.stable)(*def)),
+            One::Instance(def) => Canon::Instance((names.stable)(*def)),
             One::Undefined => Canon::Undefined,
             One::Object(id) => {
                 let object = (names.objects)(*id);
@@ -407,6 +410,7 @@ impl Keys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flow::Expr;
 
     /// `Keys::intern` for keys that hold no captured variable and no closure: the two resolvers are never asked.
     trait Plain {
@@ -491,10 +495,10 @@ mod tests {
     }
 
     /// What `value_of` answers by hand: `{Fn(d<i>)}` for `Def(d<i>)`, counting its calls.
-    fn by_hand(calls: &mut u32) -> impl FnMut(&Expr) -> Value + '_ {
-        move |expr| {
+    fn by_hand(calls: &mut u32) -> impl FnMut(&Arg) -> Value + '_ {
+        move |arg| {
             *calls += 1;
-            match expr {
+            match &arg.value {
                 Expr::Def(def) => Value::of([One::Fn(*def)], false),
                 other => panic!("not an argument of these tests: {other:?}"),
             }
@@ -691,6 +695,13 @@ mod tests {
                 ),
                 [
                     129, 19, 118, 224, 185, 190, 158, 152, 41, 71, 100, 254, 68, 70, 88, 56,
+                ],
+            ),
+            (
+                vec![Canon::Instance(m("a"))],
+                format!(r#"{{"params":[{{"Instance":{}}}]}}"#, path("a")),
+                [
+                    158, 171, 88, 183, 150, 63, 77, 208, 98, 187, 168, 164, 225, 170, 225, 28,
                 ],
             ),
         ];

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::eval::World;
 use crate::flow::{DefId, Expr, Flow, Uses, VarId};
-use crate::needs::each_expr;
+use crate::needs::{Reads, each_expr};
 
 /// The names of the methods called on a variable's object, and on every object it reaches (`08-tc4` §10, step 4d, D68): only a method that is **called** can
 /// write the object it is a member of, so what is called is what the read of an object checks.
@@ -245,13 +245,20 @@ pub(crate) fn body_counts(world: &dyn World, def: DefId, flow: &Flow) -> BodyCou
     // the variables of the file's own code that the table reads, anywhere in an expression, each once
     let mut read: BTreeSet<VarId> = BTreeSet::new();
     // `body_counts` runs only with the bit, so `each_expr` enters every expression inside a member read, an object and a default
-    each_expr(flow, true, &mut |expr| {
-        if let Expr::Var(var) = expr
-            && var.def.index().is_none()
-        {
-            read.insert(*var);
-        }
-    });
+    each_expr(
+        flow,
+        Reads {
+            objects: true,
+            instances: false,
+        },
+        &mut |expr| {
+            if let Expr::Var(var) = expr
+                && var.def.index().is_none()
+            {
+                read.insert(*var);
+            }
+        },
+    );
     let module_object_shared = read
         .into_iter()
         .filter(|var| {

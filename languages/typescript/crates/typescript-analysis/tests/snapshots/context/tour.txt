@@ -68,6 +68,8 @@ main
       join
   join [Passed]
   send
+    Json.write
+      encode
   Json
   pick
     Csv
@@ -78,6 +80,7 @@ main
   each
   join
 edges:
+Json.write | encode | call encode
 Panel @9767d14a | back | pass Panel.<locals>.back @31fedcf3
 Panel.<locals>.back @31fedcf3 | onClose | call join
 each @718115a3 | f | call encode
@@ -93,7 +96,7 @@ main | open | call open @5e3e9f69
 main | encode | pass encode
 main | Panel | call Panel @9767d14a
 main | join | pass join
-main | send | call send
+main | send | call send @04d0c422
 main | Json | construct Json no init
 main | pick | call pick
 main | pick().write | unresolved function_typed_value
@@ -105,7 +108,7 @@ main | join | call join
 open @5e3e9f69 | opts.onDone | call encode
 pick | Csv | construct Csv no init
 relay @725b147a | each | call each @725b147a
-send | w.write | unresolved function_typed_value
+send @04d0c422 | w.write | call Json.write
 twice @718115a3 | f | call encode
 twice @718115a3 | f | call encode
 == lineA
@@ -214,11 +217,14 @@ send | w.write | unresolved function_typed_value
 -- on
 lineF
   send
+    Json.write
+      encode
   Json
 edges:
-lineF | send | call send
+Json.write | encode | call encode
+lineF | send | call send @04d0c422
 lineF | Json | construct Json no init
-send | w.write | unresolved function_typed_value
+send @04d0c422 | w.write | call Json.write
 == lineG
 -- off
 lineG

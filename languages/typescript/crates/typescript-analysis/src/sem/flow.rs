@@ -23,10 +23,11 @@ use crate::flow::{
     AnonFlow, Arg, DefId, Expr, Flow, FlowKind, HandedFlow, MemberOf, Param, Part, SiteFlow, Uses,
     Var, VarId,
 };
+use crate::needs::Reads;
 use crate::trust::Trust;
 
 /// A fact of a def kept per bit: the def, and whether the layer that asked knows `Caps::OBJECTS`.
-type PerBit<T> = HashMap<(DefId, bool), T>;
+type PerBit<T> = HashMap<(DefId, Reads), T>;
 
 /// The tables of one program, and the numbers they are written in.
 pub(super) struct Flows {
@@ -37,18 +38,17 @@ pub(super) struct Flows {
     files: RefCell<IndexSet<P<SourceFile>>>,
     memo: RefCell<HashMap<DefId, Arc<Flow>>>,
     /// What each def needs from the functions around it (`needs::needs_of_component`), kept with the tables it is made from: a fact of the program, not of a
-    /// request, so a request that reaches a def another already asked about does not compute its component again. Kept per bit: whether the layer knows
-    /// `Caps::OBJECTS` (the second of the key) changes what a table reads (`needs::each_expr`), so a request with the bit never sees what one without it kept.
+    /// request, so a request that reaches a def another already asked about does not compute its component again. Kept per reading: what the layer reads
+    /// (`needs::Reads`, the second of the key) changes what a table reads (`needs::each_expr`), so a request with a bit never sees what one without it kept.
     needs: RefCell<PerBit<Arc<[VarId]>>>,
     /// Which parameters of each def can reach a call (`relevance::relevant`), kept the same way.
     relevance: RefCell<PerBit<Arc<[bool]>>>,
     /// What the program says of each variable's object (`trust::trust_of_component`): trusted or not, and the methods called on it. Kept the same way as `relevance`: a fact of the code.
     trust: RefCell<HashMap<VarId, Trust>>,
     /// A class and its project base classes (`Sem::bases`): a fact of the code.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 3"))]
     pub(super) bases: RefCell<HashMap<DefId, Arc<[DefId]>>>,
     /// What a member name is on an instance of a class (`Sem::member_of_class`): a fact of the code.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 2"))]
     pub(super) members: RefCell<HashMap<(DefId, Box<str>), MemberOf>>,
 }
 
@@ -84,38 +84,34 @@ impl Sem {
         )
     }
 
-    /// What `def` needs, when a request of this program with the same `objects` has already worked it out (`remember_needs`).
-    pub(crate) fn needs_memo(&self, def: DefId, objects: bool) -> Option<Arc<[VarId]>> {
-        self.flows
-            .needs
-            .borrow()
-            .get(&(def, objects))
-            .map(Arc::clone)
+    /// What `def` needs, when a request of this program with the same `reads` has already worked it out (`remember_needs`).
+    pub(crate) fn needs_memo(&self, def: DefId, reads: Reads) -> Option<Arc<[VarId]>> {
+        self.flows.needs.borrow().get(&(def, reads)).map(Arc::clone)
     }
 
-    /// Keep what a component of defs needs (`needs::needs_of_component`), for every request of this program with the same `objects`: plain data in, plain data out.
-    pub(crate) fn remember_needs(&self, entries: Vec<(DefId, Box<[VarId]>)>, objects: bool) {
+    /// Keep what a component of defs needs (`needs::needs_of_component`), for every request of this program with the same `reads`: plain data in, plain data out.
+    pub(crate) fn remember_needs(&self, entries: Vec<(DefId, Box<[VarId]>)>, reads: Reads) {
         let mut memo = self.flows.needs.borrow_mut();
         for (def, set) in entries {
-            memo.insert((def, objects), Arc::from(set));
+            memo.insert((def, reads), Arc::from(set));
         }
     }
 
-    /// Which parameters of `def` can reach a call, when a request of this program with the same `objects` has already worked it out (`remember_relevance`).
-    pub(crate) fn relevance_memo(&self, def: DefId, objects: bool) -> Option<Arc<[bool]>> {
+    /// Which parameters of `def` can reach a call, when a request of this program with the same `reads` has already worked it out (`remember_relevance`).
+    pub(crate) fn relevance_memo(&self, def: DefId, reads: Reads) -> Option<Arc<[bool]>> {
         self.flows
             .relevance
             .borrow()
-            .get(&(def, objects))
+            .get(&(def, reads))
             .map(Arc::clone)
     }
 
-    /// Keep which parameters of `def` can reach a call, for every request of this program with the same `objects`: plain data.
-    pub(crate) fn remember_relevance(&self, def: DefId, objects: bool, flags: Arc<[bool]>) {
+    /// Keep which parameters of `def` can reach a call, for every request of this program with the same `reads`: plain data.
+    pub(crate) fn remember_relevance(&self, def: DefId, reads: Reads, flags: Arc<[bool]>) {
         self.flows
             .relevance
             .borrow_mut()
-            .insert((def, objects), flags);
+            .insert((def, reads), flags);
     }
 
     /// What the program says of the object `var` holds (whether it can be trusted, and the methods called on it), when a request of this program has already worked it out (`remember_trust`).

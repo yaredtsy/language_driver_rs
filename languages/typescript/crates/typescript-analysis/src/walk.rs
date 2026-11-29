@@ -12,8 +12,8 @@ use typescript_syntax::MarkerStyle;
 use crate::calls::TypeScript;
 use crate::caps::Caps;
 use crate::env::{Env, VARIABLE_ADDED_TO_ENGINE, VARIABLE_ASSIGNED_MORE_THAN_ONCE};
-use crate::eval::{World, eval};
-use crate::flow::{DefId, Expr, FlowKind, VarId};
+use crate::eval::{World, eval, or_static_class};
+use crate::flow::{DefId, Expr, FlowKind, MemberOf, VarId};
 use crate::key::{Key, KeyData, KeyId, bind};
 use crate::sem::{Fits, Func, Init, Resolved, Sem, UNHANDLED_KEY, Uncovered, Why, counted};
 use crate::value::{Captures, One, Value};
@@ -38,6 +38,11 @@ pub(crate) const OUTSIDE_ROOT: &str = "outside_root";
 /// The key of the counter, in `Stats.language`, for a call whose callee, in a context, is only `undefined` (a parameter nobody passed): no edge is drawn,
 /// and the counter says that is why the site has none (rule 8).
 pub(crate) const CALLEE_UNDEFINED: &str = "callee_undefined";
+
+/// The key of the counter, in `Stats.language`, for a call `r.m()` whose receiver holds an instance of a project class, where `m` is declared by a library (a base
+/// class from a package): the instance's own class gives no function for it, so the engine's answer stays (TC5 step 2). Counted here and not in `eval`: a note of
+/// `eval` counts each evaluation, this counts each site.
+pub(crate) const INSTANCE_MEMBER_EXTERNAL: &str = "instance_member_external";
 
 /// The key of the counter, in `Stats.language`, for a function the layer drew at the call of a value (`06-tc2` §10, step 5c) that the checker says does **not** fit
 /// the callee's type, where no type parameter is in scope. On a project that compiles it must be 0: one there is a bug of the layer (a wrong binding). The
@@ -265,7 +270,9 @@ fn key_of<'p>(
             } else {
                 vec![true; flow.params.len()].into()
             };
-            let data = bind(&flow.params, args, &relevant, |expr| eval(lang, env, expr));
+            let data = bind(&flow.params, args, &relevant, |arg| {
+                or_static_class(lang, eval(lang, env, &arg.value), arg.class)
+            });
             #[cfg(test)]
             let data = lang.measured(id, data);
             data.params
@@ -354,7 +361,8 @@ fn members<'p>(
             | One::AnonFunction
             | One::Undefined
             | One::Object(_)
-            | One::Class(_) => (None, None),
+            | One::Class(_)
+            | One::Instance(_) => (None, None),
         };
         match one {
             One::Fn(_) | One::Closure(..) => match lang.sem.func(*def.expect("a function")) {
@@ -389,6 +397,8 @@ fn members<'p>(
             One::Undefined => found.saw_undefined = true,
             // an object is not a function: the call is something the layer cannot turn into a target (TC4 step 5 gives a member call its answer)
             One::Object(_) => found.open = true,
+            // an instance is not a function: called as one, the value is open
+            One::Instance(_) => found.open = true,
             // a class is constructed by `new` and by a JSX tag (TC4 step 7); a call of a class is no target, so the value is open there
             One::Class(class) => match lang.sem.func(*class) {
                 Some(_) if !constructs => found.open = true,
@@ -415,11 +425,31 @@ fn member_order(lang: &TypeScript<'_>, one: &One) -> (u8, Option<StableDef>, u32
             .map(|func| lang.sem.describe(func, lang.style).id)
     };
     match one {
-        One::Fn(def) | One::Closure(def, _) | One::Class(def) => (0, id(*def), 0),
+        One::Fn(def) | One::Closure(def, _) | One::Class(def) | One::Instance(def) => {
+            (0, id(*def), 0)
+        }
         One::Anon(def, number) => (1, id(*def), *number),
         One::AnonArrow => (2, None, 0),
         One::Undefined | One::AnonFunction => (3, None, 0),
         One::Object(id) => (4, None, id.index()),
+    }
+}
+
+/// The member name a callee reads: `r.m` is `m`, and so is a `OneOf` that holds exactly one `Member`; any other callee names none.
+fn callee_name(callee: &Expr) -> Option<&str> {
+    match callee {
+        Expr::Member(_, name) => Some(name),
+        Expr::OneOf(members) => {
+            let mut names = members.iter().filter_map(|member| match member {
+                Expr::Member(_, name) => Some(name.as_ref()),
+                _ => None,
+            });
+            match (names.next(), names.next()) {
+                (Some(name), None) => Some(name),
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 
@@ -559,6 +589,15 @@ fn resolve_from_env<'p>(
             open_drawn: true,
             emptied: false,
         });
+    }
+    if lang.knows(Caps::INSTANCES)
+        && let Some(receiver) = &site.receiver
+        && let Some(name) = callee_name(&site.callee)
+        && eval(lang, env, receiver).known().iter().any(|one| {
+            matches!(one, One::Instance(class) if World::member(lang, *class, name) == MemberOf::External)
+        })
+    {
+        lang.note_walk(INSTANCE_MEMBER_EXTERNAL);
     }
     let value = eval(lang, env, &site.callee);
     if value.known().is_empty() {

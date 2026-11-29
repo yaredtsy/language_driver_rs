@@ -609,6 +609,36 @@ fn the_counters_of_the_member_rows() {
     }
 }
 
+/// The counters of TC5 step 2 (`policy.md`, the `instance-*` rows marked step 2), with the layer on and off: `variable_added_to_engine` once per context that draws
+/// an instance's method beside the engine's answer, `instance_member_external` once per site whose instance has a library's member.
+#[test]
+fn the_counters_of_the_instance_rows() {
+    const KEYS: [&str; 2] = ["variable_added_to_engine", "instance_member_external"];
+    // (row, entry, the count of each key with the layer on); `None` is a counter that is not said at all
+    let cases: [(&str, &str, [Option<u64>; 2]); 9] = [
+        ("instance-interface", "main", [None, None]),
+        ("instance-interface", "emit", [None, None]),
+        ("instance-base-class", "main", [Some(1), None]),
+        ("instance-not-subclass", "main", [Some(1), None]),
+        ("instance-two-callers", "main", [Some(2), None]),
+        ("instance-inherited", "main", [None, None]),
+        ("instance-external-base", "main", [None, Some(1)]),
+        ("instance-signature-only", "main", [None, None]),
+        ("member-named-by-type-instance", "main", [None, None]),
+    ];
+    for (id, entry, want) in cases {
+        let row = context_rows()
+            .into_iter()
+            .find(|row| row.id == id)
+            .unwrap_or_else(|| panic!("no row `{id}`"));
+        let (_, project) = open_row(&row);
+        let (off, on, _) = graphs_of(&project, &row, entry);
+        let said = |graph: &Graph| KEYS.map(|key| graph.stats.language.get(key).copied());
+        assert_eq!(said(&on), want, "{id} {entry}");
+        assert_eq!(said(&off), [None; 2], "{id} {entry}: the layer is off");
+    }
+}
+
 #[test]
 fn value_widened_set_is_counted_where_a_set_passes_the_cap() {
     let mut seen = 0;
