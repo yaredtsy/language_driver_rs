@@ -244,6 +244,18 @@ with `typescript-cli calls … --precise` built at HEAD, on a scratch file holdi
   stopgap: at step 2 its layer-on tree is neither the default nor the precise one. Step 3 removes the stopgap and names `two-callers` in
   `PreciseFor`, with `expected.precise.tree` written by hand first (§6; this moves §8's step 5 into step 3).
 
+**Step 2-fix, as decided (2026-11-29).** Three guards the step's mutations found unguarded:
+
+- `eval::reads_of_row` reads with `Reads::ALL` (`objects` and `instances` both true), not `Reads::of(world)`: before step 2 it read objects
+  always, and a row's order in the solve is safest with every dependency (a superset only joins components). The step's brief changed
+  it by mistake.
+- Mutation (d) (`each_in` never enters `New`): unit tests on hand-made tables in `needs.rs`, `relevance.rs` and `eval.rs`, where `New(x)`
+  is the only reading of `x`. **On a real program it cannot be seen**: every `new` is a site of its own, whose callee is read as a site's,
+  so the readers already reach `x`. The same holds for mutation (e) (the memos keyed without `instances`): nothing on a real table
+  differs between the two keys, so no test can see it; the key stays, as the rule for memos says.
+- Mutation (f) (`instance_member_external` counted in `eval`): row `instance-external-member-read`, a member of an instance read into a
+  variable and called once: said once.
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
