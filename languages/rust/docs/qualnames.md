@@ -20,9 +20,11 @@ the `module` part of the stored def. Moving a file does not rename its defs. Onl
 
 A name is the identifier as written, **without `r#`** (`r#type` is `type`: `r#` is spelling).
 
-**An `impl` block is not a def.** It has no name and no entry in the outline. It is a *naming context*: the items inside get the impl's
-header as a prefix (rows I1 to I9). The `parent` of an item in an impl is the def that encloses the impl (a module, or nothing at file level),
-never the type the impl is for, because that type may live in another file. The `parent` of an item in a trait is the trait's def.
+**An `impl` block** is a *naming context*: the items inside get the impl's header as a prefix (rows I1 to I9). At `rust-v0.1.0` it is not a def,
+and the `parent` of an item in an impl is the def that encloses the impl (a module, or nothing at file level). **From RS1 step 7 (D74, in
+`rust-v0.2.0`; not built yet) it is also a def** (row D16): it is the `parent` of its items and adds nothing to their names, so no name of
+`rust-v0.1.0` changes. The parent is never the type the impl is for, because that type may live in another file. The `parent` of an item in a
+trait is the trait's def.
 
 **A qualname is not unique in a file** (D15): two `impl S { fn m() }` blocks, `#[cfg]` twins, and `fn f` in two functions' `use` scopes all
 share one. `occurrence` (0-based, source order, RS1 step 5) separates them, and the marker is what tells them apart for good. A tool that
@@ -47,7 +49,7 @@ takes a qualname from a person lists the matches and asks; it never picks the fi
 | D13 | `const C` in a trait or an impl | `Other("const")` | `T::C`, `S::C`, `<S as T>::C` | `trait_items.rs`, `impl_inherent.rs`, `impl_trait.rs` |
 | D14 | an associated `type` in a trait or an impl | **not a def, for now** | nothing calls it, nothing is attached to it; adding it later is safe | `trait_items.rs`, `impl_trait.rs` |
 | D15 | a macro call in a trait or an impl, a derive, anything a macro produces | **not a def** | not in the text | |
-| D16 | an `impl` block itself | **not a def** | a naming context | `impl_inherent.rs` |
+| D16 | an `impl` block itself | **not a def** at `rust-v0.1.0`; from step 7 (D74, not built yet) `Other("impl")` | `impl S`, `impl T for S`: the two type texts of the prefix, with no angle brackets added (`impl [T]`, `impl dyn Tr`); in a module `m::impl S`, in a function `outer::{fn}::impl S`. The rules are RS1 §9 | `impl_inherent.rs`; from step 7 `impl_defs.rs` |
 | D17 | `const _: () = { … };` | **not a def**, and it adds nothing to the names inside | `_` is not a name | `item_kinds.rs` |
 | D18 | an enum variant, a struct field | **not a def, for now** | | |
 | D19 | a closure, an `async` block | **not a def** | its calls belong to the enclosing def | |
