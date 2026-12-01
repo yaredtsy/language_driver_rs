@@ -388,6 +388,26 @@ found the rules above wrong in both directions. All of it is the reviewer's desi
 - **4c-2 undid one of step 3's replacements** until 4c-3: a subclass **field** over a base **method** (`field-over-method`), since `replaced`
   refuses every `Field`.
 
+**4c-3, as decided for the build (2026-12-01, code `4b2413b`).** Where the **engine** names a field's initializer, its edge is not drawn
+when it cannot run (D75). Two ways, in `walk.rs`, both only where `found` has no open entry.
+
+- **The receiver is closed and all instances** (`replaced`, step 3's rule). A member `Field(init)` takes part as a `Def` does when `init` is
+  an engine def or overrides one; what it gives is `last` of that instance's class. With a `Field` among the members the rule acts only when
+  some engine def is in none of the answers (else nothing would be removed, and the add-beside rule speaks). This also gives back
+  `field-over-method`.
+- **Any other receiver**, at a call whose callee holds an `Expr::Field`: the engine's `init` goes when it is not in `last` of `read.class`,
+  the class that declares it. Every object of that class ran its constructor; one of a subclass did too, or declared the field again; an
+  object literal ran none, and holds no `init`. The rest is the add-beside rule: the engine's other entries, then the members of the value.
+- **Nothing left** (a certain write the layer cannot follow): one `Unresolved(function_typed_value)`, so the site keeps an edge. Otherwise no
+  open mark is added beside: the engine's answer was not open here.
+- **`field_read`**: closed and all instances **or object literals**, `member()` alone; `last` of the class joins only when the value is open
+  or holds something else. (An object literal ran no constructor.)
+- Counted `field_replaced`, listed with step 3's records (`Replaced::field`). `never_fewer_edges` cannot check that the removal is right; the
+  rows do. For a field record (d) asks of `engine` what it asks today, of `by` nothing, and `by` may be empty when the site has an
+  `Unresolved` edge.
+- **`bind`'s arguments** run when the write does: they must be inert, a bare `this` allowed (`field-early-bind-argument`; a hole in 4c-5's rule).
+- **Limit:** a hand-over (`run(w.write)`) is still drawn as the initializer (`field-limit-passed`).
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
