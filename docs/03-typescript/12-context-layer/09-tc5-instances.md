@@ -310,6 +310,13 @@ the entry's def is never gone. Computed as a fixpoint from the replaced engine d
 - What moves: `instance-this-dispatch`, `-this-static-receiver`, `-this-arrow-property` (new), `-literal-this` (a digest),
   `method-this-calls-this` (`reset` → `main.<locals>.clear`), and table snapshots where a `this.m()` callee gains its read.
 
+**4a, corrected at the build (2026-12-01, the coder's stop).** (1) `scenarios/method-on-class` changes with the layer on by a digest:
+`counter.bump()` with `counter: Counter` gives `Counter.bump` the key `this = {Instance(Counter)}` (the static class), since `bump` reads
+`this`. That is wanted: a method's own class as its `this` brings a call wherever the body passes `this` on (`emit(this)` with `emit`
+taking an interface). The CLI's `precise_prints_what_no_flag_prints` drops `method-on-class`, as it dropped `two-callers`. (2)
+`this_of_target` keeping no member of a known, closed value (the engine's method beside the layer's at a site the replacement refused, as
+in `instance-not-subclass`) gives **unknown**, not a closed empty value (data): what runs that method's body there is not known.
+
 **4b**, the rest of `this`:
 
 - A construction's `this`: `walk::keyed` gives `Target::Construct`'s `init` key `this = {Instance(class)}` at a `New` or `Jsx` site
