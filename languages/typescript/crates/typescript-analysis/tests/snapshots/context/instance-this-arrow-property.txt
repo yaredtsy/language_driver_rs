@@ -13,11 +13,11 @@ main | K2 | construct K2 no init
 -- on
 main
   K.handler
-    K.flush
-      one
+    K2.flush
+      two
   K2
 edges:
-K.flush | one | call one
-K.handler | this.flush | call K.flush
-main | new K2().handler | call K.handler
+K.handler @e0b3db3f | this.flush | call K2.flush
+K2.flush | two | call two
+main | new K2().handler | call K.handler @e0b3db3f
 main | K2 | construct K2 no init

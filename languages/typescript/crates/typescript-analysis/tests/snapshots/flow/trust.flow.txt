@@ -343,7 +343,7 @@ params: none
 vars: none
 this: uses(receiver, called: k)
 sites:
-  call def counter.n.k on member(this counter.call, n) ()
+  call oneof(def counter.n.k | member(member(this counter.call, n), k)) on member(this counter.call, n) ()
 anons: 0
 handed: none
 == plain

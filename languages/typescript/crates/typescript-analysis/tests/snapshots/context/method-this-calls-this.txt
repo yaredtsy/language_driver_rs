@@ -19,6 +19,8 @@ run | o.f | unresolved function_typed_value
 main
   run
     main.<locals>.reset
+      main.<locals>.clear
+        other [Passed]
     save
   save [Passed]
   main.<locals>.reset [Passed]
@@ -31,7 +33,9 @@ main | reset | pass main.<locals>.reset
 main | clear | pass main.<locals>.clear
 main.<locals>.clear | other | pass other
 main.<locals>.reset | this.clear | unresolved function_typed_value
-run @fe895f25 | o.reset | call main.<locals>.reset
+main.<locals>.reset @decf2698 | this.clear | call main.<locals>.clear
+main.<locals>.reset @decf2698 | this.clear | unresolved function_typed_value
+run @fe895f25 | o.reset | call main.<locals>.reset @decf2698
 run @fe895f25 | o.reset | unresolved function_typed_value
 run @fe895f25 | o.f | call save
 run @fe895f25 | o.f | unresolved function_typed_value

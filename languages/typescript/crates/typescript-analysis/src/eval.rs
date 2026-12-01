@@ -35,8 +35,9 @@ pub(crate) trait World {
     /// What `def` needs when the world has already worked it out, without working anything out: `needs::needs_of_component` does not solve such a def again
     /// (its set covers everything it reaches).
     fn needs_known(&self, def: DefId) -> Option<Arc<[VarId]>>;
-    /// For each parameter of `def` (in `Flow::params` order): whether its value can reach a call of the body (`relevance::relevant`). Kept by the world, as
-    /// `needs` is, since it is a fact of the code.
+    /// For each parameter of `def` (in `Flow::params` order): whether its value can reach a call of the body, and **last**, one more flag, for the def's own
+    /// `this` (TC5 step 4): `params.len() + 1` flags, also for a def with no parameter; empty for a def with no table (`relevance::relevant`). Kept by the
+    /// world, as `needs` is, since it is a fact of the code.
     fn relevant(&self, def: DefId) -> Arc<[bool]>;
     /// What the program says of the object `var` holds (`trust::trust_of_component`, `08-tc4` §5): whether it can be trusted (no use of it, in its whole scope
     /// and in every function it is handed to, can change its members), and the methods called on it (step 4d). Kept by the world, as `relevant` is, since it is
@@ -186,7 +187,16 @@ fn eval_below(world: &dyn World, env: &Env, expr: &Expr, below: u32, vars: Vars)
                 Value::of(instances, open)
             }
         }
-        // TC5 step 4
+        // TC5 step 4a: the body's own `this` is what the key holds for it, opened when the body writes through it or lets it go (the objects of the value,
+        // as `trust` does for a variable); an instance has nothing to open. Another def's `this` is 4b's.
+        Expr::This(d) if world.knows(Caps::INSTANCES) && *d == env.def => {
+            let this = env.key.this.clone();
+            match &env.flow.this_uses {
+                Some(uses) if uses.escapes => objects_opened(world, this),
+                _ => this,
+            }
+        }
+        // another def's `this`: TC5 step 4b
         Expr::This(_) => Value::unknown(),
         // TC4 (`08-tc4` §3, §4): behind `OBJECTS`, which is not built yet; with it off these are unknown, as before step 2
         Expr::Member(..) | Expr::Object(_) | Expr::Omit(..) | Expr::Default(..)
@@ -586,7 +596,7 @@ pub(crate) fn or_static_class(world: &dyn World, value: Value, class: Option<Def
 /// The member `name` of `value` (`08-tc4` §4): the join over its members of what each has there. An object with the name, its value; a complete one without
 /// it, `undefined`; one that is not complete, unknown; `undefined`, `undefined` (reading through nothing calls nothing); any other member, unknown. A value
 /// with no member (data: a string has methods) is unknown, and an open value is open.
-fn member(world: &dyn World, value: &Value, name: &str) -> Value {
+pub(crate) fn member(world: &dyn World, value: &Value, name: &str) -> Value {
     let mut found: Option<Value> = None;
     for one in value.known() {
         let got = match one {
@@ -1162,6 +1172,7 @@ mod tests {
             d(9),
             KeyData {
                 params: key.into(),
+                this: Value::unknown(),
                 captured: Box::new([]),
             },
         )
@@ -1830,6 +1841,7 @@ mod tests {
         let mut env = env_with_vars(vec![], vec![], vec![local(10, vec![Expr::Def(d(1))])]);
         env.key = KeyData {
             params: Box::new([]),
+            this: Value::unknown(),
             captured: vec![(outer(77), func(3))].into(),
         };
         let tables = vec![
@@ -1861,6 +1873,7 @@ mod tests {
         let mut env = env_with_vars(vec![], vec![], vec![]);
         env.key = KeyData {
             params: Box::new([]),
+            this: Value::unknown(),
             // sorted by `VarId`, as a key's list is
             captured: vec![
                 // the file's own code is never captured, even if a key says so
@@ -1940,6 +1953,7 @@ mod tests {
         );
         env.key = KeyData {
             params: Box::new([]),
+            this: Value::unknown(),
             captured: vec![(outer(500), func(3))].into(),
         };
         let rows: Vec<Var> = (0..99).map(|k| local(500 + k, vec![])).collect();
@@ -2352,6 +2366,7 @@ mod tests {
                 base.def,
                 KeyData {
                     params: vec![held].into(),
+                    this: Value::unknown(),
                     captured: Box::new([]),
                 },
             );
@@ -2586,6 +2601,7 @@ mod tests {
             d(9),
             KeyData {
                 params: Box::new([]),
+                this: Value::unknown(),
                 captured: Box::new([(outer(5), Value::of([One::Object(o)], false))]),
             },
         );

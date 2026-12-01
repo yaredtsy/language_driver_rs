@@ -1669,7 +1669,8 @@ fn member(object: Expr, name: Box<str>) -> Expr {
 /// Whether `expr` reads a variable or a parameter, itself or through members (`s`, `h.inner`). Every other kind of expression is not a name.
 fn reads_a_name(expr: &Expr) -> bool {
     match expr {
-        Expr::Var(_) | Expr::Param(_) => true,
+        // `this` is a name (TC5 step 4): the table writes an engine-named `this.m()` with its read beside it
+        Expr::Var(_) | Expr::Param(_) | Expr::This(_) => true,
         Expr::Member(inner, _) => reads_a_name(inner),
         Expr::Unknown
         | Expr::Data
@@ -1681,9 +1682,7 @@ fn reads_a_name(expr: &Expr) -> bool {
         | Expr::Omit(..)
         | Expr::Default(..)
         | Expr::OneOf(_)
-        // TC5 step 4 decides `this`
-        | Expr::New(_)
-        | Expr::This(_) => false,
+        | Expr::New(_) => false,
     }
 }
 

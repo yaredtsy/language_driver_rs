@@ -8,6 +8,9 @@ main | u.run | call Job.run
 -- on
 main
   Job.run
+    Upload.step
+      up
 edges:
-Job.run | this.step | unresolved function_typed_value
-main | u.run | call Job.run
+Job.run @d5beeadb | this.step | call Upload.step
+Upload.step | up | call up
+main | u.run | call Job.run @d5beeadb

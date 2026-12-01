@@ -9,8 +9,9 @@ use crate::eval::World;
 use crate::flow::{DefId, Expr, Flow, Part};
 use crate::needs::{Reads, each_expr};
 
-/// For each parameter of `def` (in `Flow::params` order): whether its value can reach a call of the body. Empty for a def whose table the world does not
-/// have (a key is never made for one: `walk::key_of` gives the open key), and for a def with no parameter.
+/// For each parameter of `def` (in `Flow::params` order): whether its value can reach a call of the body, and **last**, one more flag, for the def's `this`
+/// (TC5 step 4): so `params.len() + 1` flags, also for a def with no parameter (then `[this]`). Empty only for a def whose table the world does not have (a
+/// key is never made for one: `walk::key_of` gives the open key).
 ///
 /// The **sinks** are every site's callee and arguments, every hand-over's value, and each variable of `def` that a nested def named in the table needs
 /// (`World::needs`): that def is handed over or called with the variable's value in its captures. From the sinks a worklist marks the **atoms** an expression
@@ -21,19 +22,20 @@ use crate::needs::{Reads, each_expr};
 /// sink, whatever it initializes (D22): `const n: number = cb.length` hands `cb.length` over, so `cb` stays relevant. A marked parameter marks the atoms of its
 /// default and its own row (the body may assign it). A
 /// condition is not in the table, so a parameter read only in one is not marked; a return is not there either until TC6, which adds it to the sinks.
+///
+/// `this` is marked from the atom `Expr::This(d)` with `d == def`, when the layer reads `instances`, wherever `Expr::Param(i)` would mark `i`: a sink, what a
+/// marked row is assigned, a default.
 pub(crate) fn relevant(world: &dyn World, def: DefId) -> Box<[bool]> {
     let Some(flow) = world.flow(def) else {
         return Box::new([]);
     };
-    if flow.params.is_empty() {
-        return Box::new([]);
-    }
     let reads = Reads::of(world);
     let mut marks = Marks {
         flow: &flow,
         def,
         reads,
         params: vec![false; flow.params.len()],
+        this: false,
         rows: vec![false; flow.vars.len()],
         work: Vec::new(),
     };
@@ -64,7 +66,9 @@ pub(crate) fn relevant(world: &dyn World, def: DefId) -> Box<[bool]> {
         }
     }
     marks.settle();
-    marks.params.into()
+    let mut flags = marks.params;
+    flags.push(marks.this);
+    flags.into()
 }
 
 /// What a worklist still has to follow: a marked row (its assignments) or a marked parameter (its default).
@@ -80,6 +84,8 @@ struct Marks<'a> {
     /// `new`.
     reads: Reads,
     params: Vec<bool>,
+    /// Whether the def's own `this` can reach a call.
+    this: bool,
     rows: Vec<bool>,
     work: Vec<Work>,
 }
@@ -128,8 +134,12 @@ impl Marks<'_> {
                     self.atoms(callee);
                 }
             }
-            // read from TC5 step 4
-            Expr::This(_) => {}
+            // the def's own `this`; another def's is TC5 step 4b
+            Expr::This(d) => {
+                if self.reads.instances && *d == self.def {
+                    self.this = true;
+                }
+            }
         }
     }
 
@@ -345,8 +355,8 @@ mod tests {
         Tables(tables.into_iter().collect(), Caps::BUILT)
     }
 
-    /// One def, `d(0)`, at the top of its file, and what `relevant` says of it.
-    fn of(
+    /// One def, `d(0)`, at the top of its file, and what `relevant` says of it: the flags of its parameters and, last, the one of `this`.
+    fn with_this(
         params: Vec<Param>,
         vars: Vec<Var>,
         sites: Vec<SiteFlow>,
@@ -354,6 +364,66 @@ mod tests {
     ) -> Vec<bool> {
         let world = world(vec![(d(0), table(None, params, vars, sites, handed))]);
         relevant(&world, d(0)).to_vec()
+    }
+
+    /// `with_this` without the last flag: what the tests of the parameters say.
+    fn of(
+        params: Vec<Param>,
+        vars: Vec<Var>,
+        sites: Vec<SiteFlow>,
+        handed: Vec<Expr>,
+    ) -> Vec<bool> {
+        let mut flags = with_this(params, vars, sites, handed);
+        flags.pop();
+        flags
+    }
+
+    #[test]
+    fn this_is_the_last_flag_and_is_marked_by_the_defs_own_this_with_instances() {
+        // `function f(a) { this.m(a) }`: the callee reads `this` of `d(0)`: parameters, then `this`
+        let reads_this = || {
+            with_this(
+                vec![param(None)],
+                vec![],
+                vec![site(
+                    Expr::Member(Box::new(Expr::This(d(0))), "m".into()),
+                    vec![],
+                )],
+                vec![],
+            )
+        };
+        assert_eq!(reads_this(), [false, true]);
+        // a def with no parameter has the one flag
+        assert_eq!(
+            with_this(
+                vec![],
+                vec![],
+                vec![site(
+                    Expr::Member(Box::new(Expr::This(d(0))), "m".into()),
+                    vec![]
+                )],
+                vec![]
+            ),
+            [true]
+        );
+        // another def's `this` marks nothing here (4b), and a body that never names `this` says `false`
+        assert_eq!(
+            with_this(vec![], vec![], vec![site(Expr::This(d(9)), vec![])], vec![]),
+            [false]
+        );
+        // without `INSTANCES` the atom is not read
+        let mut off = world(vec![(
+            d(0),
+            table(
+                None,
+                vec![],
+                vec![],
+                vec![site(Expr::This(d(0)), vec![])],
+                vec![],
+            ),
+        )]);
+        off.1 = Caps::BUILT - Caps::INSTANCES;
+        assert_eq!(*relevant(&off, d(0)), [false]);
     }
 
     #[test]
@@ -435,9 +505,9 @@ mod tests {
                 )]
             };
             let mut on = world(tables());
-            assert_eq!(*relevant(&on, d(0)), [true], "{callee:?}");
+            assert_eq!(*relevant(&on, d(0)), [true, false], "{callee:?}");
             on.1 = Caps::BUILT - Caps::OBJECTS - Caps::INSTANCES;
-            assert_eq!(*relevant(&on, d(0)), [false], "{callee:?} off");
+            assert_eq!(*relevant(&on, d(0)), [false, false], "{callee:?} off");
         }
     }
 
@@ -460,9 +530,9 @@ mod tests {
             )]
         };
         let mut on = world(tables());
-        assert_eq!(*relevant(&on, d(0)), [true]);
+        assert_eq!(*relevant(&on, d(0)), [true, false]);
         on.1 = Caps::BUILT - Caps::INSTANCES;
-        assert_eq!(*relevant(&on, d(0)), [false]);
+        assert_eq!(*relevant(&on, d(0)), [false, false]);
     }
 
     #[test]
@@ -567,9 +637,12 @@ mod tests {
             ])
         };
         // the nested def is handed over: `cb` is captured, `other` is not
-        assert_eq!(relevant(&tables(true), wrap).to_vec(), [true, false]);
+        assert_eq!(relevant(&tables(true), wrap).to_vec(), [true, false, false]);
         // not named anywhere: nothing needs it
-        assert_eq!(relevant(&tables(false), wrap).to_vec(), [false, false]);
+        assert_eq!(
+            relevant(&tables(false), wrap).to_vec(),
+            [false, false, false]
+        );
     }
 
     #[test]
@@ -585,7 +658,7 @@ mod tests {
                 vec![],
             ),
         )]);
-        assert_eq!(relevant(&world, d(0)).to_vec(), [false]);
+        assert_eq!(relevant(&world, d(0)).to_vec(), [false, false]);
         assert!(relevant(&world, d(3)).is_empty());
     }
 }

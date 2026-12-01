@@ -1239,10 +1239,11 @@ mod instances {
 
     #[test]
     fn this_in_an_arrow_def_is_the_enclosing_methods() {
-        // `go` is an arrow def inside `later`; its `this` is `later`'s, and the static type of `this` is a type parameter, so no class
+        // `go` is an arrow def inside `later`; its `this` is `later`'s, and the static type of `this` is a type parameter, so no class. The engine names `K.flush`;
+        // `this` is a name (TC5 step 4a), so the read of the access is written beside it
         assert_eq!(
             sites_of("instance-this-in-arrow-def", "K.later.<locals>.go"),
-            ["call def K.flush on this K.later ()"]
+            ["call oneof(def K.flush | member(this K.later, flush)) on this K.later ()"]
         );
     }
 

@@ -31,13 +31,28 @@ impl KeyId {
 pub(crate) type Key = KeyId;
 
 /// What a key holds, in its normal form.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct KeyData {
     /// One per parameter, in order (`Flow::params`): what the caller passes. TC2 fills it; the receiver comes with TC5.
     pub(crate) params: Box<[Value]>,
     /// What the context has for the variables of the functions around the callee (`07-tc3` §4), sorted by `VarId`, no unknown entry: a variable not listed is
     /// unknown. TC3 step 3 fills it.
     pub(crate) captured: Box<[(VarId, Value)]>,
+    /// What the context has for the callee's `this` (TC5 step 4): the receiver's value; unknown when the call has no receiver, the layer does not know
+    /// `INSTANCES`, or `this` is not relevant.
+    pub(crate) this: Value,
+}
+
+/// 🦀 Written by hand, not derived: `Value` has no `Default` (an empty set would be a value that is *closed and has no member*, which is not "nothing known"),
+/// so the default key says what it means: every slot unknown, and `this` unknown too.
+impl Default for KeyData {
+    fn default() -> KeyData {
+        KeyData {
+            params: Box::new([]),
+            captured: Box::new([]),
+            this: Value::unknown(),
+        }
+    }
 }
 
 impl KeyData {
@@ -53,6 +68,18 @@ impl KeyData {
                     other => other,
                 });
             }
+        }
+        // `this` is a parameter slot too: the same rewrite
+        if self
+            .this
+            .known()
+            .iter()
+            .any(|one| matches!(one, One::Anon(..)))
+        {
+            self.this = self.this.map(|one| match one {
+                One::Anon(..) => One::AnonArrow,
+                other => other,
+            });
         }
         let unknown = Value::unknown();
         if self.captured.iter().any(|(_, value)| {
@@ -154,6 +181,7 @@ pub(crate) fn bind(
     KeyData {
         params,
         captured: Box::new([]),
+        this: Value::unknown(),
     }
 }
 
@@ -208,6 +236,14 @@ struct CanonKey {
     /// What the context has for the variables around the callee; skipped when empty, so every key without one keeps the digest it had.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     captured: Vec<(CanonVar, Canon)>,
+    /// What the context has for the callee's `this` (TC5 step 4); skipped when unknown, so every key without one keeps the digest it had. Last, as the canonical
+    /// form only grows.
+    #[serde(skip_serializing_if = "is_unknown")]
+    this: Canon,
+}
+
+fn is_unknown(canon: &Canon) -> bool {
+    *canon == Canon::Unknown
 }
 
 /// What a key's canonical form asks of the world: the stable id of a def, the canonical form of a variable, the list a closure holds, and the object a number
@@ -230,6 +266,7 @@ impl CanonKey {
         CanonKey {
             params: data.params.iter().map(|slot| canon(slot, names)).collect(),
             captured: captured_canon(&data.captured, names),
+            this: canon(&data.this, names),
         }
     }
 }
@@ -445,6 +482,9 @@ mod tests {
     const CLOSURE: [u8; 16] = [
         206, 187, 220, 17, 90, 187, 122, 94, 215, 140, 199, 16, 16, 246, 50, 226,
     ];
+    const THIS_INSTANCE: [u8; 16] = [
+        20, 105, 224, 63, 27, 147, 118, 204, 196, 190, 240, 255, 219, 252, 23, 231,
+    ];
     const A_OR_B: [u8; 16] = [
         55, 225, 1, 109, 241, 243, 47, 117, 120, 129, 24, 217, 191, 92, 235, 3,
     ];
@@ -564,9 +604,15 @@ mod tests {
 
     /// `[params]` as a `CanonKey`: its JSON and its digest.
     fn written(params: Vec<Canon>) -> (String, [u8; 16]) {
+        written_this(params, Canon::Unknown)
+    }
+
+    /// `[params]` and a `this` as a `CanonKey`: its JSON and its digest.
+    fn written_this(params: Vec<Canon>, this: Canon) -> (String, [u8; 16]) {
         let key = CanonKey {
             params,
             captured: vec![],
+            this,
         };
         (serde_json::to_string(&key).unwrap(), digest(&key))
     }
@@ -710,6 +756,13 @@ mod tests {
             assert_eq!(got_json, json, "{params:?}");
             assert_eq!(got_digest, expected, "{params:?}");
         }
+        // TC5 step 4: a key with no parameter and a `this`, added last; no pin above moves, because an unknown `this` is not written
+        let (got_json, got_digest) = written_this(vec![], Canon::Instance(m("a")));
+        assert_eq!(
+            got_json,
+            format!(r#"{{"params":[],"this":{{"Instance":{}}}}}"#, path("a"))
+        );
+        assert_eq!(got_digest, THIS_INSTANCE);
     }
 
     #[test]
@@ -933,7 +986,11 @@ mod tests {
     }
 
     fn written_with(params: Vec<Canon>, captured: Vec<(CanonVar, Canon)>) -> (String, [u8; 16]) {
-        let key = CanonKey { params, captured };
+        let key = CanonKey {
+            params,
+            captured,
+            this: Canon::Unknown,
+        };
         (serde_json::to_string(&key).unwrap(), digest(&key))
     }
 
@@ -1047,6 +1104,7 @@ mod tests {
         let normal = |captured: Vec<(VarId, Value)>| {
             KeyData {
                 params: Box::new([]),
+                this: Value::unknown(),
                 captured: captured.into(),
             }
             .normal()
@@ -1069,6 +1127,7 @@ mod tests {
         let open = keys.plain(
             KeyData {
                 params: Box::new([]),
+                this: Value::unknown(),
                 captured: vec![(var(1, 5), Value::unknown())].into(),
             },
             |_| unreachable!(),
@@ -1089,6 +1148,7 @@ mod tests {
         let mut keys = Keys::new();
         let one = KeyData {
             params: Box::new([]),
+            this: Value::unknown(),
             captured: vec![(var(1, 3), f(0)), (var(2, 9), f(1))].into(),
         };
         let a = keys.intern(one.clone(), by_name, captured_name, none, no_object);
@@ -1099,6 +1159,7 @@ mod tests {
         let mut other = Keys::new();
         let swapped = KeyData {
             params: Box::new([]),
+            this: Value::unknown(),
             captured: vec![(var(1, 9), f(1)), (var(2, 3), f(0))].into(),
         };
         let b = other.intern(swapped, by_name, captured_name, none, no_object);

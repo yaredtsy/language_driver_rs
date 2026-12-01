@@ -12,7 +12,7 @@ use typescript_syntax::MarkerStyle;
 use crate::calls::TypeScript;
 use crate::caps::Caps;
 use crate::env::{Env, VARIABLE_ADDED_TO_ENGINE, VARIABLE_ASSIGNED_MORE_THAN_ONCE};
-use crate::eval::{World, eval, or_static_class};
+use crate::eval::{World, eval, member, or_static_class};
 use crate::flow::{DefId, Expr, FlowKind, MemberOf, VarId};
 use crate::key::{Key, KeyData, KeyId, bind};
 use crate::sem::{Fits, Func, Init, Resolved, Sem, UNHANDLED_KEY, Uncovered, Why, counted};
@@ -124,6 +124,7 @@ fn body_of<'p>(
                     lang.intern_key(KeyData {
                         params: Box::new([]),
                         captured,
+                        this: Value::unknown(),
                     })
                 }
                 _ => KeyId::OPEN,
@@ -214,13 +215,20 @@ fn keyed<'p>(
     captures: Option<Captures>,
 ) -> Target<TypeScript<'p>> {
     match target {
-        Target::Call(func, _) => Target::Call(func, key_of(lang, env, site_index, func, captures)),
+        Target::Call(func, _) => {
+            let this = this_of_target(lang, env, site_index, func);
+            Target::Call(func, key_of(lang, env, site_index, func, captures, this))
+        }
+        // a construction's `this` is the instance it makes: TC5 step 4b
         Target::Construct {
             class,
             init: Some((init, _)),
         } => Target::Construct {
             class,
-            init: Some((init, key_of(lang, env, site_index, init, None))),
+            init: Some((
+                init,
+                key_of(lang, env, site_index, init, None, Value::unknown()),
+            )),
         },
         other => other,
     }
@@ -243,6 +251,62 @@ fn captured_of(lang: &TypeScript<'_>, env: &Env, callee: DefId) -> Box<[(VarId, 
         .unwrap_or_default()
 }
 
+/// The `this` a call of `callee` at the site `site_index` has (TC5 step 4, `09-tc5` §9): the receiver's value, cut to what can be `this` **for this callee**.
+/// Unknown unless the layer knows `INSTANCES` and the site is a property call (`r.m()`: `Site::receiver`).
+///
+/// With `v` the value of `r` in this body: when `v` has a known member, each `Instance(c)` whose class gives `callee` as `m` (`World::member`), and each `Object`
+/// whose member `m` holds `callee` (a `Fn` or a `Closure` of it), open if `v` is. The receiver is a set, and a call goes to one callee: an instance whose
+/// `m` is another function is not this callee's `this`. When `v` has no known member, the receiver's static class `c` (`Receiver::class`), when its `m` is
+/// `callee`: `{Instance(c)}`. Anything else is unknown, and so is a known receiver of which nothing is kept: what runs that method's body there is not known.
+fn this_of_target<'p>(
+    lang: &TypeScript<'p>,
+    env: &Env,
+    site_index: usize,
+    callee: Func<'p>,
+) -> Value {
+    if !lang.knows(Caps::INSTANCES) {
+        return Value::unknown();
+    }
+    let Some(receiver) = env
+        .flow
+        .sites
+        .get(site_index)
+        .and_then(|site| site.receiver.as_ref())
+    else {
+        return Value::unknown();
+    };
+    let v = eval(lang, env, &receiver.expr);
+    let id = lang.sem.def_id(callee);
+    if !v.known().is_empty() {
+        let holds = |value: &Value| {
+            value
+                .known()
+                .iter()
+                .any(|one| matches!(one, One::Fn(def) | One::Closure(def, _) if *def == id))
+        };
+        let kept = v.known().iter().copied().filter(|one| match one {
+            One::Instance(class) => {
+                World::member(lang, *class, &receiver.name) == MemberOf::Def(id)
+            }
+            One::Object(_) => holds(&member(lang, &Value::of([*one], false), &receiver.name)),
+            _ => false,
+        });
+        let kept = Value::of(kept, v.is_open());
+        // nothing kept: what runs that method's body there is not known
+        return if kept.known().is_empty() {
+            Value::unknown()
+        } else {
+            kept
+        };
+    }
+    match receiver.class {
+        Some(class) if World::member(lang, class, &receiver.name) == MemberOf::Def(id) => {
+            Value::of([One::Instance(class)], false)
+        }
+        _ => Value::unknown(),
+    }
+}
+
 /// The key the site at `site_index` passes to `callee`: its arguments, evaluated in this body's env, bound to the callee's parameters (`key::bind`), and what
 /// the callee captures: `captures` when a closure member carried the list, else what this body says (`captured_of`). The open key when the callee has no table,
 /// or when the site's arguments were not read (`args: None`: a tagged template, a decorator, an accessor) and nothing is captured. A JSX element's one
@@ -253,6 +317,7 @@ fn key_of<'p>(
     site_index: usize,
     callee: Func<'p>,
     captures: Option<Captures>,
+    this: Value,
 ) -> KeyId {
     let args = env
         .flow
@@ -267,14 +332,14 @@ fn key_of<'p>(
         Some(captures) => World::captured(lang, captures),
         None => captured_of(lang, env, id),
     };
+    // with the bit off every parameter counts, as before, and `this` too (a slice of `true`, never an empty one standing for "all"); the last flag is `this`
+    let relevant: Arc<[bool]> = if lang.knows(Caps::RELEVANCE) {
+        World::relevant(lang, id)
+    } else {
+        vec![true; flow.params.len() + 1].into()
+    };
     let params = match args {
         Some(args) => {
-            // with the bit off every parameter counts, as before (a slice of `true`, never an empty one standing for "all")
-            let relevant: Arc<[bool]> = if lang.knows(Caps::RELEVANCE) {
-                World::relevant(lang, id)
-            } else {
-                vec![true; flow.params.len()].into()
-            };
             let data = bind(&flow.params, args, &relevant, |arg| {
                 or_static_class(lang, eval(lang, env, &arg.value), arg.class)
             });
@@ -284,7 +349,16 @@ fn key_of<'p>(
         }
         None => Box::new([]),
     };
-    lang.intern_key(KeyData { params, captured })
+    let this = if relevant.get(flow.params.len()).copied().unwrap_or(false) {
+        this
+    } else {
+        Value::unknown()
+    };
+    lang.intern_key(KeyData {
+        params,
+        captured,
+        this,
+    })
 }
 
 /// What the layer says a site calls: the targets, and whether the engine's open entries are among them (so `resolve` counts them).
@@ -444,7 +518,7 @@ fn member_order(lang: &TypeScript<'_>, one: &One) -> (u8, Option<StableDef>, u32
 /// or an anonymous function written as the callee is not a name: the engine's answer for it is the whole answer.
 fn holds_name(expr: &Expr) -> bool {
     match expr {
-        Expr::Var(_) | Expr::Param(_) => true,
+        Expr::Var(_) | Expr::Param(_) | Expr::This(_) => true,
         Expr::OneOf(members) => members.iter().any(holds_name),
         // a member read of a name is a name (TC4 step 5): `s.save` holds what `s` holds; an object, an omission and a default are not
         Expr::Member(inner, _) => holds_name(inner),
@@ -457,8 +531,7 @@ fn holds_name(expr: &Expr) -> bool {
         | Expr::Object(_)
         | Expr::Omit(..)
         | Expr::Default(..)
-        | Expr::New(_)
-        | Expr::This(_) => false,
+        | Expr::New(_) => false,
     }
 }
 

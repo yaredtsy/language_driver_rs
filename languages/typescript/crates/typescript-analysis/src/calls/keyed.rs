@@ -874,7 +874,12 @@ fn relevance_and_the_bind_record_on_keys() {
     assert_eq!(distinct(ignore), 2);
 
     let lang = TypeScript::new(&sem, STYLE).with_layer(Some(Caps::BUILT));
-    let read = |def: DefId| World::relevant(&lang, def).to_vec();
+    // the flags of the parameters: the last flag of `relevant` is `this` (TC5 step 4), which none of these defs reads
+    let read = |def: DefId| {
+        let mut flags = World::relevant(&lang, def).to_vec();
+        assert_eq!(flags.pop(), Some(false), "no `this` here");
+        flags
+    };
     assert_eq!(read(ignore), [false]);
     assert_eq!(read(run), [true]);
     assert_eq!(read(pair), [false, true]);
@@ -893,8 +898,9 @@ fn a_parameter_reaching_only_a_data_typed_row_is_not_relevant() {
     assert_eq!(contexts(&graph)["g"].len(), 1);
     assert_eq!(contexts(&graph)["f"].len(), 2);
     let lang = TypeScript::new(&sem, STYLE).with_layer(Some(Caps::BUILT));
-    assert_eq!(World::relevant(&lang, g).to_vec(), [false]);
-    assert_eq!(World::relevant(&lang, f).to_vec(), [true]);
+    // each flag of a parameter, then the one of `this` (TC5 step 4)
+    assert_eq!(World::relevant(&lang, g).to_vec(), [false, false]);
+    assert_eq!(World::relevant(&lang, f).to_vec(), [true, false]);
 }
 
 /// TC4 step 4e-a (D69, a value before a type): a parameter declared as data holds the function a cast handed it. `lied(cb: string, …)` is called with

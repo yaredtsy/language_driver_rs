@@ -191,7 +191,6 @@ pub(crate) struct Receiver {
     /// The name called: the property's name as the table reads one (a private name keeps its `#`; an element access, its string key).
     pub(crate) name: Box<str>,
     /// The project class `r`'s static type is an instance of, read as `Arg::class` is.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 4"))]
     pub(crate) class: Option<DefId>,
 }
 

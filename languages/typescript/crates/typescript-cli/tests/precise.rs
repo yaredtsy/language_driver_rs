@@ -83,9 +83,9 @@ fn precise_prints_what_no_flag_prints() {
     let scenarios = [
         "construct-marked-class",
         "external-call",
-        "method-on-class",
         "recursion-direct",
         "straight-line",
+        // `method-on-class`: from TC5 step 4a `Counter.bump` reads `this`, so its key holds the receiver's class (a digest; the same edges)
         // `two-callers` is the scenario TC5 changes (an instance's own `write` is drawn inside `emit`), so the layer does not print what no flag prints there
     ];
     let outputs: [&[&str]; 4] = [&[], &["--wire"], &["--wire", "--merged"], &["--graph"]];

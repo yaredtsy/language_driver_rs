@@ -182,6 +182,7 @@ impl<'p> TypeScript<'p> {
         for value in data.params.iter_mut() {
             *value = for_key(world, &anon_kinds(world, value));
         }
+        data.this = for_key(world, &anon_kinds(world, &data.this));
         for (_, value) in data.captured.iter_mut() {
             *value = for_key(world, &anon_kinds(world, value));
         }
@@ -275,6 +276,7 @@ impl<'p> TypeScript<'p> {
             })
         };
         data.params.iter().all(value_is_known)
+            && value_is_known(&data.this)
             && data
                 .captured
                 .iter()
