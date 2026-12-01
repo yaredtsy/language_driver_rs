@@ -283,6 +283,15 @@ A count inside `World::member` (every question) is caught (2 for 1). The row sta
 - `scenarios/two-callers/expected.precise.tree` is written (by the reviewer, by hand, §6's tree); the stopgap of step 2 goes and
   `two-callers` joins `PreciseFor`.
 
+**Step 3, corrected at the build (2026-12-01, the coder's stop).** A method the layer replaces at every call is never reached with the
+layer on, so its body's edges are absent, and `never_fewer_edges` reported them. The coder's rule (a replaced engine def with no context
+in the graph on is "gone": its own edges and sites are not checked; the calls into it are, as replacements) is right in kind and one level
+deep: what only that body calls is absent too (`Writer.write → base → deeper`). Decided: **gone is transitive**. A def is gone when the
+graph on has no context of it and every edge into it in the graph off is either replaced away (the allowance (a)) or leaves a gone def;
+the entry's def is never gone. Computed as a fixpoint from the replaced engine defs. Rows `instance-replaced-subtree` (the depth) and
+`instance-open-receiver` (an open receiver is never replaced: the coder's mutation (b), not caught before); a hand-built case of
+`never_fewer_edges` where a record names `X` and the lost edge is to `Y` at the same site (mutation (d)).
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
