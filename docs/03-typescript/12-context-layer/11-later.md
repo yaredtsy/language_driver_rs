@@ -71,6 +71,8 @@ new Pipe(new Json()).run();              // TC8: Pipe.run → Json.write
   | `private` or `#x` | its writes can only be in the class's own text: the scoped search of 04 §3.5 over the class, + `ast::is_write_access`; a `#x` is a `PrivateIdentifier`, which that search must take too |
   | public and not `readonly` | a write may be anywhere: unknown, counted `field_public_mutable`. A project-wide scan is possible and is not planned before N7 says it is needed |
 
+- **D75 (2026-12-01):** a certain constructor write replaces what the field held (the initializer is not shown), a maybe write joins; TC5
+  step 4c builds it for a field whose initializer is a function, this phase for the rest (`09-tc5` §9, "Step 4c").
 - `Member(This, x)` in a method reads the receiver's field. TC4's trust rule covers an instance as it covers an object: one that is
   written through, or handed to code that may write through it, has open fields.
 - A class component's `this.props` is the field React's base class stores: the constructor's parameter 0.

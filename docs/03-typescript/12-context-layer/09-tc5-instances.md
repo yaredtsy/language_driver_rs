@@ -343,6 +343,29 @@ A field's function must leave the value open; a method's does not. How exact to 
 writes the field) is asked of the owner. Also owed: rows for the two `objects_opened` mutations (4a (d), 4b (e)), which were called
 unobservable without a probe.
 
+**Step 4c, as decided for the build (2026-12-01, D75).** A class field's function. Two prompts: 4c-1 and 4c-2 (values), then 4c-3 (where
+the engine itself names the initializer, `field-engine-named`). Non-static fields whose initializer is a function the outline holds.
+
+- **The fact**, `Sem::field_functions(class, name)`, per program, worked out when first asked: `FieldFunctions { last, all }`. Over the
+  constructors from the class that declares the field down to `class` (`bases` reversed), each write `this.<name> = e` in order, starting
+  from `{initializer}`. `e` gives functions when it is a name the checker resolves to project functions, a function that is a def, or a
+  `c ? a : b` of these; anything else gives none. A **certain** write makes `last` the functions of `e`; any other adds them. `all` is
+  the initializer and every write's functions.
+- **Certain**: a plain `=` that is an expression statement directly in the constructor's block; no `return` before it outside nested
+  functions; and before it nothing can have used the field: no `this` in an earlier statement other than as the object of an assignment's
+  target, none in its own right side, none but such targets anywhere in the constructors above it in the chain, and none in a property
+  initializer of those classes outside a function. Else it is a maybe. A write in an arrow inside the constructor is a maybe; in a
+  `function` it is not a write of this field.
+- **The value** is always open: other code may write the field, and it is not searched for (D60). So no program-wide search.
+- `MemberOf::Field(init)` beside `Def`. `member()` of an instance: `last`, open. `this_of_target` takes a callee in `all`. `replaced`
+  refuses a `Field` until 4c-3.
+- **The table** writes an access that names one such field as `Expr::Field { object, name, class, init }` (`class` declares it), where it
+  wrote `Def(init)`. Without `INSTANCES` it reads as `Def(init)` everywhere, so no off file moves. With it: the object's value when that is
+  closed and all instances, through `member()`; else `last` of `class`, open, joined with `member()` of what is known. In a constructor
+  body (`Flow::constructor`), for `this`: `all` in place of `last`, since the read may come before the write.
+- **Limits, owed:** static fields; a field with no initializer; a constructor parameter (`new W(real)`) and a parameter's default (TC8);
+  `obj[key] = …`. In the first the initializer alone is still drawn.
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
