@@ -1,0 +1,21 @@
+== main
+-- off
+main
+  save [Passed]
+edges:
+main | ({ f: save, run() { this.f = other; const go = () => this.f(); go(); } } as O).run | unresolved function_typed_value
+main | save | pass save
+-- on
+main
+  main.<locals>.run
+    other [Passed]
+    main.<locals>.run.<locals>.go
+      save
+  save [Passed]
+edges:
+main | ({ f: save, run() { this.f = other; const go = () => this.f(); go(); } } as O).run | call main.<locals>.run @3ebec337
+main | save | pass save
+main.<locals>.run @3ebec337 | other | pass other
+main.<locals>.run @3ebec337 | go | call main.<locals>.run.<locals>.go @40689b80
+main.<locals>.run.<locals>.go @40689b80 | this.f | call save
+main.<locals>.run.<locals>.go @40689b80 | this.f | unresolved function_typed_value

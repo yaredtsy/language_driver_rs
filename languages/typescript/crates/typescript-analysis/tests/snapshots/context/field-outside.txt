@@ -1,0 +1,24 @@
+== main
+-- off
+main
+  W
+  real [Passed]
+  emit
+edges:
+emit | w.write | unresolved function_typed_value
+main | W | construct W no init
+main | real | pass real
+main | emit | call emit
+-- on
+main
+  W
+  real [Passed]
+  emit
+    W.write
+      first
+edges:
+W.write | first | call first
+emit @505ba47a | w.write | call W.write
+main | W | construct W no init
+main | real | pass real
+main | emit | call emit @505ba47a
