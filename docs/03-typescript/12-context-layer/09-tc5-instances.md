@@ -337,6 +337,12 @@ built: the pinned digest of `Pair.constructor` in `calls/keyed.rs`'s `relevance_
 `second`'s key), and `class-as-value-named-by-type`'s `Sub.constructor` gets a digest (the same edges). Kept: a base constructor that
 calls an overridden method needs it (`instance-this-in-constructor`). Relevance that looks into the base constructor is not built.
 
+**Found at step 6 (2026-12-01): steps 1 to 4 have a hole, fixed before step 8.** A class's *field* holding a function can be written
+anywhere, and §9 row 4 (a) reads its initializer as the whole answer (`engine/12-tc5.md`, "A reassigned field": three probes, all wrong).
+A field's function must leave the value open; a method's does not. How exact to be (always open, or closed when nothing in the program
+writes the field) is asked of the owner. Also owed: rows for the two `objects_opened` mutations (4a (d), 4b (e)), which were called
+unobservable without a probe.
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
