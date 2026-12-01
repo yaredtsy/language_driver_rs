@@ -292,6 +292,38 @@ the entry's def is never gone. Computed as a fixpoint from the replaced engine d
 `instance-open-receiver` (an open receiver is never replaced: the coder's mutation (b), not caught before); a hand-built case of
 `never_fewer_edges` where a record names `X` and the lost edge is to `Y` at the same site (mutation (d)).
 
+**Step 4, as decided for the build (2026-12-01).** In two prompts. **4a**, the `this` of a method called on a receiver:
+
+- `KeyData::this: Value`, unknown by default, through every step a parameter slot goes through (the normal form, `for_key`);
+  `CanonKey::this` is skipped when it is unknown, so every digest stays; a pin with a `this`, added last.
+- Set per target in `walk::keyed`, for a `Target::Call(func, …)` at a site with a `receiver` (the replaced, the added and the engine's
+  targets alike): `v = eval(receiver.expr)`; it keeps each `Instance(c)` with `World::member(c, name) == Def(func)` and each `Object` whose
+  member `name` holds `func` (a `Fn` or a `Closure` of it), open if `v` is open. When `v` has no known member, the receiver's static
+  class `c`, if `World::member(c, name) == Def(func)`: `{Instance(c)}`. Anything else: unknown. Only with `INSTANCES`.
+- Relevance: `World::relevant` gives one more flag, the **last**, for `this` (a slice of `params.len() + 1`, also for a def with no
+  parameter): marked from the atom `Expr::This(own)` when `Reads::instances`. A `this` that is not relevant is unknown in the key.
+- `eval` of `Expr::This(d)` with `d` the body's own def: the key's `this`, with every object opened (`objects_opened`) when the def's
+  `Flow::this_uses` is `Some` and says `escapes` (a body that writes through its `this` or lets it go); otherwise as it is. An instance has
+  nothing to open. `This` of another def stays unknown until 4b.
+- `this` is a name: `walk::holds_name` and `sem/flow.rs` `reads_a_name` take `Expr::This(_)` as one (step 5 of TC4 then writes `this.m()`'s
+  engine-named callee with the read beside it); `reads_many_sources`: none.
+- What moves: `instance-this-dispatch`, `-this-static-receiver`, `-this-arrow-property` (new), `-literal-this` (a digest),
+  `method-this-calls-this` (`reset` → `main.<locals>.clear`), and table snapshots where a `this.m()` callee gains its read.
+
+**4b**, the rest of `this`:
+
+- A construction's `this`: `walk::keyed` gives `Target::Construct`'s `init` key `this = {Instance(class)}` at a `New` or `Jsx` site
+  (and through a class value, TC4 step 7); at a `Super` site (`super(…)`), the caller's own `this` (`eval(Expr::This(env.def))`).
+  Relevance: a `Super` site marks the body's `this` (it passes it on).
+- `this` captured by a nested def: `VarId::this_of(d) = VarId { def: d, at: u32::MAX }`, written `CanonVar { def, name: "this", nth: 0 }`
+  by the key's printer. `needs::reads` takes `Expr::This(d)` with `d` not the body's own def as `this_of(d)` (with `Reads::instances`);
+  `eval::function` passes `this_of(env.def)` with the key's `this` when the nested def needs it; `eval` of `Expr::This(d)` of another def
+  reads the key's captured entry, objects opened (a nested def cannot know whether its outer def writes `this`). Relevance marks `this`
+  when a nested def named in the table needs `this_of(def)`.
+- The parameter property's write (§5's note): `written_identifiers` leaves out an `Identifier` that is the name of a property access.
+- What moves: `instance-this-in-constructor`, `-this-in-arrow-def`, `-parameter-property`; table snapshots where a parameter written as
+  `this.x = …` was open.
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
