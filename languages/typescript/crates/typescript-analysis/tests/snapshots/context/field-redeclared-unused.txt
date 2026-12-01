@@ -1,0 +1,21 @@
+== main
+-- off
+main
+  emit
+  E
+edges:
+emit | w.write | unresolved function_typed_value
+main | emit | call emit
+main | E | construct E init W.constructor
+-- on
+main
+  emit
+    E.write
+      second
+  E
+edges:
+E.write | second | call second
+emit @dac1e685 | w.write | call E.write
+emit @dac1e685 | w.write | unresolved function_typed_value
+main | emit | call emit @dac1e685
+main | E | construct E init W.constructor

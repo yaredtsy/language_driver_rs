@@ -1,0 +1,27 @@
+== main
+-- off
+main
+  go
+    W.write
+      first
+  E
+edges:
+W.write | first | call first
+go | w.write | call W.write
+main | go | call go
+main | E | construct E no init
+-- on
+main
+  go
+    W.write
+      first
+    E.write
+      real
+  E
+edges:
+E.write | real | call real
+W.write | first | call first
+go @dac1e685 | w.write | call E.write
+go @dac1e685 | w.write | call W.write
+main | go | call go @dac1e685
+main | E | construct E no init
