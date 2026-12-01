@@ -408,6 +408,16 @@ when it cannot run (D75). Two ways, in `walk.rs`, both only where `found` has no
 - **`bind`'s arguments** run when the write does: they must be inert, a bare `this` allowed (`field-early-bind-argument`; a hole in 4c-5's rule).
 - **Limit:** a hand-over (`run(w.write)`) is still drawn as the initializer (`field-limit-passed`).
 
+**4c-3, reviewed (2026-12-01, `357e8f0`); 4c-8 decided.** The second way's "any other receiver" is dropped: it also speaks after `replaced`
+declined. A receiver that is a closed instance of an unrelated class (`field-not-subclass-replaced`) holds no `init` either, as an object
+literal does not. **More limits, with rows**: the field read through a name first (`field-limit-through-name`), a union of two fields
+(`field-limit-union`); a tagged template (`` w.write`…` ``) is no call site of kind `Call` and shows both (probe, no row).
+
+**The type questions, to be asked only when needed (6b, to be measured first).** Step 1 asks the checker for the class of every argument and every receiver
+when a table is read. They are read in two places only: `key_of` (an argument whose value is exactly unknown and whose parameter is
+relevant) and `this_of_target` (a receiver of which nothing is known, for a callee whose `this` is relevant). Asked there instead, the
+answers are the same and most are never asked. Not built: first the measure of what they cost.
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
