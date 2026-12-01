@@ -4,7 +4,7 @@
 decisions and questions
 ├── 1. what is already decided, and where Rust uses it
 ├── 2. draft rows (RS-M1 … RS-M13): decided by me, yours to veto
-├── 3. questions only you can answer (Q-RS1 … Q-RS8, Q-RC1 … Q-RC5; Q-RS1 … Q-RS8, Q-RC2 and Q-RC4 answered: D29, D30, D35, D36, D38, D45, D48, D60)
+├── 3. questions only you can answer (Q-RS1 … Q-RS9, Q-RC1 … Q-RC5; Q-RS1 … Q-RS8, Q-RC2 and Q-RC4 answered: D29, D30, D35, D36, D38, D45, D48, D60)
 └── 4. things I did not check
 ```
 
