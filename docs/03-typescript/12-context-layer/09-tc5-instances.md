@@ -366,6 +366,28 @@ the engine itself names the initializer, `field-engine-named`). Non-static field
 - **Limits, owed:** static fields; a field with no initializer; a constructor parameter (`new W(real)`) and a parameter's default (TC8);
   `obj[key] = …`. In the first the initializer alone is still drawn.
 
+**4c, corrected at the review (2026-12-01, code `6c3237a`; built as 4c-4 and 4c-5).** The coder built 4c-2 as written above; the probes
+found the rules above wrong in both directions. All of it is the reviewer's design.
+
+- **`all` is not needed where a field is read.** A read before a certain write makes that write a maybe, so `last` is right at every read,
+  in a constructor too (the coder's mutation (f) survived, for this reason). `Flow::constructor` goes; `all` stays for `this_of_target`.
+- **Uses of the field the "certain" clauses missed** (wrong answers: `real` alone where the initializer runs too): an assignment whose
+  target is a **setter**; **`super.x`**; a function handed to a call in a **property initializer**; a constructor **parameter's default**.
+- **A field declared again in a subclass.** The chain starts at the furthest class that declares the name; each class's own initializer is a
+  write, certain when nothing used the field before it. While `W`'s constructor runs, an `E` still holds `W`'s function; a key cannot tell
+  that time from later, so when `W`'s constructor uses `this`, both. A method of the name above the field is what it starts as.
+- **Too strict** (both shown where the write is certain): making a function runs nothing, and `bind` runs nothing. A right side is **inert**
+  when it is a name, `this.k` (`k` not an accessor), a function, `a ? b : c` / `??` / `||` / `&&` of these (its condition without `this`), or
+  `e.bind(...)` of one. An inert right side is no use, and a statement `this.k = <inert>` (`k` not a setter) is no use either.
+- **Too little of `e`**: a part the layer cannot follow gives nothing and the others still give theirs (the value is open anyway): `?:`,
+  `??`, `||` both sides, `&&` the right, `e.bind(...)` what `e` gives. Writes also through `(this as any).x` and `this["x"]`; `&&=`, `||=`
+  and `??=` are maybes.
+- **Limits, with rows**: a write through another name for `this` (`field-limit-alias`; also a destructuring target, `Object.assign`), a
+  **method** written in a constructor (`field-limit-method`: `this.m = this.m.bind(this)` and `debounce(this.m)` keep the method right), a
+  static field (`field-limit-static`).
+- **4c-2 undid one of step 3's replacements** until 4c-3: a subclass **field** over a base **method** (`field-over-method`), since `replaced`
+  refuses every `Field`.
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
