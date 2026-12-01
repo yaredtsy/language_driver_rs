@@ -874,7 +874,7 @@ impl Sem {
     /// What `name` is on an instance of the project class `class` (TC5, `09-tc5` §9 row 4): the property of the class's instance type, then its declarations.
     /// Each in a library counts **library**; each that is a def with a body (a method, an accessor, a property whose initializer is an arrow or a function
     /// expression the outline holds) counts **def**; each other counts **signature**. Exactly one distinct def is `Def` (the overload signatures beside their
-    /// implementation do not matter); two or more are `Signature`; else any library is `External`; else `Signature`. Kept per program per `(class, name)`.
+    /// implementation do not matter), or `Field` when it is the initializer of a non-static property (TC5 step 4c); two or more are `Signature`; else any library is `External`; else `Signature`. Kept per program per `(class, name)`.
     pub(crate) fn member_of_class(
         &self,
         class: DefId,
@@ -904,6 +904,8 @@ impl Sem {
             return MemberOf::Nothing;
         };
         let (mut defs, mut library) = (Vec::new(), false);
+        // the defs that are the initializer of a non-static class property (TC5 step 4c)
+        let mut fields: Vec<DefId> = Vec::new();
         for &declaration in property.declarations() {
             let Some(file_node) = ast::get_source_file_of_node(declaration) else {
                 continue;
@@ -947,8 +949,12 @@ impl Sem {
             if !defs.contains(&id) {
                 defs.push(id);
             }
+            if declaration.kind() == Kind::PropertyDeclaration && !ast::is_static(declaration) {
+                fields.push(id);
+            }
         }
         match defs.as_slice() {
+            [only] if fields.contains(only) => MemberOf::Field(*only),
             [only] => MemberOf::Def(*only),
             [] if library => MemberOf::External,
             _ => MemberOf::Signature,

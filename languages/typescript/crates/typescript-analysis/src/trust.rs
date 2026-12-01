@@ -384,6 +384,14 @@ mod tests {
         fn bases(&self, _class: DefId) -> Arc<[DefId]> {
             unreachable!("these tests do not evaluate")
         }
+
+        fn field_functions(
+            &self,
+            _class: DefId,
+            _name: &str,
+        ) -> Option<Arc<crate::flow::FieldFunctions>> {
+            None
+        }
     }
 
     fn d(index: u32) -> DefId {
@@ -454,6 +462,7 @@ mod tests {
             around: None,
             this_uses: None,
             arrow: false,
+            constructor: false,
         })
     }
 

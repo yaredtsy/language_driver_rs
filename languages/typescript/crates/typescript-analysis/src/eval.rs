@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::caps::Caps;
 use crate::env::{Env, MODULE_READS_MODULE, VARIABLE_ROUNDS_CAPPED};
-use crate::flow::{DefId, Expr, Flow, MemberOf, Part, VarId};
+use crate::flow::{DefId, Expr, FieldFunctions, FieldRead, Flow, MemberOf, Part, VarId};
 use crate::needs::{Reads, each_in};
 use crate::nested::{CaptureList, ObjectData, VALUE_WIDENED_DEPTH, VALUE_WIDENED_MEMBERS};
 use crate::trust::{self, Calls, Trust};
@@ -63,6 +63,8 @@ pub(crate) trait World {
     fn member(&self, class: DefId, name: &str) -> MemberOf;
     /// `class`, then each project base class in order (TC5, `09-tc5` §9 row 4).
     fn bases(&self, class: DefId) -> Arc<[DefId]>;
+    /// The functions the field `name` of `class` holds (TC5 step 4c, D75); `None` when it is not a non-static class property with a function as its initializer.
+    fn field_functions(&self, class: DefId, name: &str) -> Option<Arc<FieldFunctions>>;
 }
 
 /// A world that counts nothing: `solve` asks the same questions many times over while it settles, and the facts are said once, in its last round.
@@ -129,6 +131,10 @@ impl World for Quiet<'_> {
 
     fn bases(&self, class: DefId) -> Arc<[DefId]> {
         self.0.bases(class)
+    }
+
+    fn field_functions(&self, class: DefId, name: &str) -> Option<Arc<FieldFunctions>> {
+        self.0.field_functions(class, name)
     }
 }
 
@@ -222,6 +228,9 @@ fn eval_below(world: &dyn World, env: &Env, expr: &Expr, below: u32, vars: Vars)
             let value = eval_below(world, env, object, below, vars);
             member(world, &value, name)
         }
+        // TC5 step 4c: the initializer of a class field, `Def(init)` until the layer knows instances
+        Expr::Field(read) if !world.knows(Caps::INSTANCES) => function(world, env, read.init, vars),
+        Expr::Field(read) => field_read(world, env, read, below, vars),
         Expr::Omit(object, names) => {
             let value = eval_below(world, env, object, below, vars);
             match (value.known(), value.is_open()) {
@@ -607,6 +616,27 @@ pub(crate) fn or_static_class(world: &dyn World, value: Value, class: Option<Def
 /// it, `undefined`; one that is not complete, unknown; `undefined`, `undefined` (reading through nothing calls nothing); any other member, unknown. A value
 /// with no member (data: a string has methods) is unknown, and an open value is open.
 pub(crate) fn member(world: &dyn World, value: &Value, name: &str) -> Value {
+    member_in(world, value, name, false)
+}
+
+/// What a class field holds (`World::field_functions`), open: `all` of it when `all`, else `last`. Unknown when the class has no such field or it holds nothing the
+/// layer knows (a certain write of what it cannot follow).
+fn field_value(world: &dyn World, class: DefId, name: &str, all: bool) -> Value {
+    match world.field_functions(class, name) {
+        Some(held) => {
+            let set = if all { &held.all } else { &held.last };
+            if set.is_empty() {
+                Value::unknown()
+            } else {
+                Value::of(set.iter().map(|def| One::Fn(*def)), true)
+            }
+        }
+        None => Value::unknown(),
+    }
+}
+
+/// `member`, where the field of an instance holds `all` its functions when `all`, else `last` (a read in a constructor, which may come before the write).
+fn member_in(world: &dyn World, value: &Value, name: &str, all: bool) -> Value {
     let mut found: Option<Value> = None;
     for one in value.known() {
         let got = match one {
@@ -626,6 +656,8 @@ pub(crate) fn member(world: &dyn World, value: &Value, name: &str) -> Value {
             // member or nothing is unknown
             One::Instance(class) => match world.member(*class, name) {
                 MemberOf::Def(def) => Value::of([One::Fn(def)], false),
+                // a field's function is what the constructors left in it, and open: other code may write it (D75)
+                MemberOf::Field(_) => field_value(world, *class, name, all),
                 _ => Value::unknown(),
             },
             // a static member of a class is TC5's
@@ -647,6 +679,25 @@ pub(crate) fn member(world: &dyn World, value: &Value, name: &str) -> Value {
     } else {
         found
     }
+}
+
+/// `x.k` that names the initializer of a class field (TC5 step 4c, `09-tc5` §9 "The table"). With the object's value closed and all instances, what each
+/// instance's field holds (`member`); else what the declaring class's field holds, open, with what `member` gives of the instances and objects the value does hold.
+/// A read of `this` in a constructor may come before a write the constructor makes later, so the field holds `all` its functions there.
+fn field_read(world: &dyn World, env: &Env, read: &FieldRead, below: u32, vars: Vars) -> Value {
+    let object = eval_below(world, env, &read.object, below, vars);
+    let all = env.flow.constructor && matches!(read.object, Expr::This(d) if d == env.def);
+    let instances = !object.known().is_empty()
+        && object
+            .known()
+            .iter()
+            .all(|one| matches!(one, One::Instance(_)));
+    if !object.is_open() && instances {
+        return member_in(world, &object, &read.name, all);
+    }
+    let held = field_value(world, read.class, &read.name, all);
+    let known = member_in(world, &object, &read.name, all);
+    join(world, &held, &known)
 }
 
 /// The value of a def named in a body (`07-tc3` §4): the function itself, or, when the layer knows `CAPTURES` and the def is nested and needs variables from
@@ -1138,6 +1189,14 @@ mod tests {
         fn bases(&self, class: DefId) -> Arc<[DefId]> {
             Arc::from([class])
         }
+
+        fn field_functions(
+            &self,
+            _class: DefId,
+            _name: &str,
+        ) -> Option<Arc<crate::flow::FieldFunctions>> {
+            None
+        }
     }
 
     fn d(index: u32) -> DefId {
@@ -1183,6 +1242,7 @@ mod tests {
                 around: None,
                 this_uses: None,
                 arrow: false,
+                constructor: false,
             }),
             d(9),
             KeyData {
@@ -1236,6 +1296,7 @@ mod tests {
             around: None,
             this_uses: None,
             arrow: false,
+            constructor: false,
         })
     }
 
@@ -1823,6 +1884,7 @@ mod tests {
             around,
             this_uses: None,
             arrow: false,
+            constructor: false,
         })
     }
 
@@ -2612,6 +2674,7 @@ mod tests {
                 around: Some(d(8)),
                 this_uses: None,
                 arrow: false,
+                constructor: false,
             }),
             d(9),
             KeyData {

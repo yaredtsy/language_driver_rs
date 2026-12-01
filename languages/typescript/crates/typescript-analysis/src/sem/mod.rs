@@ -37,6 +37,7 @@ use crate::OpenError;
 mod collect;
 #[cfg(test)]
 mod coverage;
+mod field;
 /// A def's body read once into plain data (`crate::flow`), for the context layer.
 mod flow;
 mod handed;

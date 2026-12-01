@@ -308,9 +308,7 @@ fn this_of_target<'p>(
                 .any(|one| matches!(one, One::Fn(def) | One::Closure(def, _) if *def == id))
         };
         let kept = v.known().iter().copied().filter(|one| match one {
-            One::Instance(class) => {
-                World::member(lang, *class, &receiver.name) == MemberOf::Def(id)
-            }
+            One::Instance(class) => gives(lang, *class, &receiver.name, id),
             One::Object(_) => holds(&member(lang, &Value::of([*one], false), &receiver.name)),
             _ => false,
         });
@@ -323,10 +321,22 @@ fn this_of_target<'p>(
         };
     }
     match receiver.class {
-        Some(class) if World::member(lang, class, &receiver.name) == MemberOf::Def(id) => {
+        Some(class) if gives(lang, class, &receiver.name, id) => {
             Value::of([One::Instance(class)], false)
         }
         _ => Value::unknown(),
+    }
+}
+
+/// Whether `name` on an instance of `class` can be `callee` (`this_of_target`): the method that is it, or a field whose functions (`all` of them: the call may
+/// run at any point of a construction) hold it (TC5 step 4c).
+fn gives(lang: &TypeScript<'_>, class: DefId, name: &str, callee: DefId) -> bool {
+    match World::member(lang, class, name) {
+        MemberOf::Def(def) => def == callee,
+        MemberOf::Field(_) => {
+            World::field_functions(lang, class, name).is_some_and(|held| held.all.contains(&callee))
+        }
+        MemberOf::Signature | MemberOf::External | MemberOf::Nothing => false,
     }
 }
 
@@ -537,6 +547,15 @@ fn member_order(lang: &TypeScript<'_>, one: &One) -> (u8, Option<StableDef>, u32
     }
 }
 
+/// Whether `expr` is a field read (`Expr::Field`), or has one among the members of its `OneOf` (the table writes the member read of the object beside it).
+fn reads_a_field(expr: &Expr) -> bool {
+    match expr {
+        Expr::Field(_) => true,
+        Expr::OneOf(members) => members.iter().any(reads_a_field),
+        _ => false,
+    }
+}
+
 /// Whether `expr` is a name the layer tracks (a variable, or a parameter: a parameter is a variable too, D59), or has one among the members of its `OneOf`. A def
 /// or an anonymous function written as the callee is not a name: the engine's answer for it is the whole answer.
 fn holds_name(expr: &Expr) -> bool {
@@ -545,6 +564,8 @@ fn holds_name(expr: &Expr) -> bool {
         Expr::OneOf(members) => members.iter().any(holds_name),
         // a member read of a name is a name (TC4 step 5): `s.save` holds what `s` holds; an object, an omission and a default are not
         Expr::Member(inner, _) => holds_name(inner),
+        // a field read holds what its object holds (TC5 step 4c)
+        Expr::Field(read) => holds_name(&read.object),
         Expr::Unknown
         | Expr::Data
         | Expr::Undefined
@@ -574,6 +595,8 @@ fn reads_many_sources(env: &Env, expr: &Expr) -> bool {
         }
         // a row is read through a member (TC4 step 5): `s.save` reads the row of `s`; an object, an omission and a default read none
         Expr::Member(inner, _) => return reads_many_sources(env, inner),
+        // a field read reads the row its object reads (TC5 step 4c)
+        Expr::Field(read) => return reads_many_sources(env, &read.object),
         Expr::Var(_)
         | Expr::Unknown
         | Expr::Data
@@ -744,7 +767,12 @@ fn replaced<'p>(
     if !lang.knows(Caps::INSTANCES) || found.is_empty() {
         return None;
     }
-    let receiver = env.flow.sites.get(site_index)?.receiver.as_ref()?;
+    let site = env.flow.sites.get(site_index)?;
+    // a field read is the initializer the constructors may replace: where the engine names it, that is TC5 step 4c-3's (D75)
+    if reads_a_field(&site.callee) {
+        return None;
+    }
+    let receiver = site.receiver.as_ref()?;
     let mut engine: Vec<Func<'p>> = Vec::new();
     for resolved in found {
         match resolved {

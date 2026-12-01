@@ -109,6 +109,13 @@ fn expr(sem: &Sem, own: DefId, text: &str, expr: &Expr) -> String {
         ),
         Expr::New(callee) => format!("new {}", self::expr(sem, own, text, callee)),
         Expr::This(id) => format!("this {}", qualname(sem, *id)),
+        Expr::Field(read) => format!(
+            "field({}, {} of {}: {})",
+            self::expr(sem, own, text, &read.object),
+            read.name,
+            qualname(sem, read.class),
+            qualname(sem, read.init)
+        ),
     }
 }
 
@@ -268,7 +275,8 @@ fn show_handed(sem: &Sem, own: DefId, text: &str, handed: &HandedFlow) -> String
 /// Whether the expression holds a def, directly or inside a `OneOf`.
 fn holds_a_def(expr: &Expr) -> bool {
     match expr {
-        Expr::Def(_) => true,
+        // a field read names the initializer, as `Def` did
+        Expr::Def(_) | Expr::Field(_) => true,
         Expr::OneOf(members) => members.iter().any(holds_a_def),
         // a member of a def (`handler.length`) is not the def: a name read that way is not a hand-over
         Expr::Member(..) | Expr::Omit(..) => false,
@@ -668,6 +676,14 @@ impl crate::eval::World for OfSem<'_> {
     fn bases(&self, class: DefId) -> Arc<[DefId]> {
         self.0.bases(class, STYLE)
     }
+
+    fn field_functions(
+        &self,
+        class: DefId,
+        name: &str,
+    ) -> Option<Arc<crate::flow::FieldFunctions>> {
+        self.0.field_functions(class, name, STYLE)
+    }
 }
 
 /// The defs of `file` (whose text is `text`), in outline order, then the file's own code as `FILE`, each with its name.
@@ -972,6 +988,7 @@ fn vars_in(expr: &Expr, out: &mut Vec<crate::flow::VarId>) {
         Expr::Var(id) => out.push(*id),
         Expr::OneOf(members) => members.iter().for_each(|member| vars_in(member, out)),
         Expr::Member(object, _) | Expr::Omit(object, _) => vars_in(object, out),
+        Expr::Field(read) => vars_in(&read.object, out),
         Expr::Default(value, default) => {
             vars_in(value, out);
             vars_in(default, out);

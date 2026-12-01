@@ -182,7 +182,13 @@ fn reads(world: &dyn World, own: DefId, table: &Flow) -> BTreeSet<VarId> {
 fn named(world: &dyn World, table: &Flow) -> Vec<DefId> {
     let mut found: Vec<DefId> = Vec::new();
     each_expr(table, Reads::of(world), &mut |expr| {
-        if let Expr::Def(handle) = expr
+        // a field read still names the initializer (TC5 step 4c): with the layer on it may be what the field holds, and without it it is `Def(init)`
+        let handle = match expr {
+            Expr::Def(handle) => Some(handle),
+            Expr::Field(read) => Some(&read.init),
+            _ => None,
+        };
+        if let Some(handle) = handle
             && !found.contains(handle)
             && world
                 .flow(*handle)
@@ -244,6 +250,12 @@ pub(crate) fn each_in(expr: &Expr, reads: Reads, each: &mut dyn FnMut(&Expr)) {
         }
         // read from TC5 step 4
         Expr::This(_) => {}
+        // a field read (TC5 step 4c): `Def(init)` without `INSTANCES`; with it, the object is read through too
+        Expr::Field(read) => {
+            if reads.instances {
+                each_in(&read.object, reads, each);
+            }
+        }
     }
 }
 
@@ -354,6 +366,14 @@ mod tests {
         fn bases(&self, _class: DefId) -> Arc<[DefId]> {
             unreachable!("these tests do not evaluate")
         }
+
+        fn field_functions(
+            &self,
+            _class: DefId,
+            _name: &str,
+        ) -> Option<Arc<crate::flow::FieldFunctions>> {
+            None
+        }
     }
 
     fn d(index: u32) -> DefId {
@@ -404,6 +424,7 @@ mod tests {
             around,
             this_uses: None,
             arrow: false,
+            constructor: false,
         })
     }
 

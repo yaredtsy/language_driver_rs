@@ -20,11 +20,14 @@ use super::view::{
 };
 use super::*;
 use crate::flow::{
-    AnonFlow, Arg, DefId, Expr, Flow, FlowKind, HandedFlow, MemberOf, Param, Part, Receiver,
-    SiteFlow, Uses, Var, VarId,
+    AnonFlow, Arg, DefId, Expr, FieldFunctions, FieldRead, Flow, FlowKind, HandedFlow, MemberOf,
+    Param, Part, Receiver, SiteFlow, Uses, Var, VarId,
 };
 use crate::needs::Reads;
 use crate::trust::Trust;
+
+/// What `Sem::field_functions` answered for one `(class, name)`, kept: `None` when the name is not such a field.
+pub(super) type Held = Option<Arc<FieldFunctions>>;
 
 /// A fact of a def kept per bit: the def, and whether the layer that asked knows `Caps::OBJECTS`.
 type PerBit<T> = HashMap<(DefId, Reads), T>;
@@ -49,6 +52,8 @@ pub(super) struct Flows {
     pub(super) bases: RefCell<HashMap<DefId, Arc<[DefId]>>>,
     /// What a member name is on an instance of a class (`Sem::member_of_class`): a fact of the code.
     pub(super) members: RefCell<HashMap<(DefId, Box<str>), MemberOf>>,
+    /// What a class field holds (`Sem::field_functions`): a fact of the code. `None` is kept too: the name is not such a field.
+    pub(super) fields: RefCell<HashMap<(DefId, Box<str>), Held>>,
 }
 
 /// The next program's number. It never reaches an output: it only tells two programs' numbers apart.
@@ -65,6 +70,7 @@ impl Flows {
             trust: RefCell::new(HashMap::new()),
             bases: RefCell::new(HashMap::new()),
             members: RefCell::new(HashMap::new()),
+            fields: RefCell::new(HashMap::new()),
         }
     }
 }
@@ -324,6 +330,7 @@ impl Reader<'_, '_> {
             around: self.around(),
             this_uses: self.this_uses(),
             arrow: self.def.kind() == Kind::ArrowFunction,
+            constructor: self.def.kind() == Kind::Constructor,
         }
     }
 
@@ -1058,7 +1065,9 @@ impl Reader<'_, '_> {
         let mut callee = self.expr_of(call.expr);
         // the engine named a function through the type (`s.save()` with `s: Saver`): the read of the access is written beside it, so the layer can add
         // what the receiver holds (D59, TC4 step 5); only a read of a name, since `one_of` keeps an `Unknown` and would make the callee open
-        if kind == FlowKind::Call && matches!(callee, Expr::Def(_) | Expr::OneOf(_)) {
+        if kind == FlowKind::Call
+            && matches!(callee, Expr::Def(_) | Expr::Field(_) | Expr::OneOf(_))
+        {
             let access = unwrap_expression(call.expr);
             if access.kind() == Kind::PropertyAccessExpression {
                 let read = self.member_of_access(access);
@@ -1502,6 +1511,22 @@ impl Reader<'_, '_> {
         Expr::Unknown
     }
 
+    /// The access `node`, which names `init` alone: `Expr::Field` when `init` is the initializer of a non-static class property, else `Def(init)`.
+    fn field_read(&mut self, node: P<Node>, init: DefId) -> Expr {
+        let name = node.name().and_then(|name| self.property_name(name));
+        let object = expression_of(node);
+        let class = self.sem.declaring_class(init, self.style);
+        match (name, object, class) {
+            (Some(name), Some(object), Some(class)) => Expr::Field(Box::new(FieldRead {
+                object: self.expr_of(object),
+                name,
+                class,
+                init,
+            })),
+            _ => Expr::Def(init),
+        }
+    }
+
     /// What the expression is, as far as the code alone says (`crate::flow::Expr`).
     fn expr_of(&mut self, node: P<Node>) -> Expr {
         let node = unwrap_expression(node);
@@ -1554,11 +1579,17 @@ impl Reader<'_, '_> {
                     };
                 }
                 // one symbol can stand for one function twice (a script's function merged with a library global of the same name, the DOM's `open`): `one_of` keeps it once
-                one_of(
+                let named = one_of(
                     functions
                         .into_iter()
                         .map(|function| Expr::Def(self.sem.def_id(function))),
-                )
+                );
+                // an access that names exactly one function, the initializer of a non-static class property: a field read, which the constructors may replace
+                // (TC5 step 4c, D75)
+                match named {
+                    Expr::Def(init) if is_access => self.field_read(node, init),
+                    named => named,
+                }
             }
             // `x["k"]`: a member when the key is a string; `x[i]` is an index, and arrays are not modelled
             Kind::ElementAccessExpression => {
@@ -1672,6 +1703,8 @@ fn reads_a_name(expr: &Expr) -> bool {
         // `this` is a name (TC5 step 4): the table writes an engine-named `this.m()` with its read beside it
         Expr::Var(_) | Expr::Param(_) | Expr::This(_) => true,
         Expr::Member(inner, _) => reads_a_name(inner),
+        // a field read is a name as its object is (TC5 step 4c)
+        Expr::Field(read) => reads_a_name(&read.object),
         Expr::Unknown
         | Expr::Data
         | Expr::Undefined
@@ -1809,7 +1842,7 @@ fn sorted<T: Ord>(mut items: Vec<T>) -> Vec<T> {
 }
 
 /// `node` and every wrapper above it that only wraps it (`(x)`, `x as T`, `x!`, `x satisfies T`, `<T>x`): the topmost, which is `node` when it has none.
-fn wrapped(node: P<Node>) -> P<Node> {
+pub(super) fn wrapped(node: P<Node>) -> P<Node> {
     let mut top = node;
     while let Some(parent) = top.parent()
         && let Some(wrapper) = Wrapper::cast(parent)

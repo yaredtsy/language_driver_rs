@@ -146,6 +146,11 @@ impl Marks<'_> {
                 if self.reads.instances && *d == self.def {
                     self.this = true;
                 }
+            } // a field read (TC5 step 4c): `Def(init)` without `INSTANCES`; with it, the value is the object's
+            Expr::Field(read) => {
+                if self.reads.instances {
+                    self.atoms(&read.object);
+                }
             }
         }
     }
@@ -276,6 +281,14 @@ mod tests {
         fn bases(&self, _class: DefId) -> Arc<[DefId]> {
             unreachable!("these tests do not evaluate")
         }
+
+        fn field_functions(
+            &self,
+            _class: DefId,
+            _name: &str,
+        ) -> Option<Arc<crate::flow::FieldFunctions>> {
+            None
+        }
     }
 
     fn d(index: u32) -> DefId {
@@ -354,6 +367,7 @@ mod tests {
             around,
             this_uses: None,
             arrow: false,
+            constructor: false,
         })
     }
 

@@ -21,7 +21,7 @@ use crate::Project;
 use crate::caps::Caps;
 use crate::env::{Env, VARIABLE_WRITE_UNMODELLED};
 use crate::eval::{World, anon_kinds, eval, for_key};
-use crate::flow::{DefId, Expr, Flow, MemberOf, VarId};
+use crate::flow::{DefId, Expr, FieldFunctions, Flow, MemberOf, VarId};
 use crate::key::{CanonVar, Key, KeyData, KeyId, Keys};
 use crate::needs::{Reads, needs_of_component};
 use crate::nested::{CaptureList, Nested, ObjectData};
@@ -521,6 +521,10 @@ impl World for TypeScript<'_> {
 
     fn bases(&self, class: DefId) -> Arc<[DefId]> {
         self.sem.bases(class, self.style)
+    }
+
+    fn field_functions(&self, class: DefId, name: &str) -> Option<Arc<FieldFunctions>> {
+        self.sem.field_functions(class, name, self.style)
     }
 }
 

@@ -62,6 +62,8 @@ pub(crate) struct Flow {
     /// The def's own node is an `ArrowFunction` (`08-tc4` §10, step 4d): a property `reset: () => {}` is a def whose node is the arrow. An arrow has no `this` of
     /// its own, so a call of it cannot write the object it is a member of.
     pub(crate) arrow: bool,
+    /// The def is a class constructor (TC5 step 4c): a `this.<field>` read in it may come before a write of the field that the same constructor makes later.
+    pub(crate) constructor: bool,
 }
 
 impl Flow {
@@ -226,6 +228,9 @@ pub(crate) enum MemberOf {
     Def(DefId),
     /// Declared with no body (abstract, ambient, a field with no function), or more than one def: not guessed.
     Signature,
+    /// A non-static class property whose initializer is this def (TC5 step 4c, D75): the function it starts as. What the field holds later is
+    /// `Sem::field_functions`'s.
+    Field(DefId),
     /// Declared by a library (the bundled libraries, a package).
     External,
     /// No such member.
@@ -286,6 +291,31 @@ pub(crate) enum Expr {
     New(Box<Expr>),
     /// `this`: the receiver of `def`, the nearest def around it that has a `this` of its own (TC5, `09-tc5` §9 row 6).
     This(DefId),
+    /// `x.k` where the engine names exactly one function and it is the initializer of a non-static class property (TC5 step 4c, D75): the field's function, which the
+    /// constructors may replace. Without `INSTANCES` it is `Def(init)`.
+    Field(Box<FieldRead>),
+}
+
+/// An access that names a class field's initializer (`Expr::Field`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FieldRead {
+    /// The object read from, as `expr_of` writes it.
+    pub(crate) object: Expr,
+    /// The property's name.
+    pub(crate) name: Box<str>,
+    /// The class that declares the field.
+    pub(crate) class: DefId,
+    /// The def that is the field's initializer.
+    pub(crate) init: DefId,
+}
+
+/// The functions a class field holds (`Sem::field_functions`, D75), each sorted with no repeats.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FieldFunctions {
+    /// What the field holds once every constructor of the chain has run: the initializer, or what the last certain write gave and the maybe writes after it.
+    pub(crate) last: Box<[DefId]>,
+    /// The initializer and the functions of every write: what the field can hold at any point of a construction.
+    pub(crate) all: Box<[DefId]>,
 }
 
 /// One part of an `Expr::Object`.

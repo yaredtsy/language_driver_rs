@@ -12,13 +12,12 @@ main | Ink | construct Ink init Ink.constructor
 -- on
 main
   Ink.stop
-    Ink.done
-      first
+    real
   Ink
     real [Passed]
 edges:
 Ink.constructor | real | pass real
-Ink.done | first | call first
-Ink.stop @59ef4dbd | this.done | call Ink.done
+Ink.stop @59ef4dbd | this.done | call real
+Ink.stop @59ef4dbd | this.done | unresolved function_typed_value
 main | new Ink().stop | call Ink.stop @59ef4dbd
 main | Ink | construct Ink init Ink.constructor
