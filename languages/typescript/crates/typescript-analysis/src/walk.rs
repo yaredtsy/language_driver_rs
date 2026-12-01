@@ -13,9 +13,11 @@ use crate::calls::TypeScript;
 use crate::caps::Caps;
 use crate::env::{Env, VARIABLE_ADDED_TO_ENGINE, VARIABLE_ASSIGNED_MORE_THAN_ONCE};
 use crate::eval::{World, eval, member, or_static_class};
-use crate::flow::{DefId, Expr, FlowKind, MemberOf, VarId};
+use crate::flow::{DefId, Expr, FieldRead, FlowKind, MemberOf, VarId};
 use crate::key::{Key, KeyData, KeyId, bind};
-use crate::sem::{Fits, Func, Init, Resolved, Sem, UNHANDLED_KEY, Uncovered, Why, counted};
+use crate::sem::{
+    Fits, Func, FunctionOrigin, Init, Resolved, Sem, UNHANDLED_KEY, Uncovered, Why, counted,
+};
 use crate::value::{Captures, One, Value};
 
 /// The reason of an `Unresolved` edge, and the key of its counter in `Stats.language`, for a def whose node is missing from the program's tree: a bug
@@ -48,6 +50,11 @@ pub(crate) const INSTANCE_MEMBER_EXTERNAL: &str = "instance_member_external";
 /// declares, the value of `r` is complete and holds only instances, and their classes' own `m` is that method's override (TC5 step 3). The one place the layer
 /// removes an engine edge on purpose; `TypeScript::note_replaced` lists the site.
 pub(crate) const INSTANCE_DISPATCH_REPLACED: &str = "instance_dispatch_replaced";
+
+/// The key of the counter, in `Stats.language`, for a call `r.m()` whose engine answer the layer cut because it names a class field's initializer, or a method a
+/// field stands over, that the object does not hold: the class's constructors replaced it (TC5 step 4c-3, D75). Once per site per walk, in place of
+/// `INSTANCE_DISPATCH_REPLACED` where a field is among the receiver's members; `TypeScript::note_replaced` lists the site with `field` set.
+pub(crate) const FIELD_REPLACED: &str = "field_replaced";
 
 /// The key of the counter, in `Stats.language`, for a function the layer drew at the call of a value (`06-tc2` §10, step 5c) that the checker says does **not** fit
 /// the callee's type, where no type parameter is in scope. On a project that compiles it must be 0: one there is a bug of the layer (a wrong binding). The
@@ -547,13 +554,23 @@ fn member_order(lang: &TypeScript<'_>, one: &One) -> (u8, Option<StableDef>, u32
     }
 }
 
-/// Whether `expr` is a field read (`Expr::Field`), or has one among the members of its `OneOf` (the table writes the member read of the object beside it).
-fn reads_a_field(expr: &Expr) -> bool {
+/// The field reads (`Expr::Field`) of `expr`: itself, or the members of its `OneOf` (the table writes the member read of the object beside it).
+fn field_reads<'e>(expr: &'e Expr, found: &mut Vec<&'e FieldRead>) {
     match expr {
-        Expr::Field(_) => true,
-        Expr::OneOf(members) => members.iter().any(reads_a_field),
-        _ => false,
+        Expr::Field(read) => found.push(read),
+        Expr::OneOf(members) => members.iter().for_each(|member| field_reads(member, found)),
+        _ => {}
     }
+}
+
+/// Whether `value` is complete, not empty, and holds only instances: the receiver whose class's own members `replaced` reads.
+fn closed_instances(value: &Value) -> bool {
+    !value.is_open()
+        && !value.known().is_empty()
+        && value
+            .known()
+            .iter()
+            .all(|one| matches!(one, One::Instance(_)))
 }
 
 /// Whether `expr` is a name the layer tracks (a variable, or a parameter: a parameter is a variable too, D59), or has one among the members of its `OneOf`. A def
@@ -635,7 +652,8 @@ fn site_reads_many_sources(env: &Env, site_index: usize) -> bool {
 ///   `value_type_mismatch` mark if due (D61), then the open entries again if the value is open (a write we cannot read, a way in we do not track).
 /// - **`found` has none, and the layer knows `LOCALS`, and the callee reads a variable or a parameter, itself or through members** (`07-tc3` §3, D59): the engine named a function through its
 ///   type and the value may hold more. The targets are **all** the engine's, then one for each member it does not already call, then the mark if due. The
-///   layer adds and never removes; if nothing is added, the engine's answer stands.
+///   layer adds and never removes; if nothing is added, the engine's answer stands. One exception, `field_replaced` (TC5 step 4c-3, D75): an engine entry that is a
+///   class field's initializer the constructors replaced is left out.
 fn resolve_from_env<'p>(
     lang: &TypeScript<'p>,
     env: &Env,
@@ -649,6 +667,9 @@ fn resolve_from_env<'p>(
     let constructs = matches!(site.kind, FlowKind::New | FlowKind::Jsx);
     if !found.iter().any(is_open_entry) {
         if let Some(spoken) = replaced(lang, env, f, site_index, found) {
+            return Some(spoken);
+        }
+        if let Some(spoken) = field_replaced(lang, env, f, site_index, found, constructs, jsx) {
             return Some(spoken);
         }
         if !lang.knows(Caps::LOCALS) || !holds_name(&site.callee) {
@@ -768,10 +789,6 @@ fn replaced<'p>(
         return None;
     }
     let site = env.flow.sites.get(site_index)?;
-    // a field read is the initializer the constructors may replace: where the engine names it, that is TC5 step 4c-3's (D75)
-    if reads_a_field(&site.callee) {
-        return None;
-    }
     let receiver = site.receiver.as_ref()?;
     let mut engine: Vec<Func<'p>> = Vec::new();
     for resolved in found {
@@ -793,21 +810,34 @@ fn replaced<'p>(
         _ => false,
     };
     let mut replacing: Vec<DefId> = Vec::new();
+    // a member that is a field (D75): what it gives is `last` of its class's field, none when empty
+    let mut field = false;
     for one in value.known() {
         let One::Instance(class) = one else {
             return None;
         };
-        let MemberOf::Def(def) = World::member(lang, *class, &receiver.name) else {
-            return None;
+        let (named, given): (DefId, Vec<DefId>) = match World::member(lang, *class, &receiver.name)
+        {
+            MemberOf::Def(def) => (def, vec![def]),
+            MemberOf::Field(init) => {
+                field = true;
+                let held = World::field_functions(lang, *class, &receiver.name)
+                    .map(|held| held.last.to_vec())
+                    .unwrap_or_default();
+                (init, held)
+            }
+            _ => return None,
         };
         if !engine_ids
             .iter()
-            .any(|engine| *engine == def || overrides(def, *engine))
+            .any(|engine| *engine == named || overrides(named, *engine))
         {
             return None;
         }
-        if !replacing.contains(&def) {
-            replacing.push(def);
+        for def in given {
+            if !replacing.contains(&def) {
+                replacing.push(def);
+            }
         }
     }
     let mut engine_set = engine_ids;
@@ -815,7 +845,14 @@ fn replaced<'p>(
     engine_set.dedup();
     let mut replacing_set = replacing.clone();
     replacing_set.sort();
-    if engine_set == replacing_set {
+    // with a field among the members the rule acts only when some engine def is in none of the answers (else nothing would be removed, and `field_replaced`
+    // speaks); without one, when the answers are not the engine's own
+    let acts = if field {
+        engine_set.iter().any(|def| !replacing_set.contains(def))
+    } else {
+        engine_set != replacing_set
+    };
+    if !acts {
         return None;
     }
     let mut by: Vec<Func<'p>> = replacing
@@ -824,13 +861,142 @@ fn replaced<'p>(
         .collect::<Option<_>>()?;
     by.sort_by_cached_key(|func| member_order(lang, &One::Fn(lang.sem.def_id(*func))));
     let site = *sites(lang.sem, f, lang.style)?.get(site_index)?;
-    lang.note_walk(INSTANCE_DISPATCH_REPLACED);
-    lang.note_replaced(f, site, &engine, &by);
+    lang.note_walk(if field {
+        FIELD_REPLACED
+    } else {
+        INSTANCE_DISPATCH_REPLACED
+    });
+    lang.note_replaced(f, site, &engine, &by, field);
+    let targets: Vec<Targeted<'p>> = by
+        .into_iter()
+        .map(|func| (Target::Call(func, KeyId::OPEN), None))
+        .collect();
     Some(Spoken {
-        targets: by
-            .into_iter()
-            .map(|func| (Target::Call(func, KeyId::OPEN), None))
-            .collect(),
+        targets: or_function_typed_value(lang, targets),
+        open_drawn: false,
+        emptied: false,
+    })
+}
+
+/// `targets`, or when there are none one `Unresolved` of `function_typed_value`: the site keeps an edge (rule 8) where the layer took the engine's answer away
+/// and could not name another (a certain write of what it cannot follow). Counted under `FunctionOrigin::Other`, so the split by origin still adds up.
+fn or_function_typed_value<'p>(
+    lang: &TypeScript<'p>,
+    targets: Vec<Targeted<'p>>,
+) -> Vec<Targeted<'p>> {
+    if !targets.is_empty() {
+        return targets;
+    }
+    lang.note_walk(FunctionOrigin::Other.counter());
+    vec![(
+        Target::Unresolved(Reason::new(Why::FunctionTypedValue.counter())),
+        None,
+    )]
+}
+
+/// The second way the layer removes an engine edge (TC5 step 4c-3, `09-tc5` §9): a call `r.m()` whose callee reads a class field and the engine names the field's
+/// initializer, where `r` is **not** a closed value of instances (`replaced` speaks for that). Every object of the class that declares the field ran its
+/// constructor, and one of a subclass did too or declared the field again; an object literal ran none and holds no initializer. So when the initializer is not
+/// in `last` of the field (`World::field_functions`), the engine's entry for it is left out. The targets are the rest of `found`, then one for each member of the
+/// callee's value that the engine does not call (`members`), then the mismatch mark if due; when nothing is left, `or_function_typed_value`. It goes on even when
+/// the callee holds no name or the value holds nothing known. `None` unless all hold:
+///
+/// - the layer knows `INSTANCES`, the site is a call, and the callee is a field read or a `OneOf` with one;
+/// - the receiver is not closed and all instances;
+/// - an entry of `found` is the initializer of such a read, and is not in `last` of its field.
+///
+/// Counted `FIELD_REPLACED`; the add-beside counter only when something was added. The record (`TypeScript::note_replaced`) has the left-out initializers as
+/// `engine` and the functions of the targets added as `by`.
+fn field_replaced<'p>(
+    lang: &TypeScript<'p>,
+    env: &Env,
+    f: Func<'p>,
+    site_index: usize,
+    found: &[Resolved<'p>],
+    constructs: bool,
+    jsx: bool,
+) -> Option<Spoken<'p>> {
+    let site = env.flow.sites.get(site_index)?;
+    if !lang.knows(Caps::INSTANCES) || site.kind != FlowKind::Call {
+        return None;
+    }
+    let mut reads = Vec::new();
+    field_reads(&site.callee, &mut reads);
+    if reads.is_empty() {
+        return None;
+    }
+    if let Some(receiver) = &site.receiver
+        && closed_instances(&eval(lang, env, &receiver.expr))
+    {
+        return None;
+    }
+    let mut gone: Vec<Func<'p>> = Vec::new();
+    for read in reads {
+        let Some(init) = lang.sem.func(read.init) else {
+            continue;
+        };
+        let named = found
+            .iter()
+            .any(|resolved| matches!(resolved, Resolved::Def(def) if *def == init));
+        let kept = World::field_functions(lang, read.class, &read.name)
+            .is_none_or(|held| held.last.contains(&read.init));
+        if named && !kept && !gone.contains(&init) {
+            gone.push(init);
+        }
+    }
+    if gone.is_empty() {
+        return None;
+    }
+    let value = eval(lang, env, &site.callee);
+    let rest: Vec<&Resolved<'p>> = found
+        .iter()
+        .filter(|resolved| !matches!(resolved, Resolved::Def(def) if gone.contains(def)))
+        .collect();
+    let already: Vec<Func<'p>> = rest
+        .iter()
+        .filter_map(|resolved| match resolved {
+            Resolved::Def(def) if lang.sem.kind_of(*def, lang.style) != DefKind::Class => {
+                Some(*def)
+            }
+            _ => None,
+        })
+        .collect();
+    let anon_already = found.contains(&Resolved::Unknown(Why::AnonymousFunctionCalled));
+    let added = members(
+        lang,
+        f,
+        site_index,
+        &value,
+        &already,
+        anon_already,
+        constructs,
+        jsx,
+    );
+    lang.note_walk(FIELD_REPLACED);
+    if !added.targets.is_empty() || added.mismatch {
+        lang.note_walk(VARIABLE_ADDED_TO_ENGINE);
+    }
+    let by: Vec<Func<'p>> = added
+        .targets
+        .iter()
+        .filter_map(|(target, _)| match target {
+            Target::Call(func, _) => Some(*func),
+            _ => None,
+        })
+        .collect();
+    let at = *sites(lang.sem, f, lang.style)?.get(site_index)?;
+    lang.note_replaced(f, at, &gone, &by, true);
+    let mut targets: Vec<Targeted<'p>> = rest
+        .into_iter()
+        .cloned()
+        .map(|resolved| (target(lang, resolved, jsx), None))
+        .collect();
+    targets.extend(added.targets);
+    if added.mismatch {
+        targets.push((Target::Unresolved(Reason::new(VALUE_TYPE_MISMATCH)), None));
+    }
+    Some(Spoken {
+        targets: or_function_typed_value(lang, targets),
         open_drawn: false,
         emptied: false,
     })

@@ -29,8 +29,11 @@ pub struct Replaced {
     pub site: Site,
     /// The engine's defs there, sorted.
     pub engine: Vec<StableDef>,
-    /// The defs that stand for them, sorted: each is one of `engine` or overrides one.
+    /// The defs that stand for them, sorted: each is one of `engine` or overrides one. With `field`, any functions, and none when the layer could not name one (the
+    /// site then has an `Unresolved` edge).
     pub by: Vec<StableDef>,
+    /// The engine's def is a field's initializer, or a method a field stands over, that the object does not hold: the class's constructors replaced it (D75).
+    pub field: bool,
 }
 
 /// `call_graph`, and what its walk knew.

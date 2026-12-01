@@ -248,8 +248,18 @@ impl Sem {
                 }
                 _ => self.other_expression(checker, node, style),
             },
+            // `e.bind(…)` gives what `e` gives; its arguments run when the write does, so each must be inert, a bare `this` allowed
             Kind::CallExpression => match bound_of(node) {
-                Some(function) => self.given(checker, function, style),
+                Some(function) => {
+                    let mut given = self.given(checker, function, style);
+                    let arguments = CallOrNew::cast(node).map_or(&[][..], CallOrNew::arguments);
+                    given.inert = given.inert
+                        && arguments.iter().all(|&argument| {
+                            unwrap_expression(argument).kind() == Kind::ThisKeyword
+                                || self.given(checker, argument, style).inert
+                        });
+                    given
+                }
                 None => self.other_expression(checker, node, style),
             },
             _ => self.other_expression(checker, node, style),

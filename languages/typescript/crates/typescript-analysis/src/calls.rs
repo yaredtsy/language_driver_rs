@@ -141,8 +141,9 @@ pub(crate) struct TypeScript<'p> {
     measure: RefCell<keyed::Measure>,
 }
 
-/// A site a walk replaced the engine's answer at: the def, the site, the engine's defs, and the defs that stand for them (`TypeScript::note_replaced`).
-type ReplacedSite<'p> = (Func<'p>, Site, Vec<Func<'p>>, Vec<Func<'p>>);
+/// A site a walk replaced the engine's answer at: the def, the site, the engine's defs, the defs that stand for them, and whether the engine's def is a class
+/// field's initializer, or a method a field stands over (`TypeScript::note_replaced`).
+type ReplacedSite<'p> = (Func<'p>, Site, Vec<Func<'p>>, Vec<Func<'p>>, bool);
 
 impl<'p> TypeScript<'p> {
     pub(crate) fn new(sem: &'p Sem, style: MarkerStyle<'p>) -> Self {
@@ -329,17 +330,19 @@ impl<'p> TypeScript<'p> {
         self.emptied.borrow_mut().push((f, site));
     }
 
-    /// Remember that the walk of `f` replaced the engine's defs `engine` at `site` by `by` (`walk::replaced`).
+    /// Remember that the walk of `f` replaced the engine's defs `engine` at `site` by `by` (`walk::replaced`, `walk::field_replaced`); `field` when a class field's
+    /// initializer, or a method a field stands over, is what the object does not hold (D75).
     pub(crate) fn note_replaced(
         &self,
         f: Func<'p>,
         site: Site,
         engine: &[Func<'p>],
         by: &[Func<'p>],
+        field: bool,
     ) {
         self.replaced
             .borrow_mut()
-            .push((f, site, engine.to_vec(), by.to_vec()));
+            .push((f, site, engine.to_vec(), by.to_vec(), field));
     }
 
     /// The sites `note_emptied` was told, each def as the id the graph's edges carry, sorted and without repeats (one def walked in two contexts can empty
@@ -372,15 +375,17 @@ impl<'p> TypeScript<'p> {
             .replaced
             .borrow()
             .iter()
-            .map(|(f, site, engine, by)| Replaced {
+            .map(|(f, site, engine, by, field)| Replaced {
                 func: id(f),
                 site: *site,
                 engine: ids(engine),
                 by: ids(by),
+                field: *field,
             })
             .collect();
         sites.sort_by(|a, b| {
-            (&a.func, a.site, &a.engine, &a.by).cmp(&(&b.func, b.site, &b.engine, &b.by))
+            (&a.func, a.site, &a.engine, &a.by, a.field)
+                .cmp(&(&b.func, b.site, &b.engine, &b.by, b.field))
         });
         sites.dedup();
         sites

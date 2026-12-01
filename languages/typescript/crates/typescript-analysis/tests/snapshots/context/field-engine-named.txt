@@ -12,12 +12,10 @@ main | new W().write | call W.write
 main | W | construct W init W.constructor
 -- on
 main
-  W.write
-    first
+  real
   W
     real [Passed]
 edges:
 W.constructor | real | pass real
-W.write | first | call first
-main | new W().write | call W.write
+main | new W().write | call real
 main | W | construct W init W.constructor

@@ -411,6 +411,66 @@ fn each_property_finds_what_it_is_for() {
     assert!(a_context_is_a_function_of_its_key(&[&g, &c]).is_empty());
 }
 
+/// TC5 step 4c-3: a replacement of a class field's initializer may name no function (`by` empty, a certain write the layer cannot follow), and then the site must have
+/// an `Unresolved` edge with the layer on; a record of a method may not. (Check (d) and `replaced_away`, `common::context`.)
+#[test]
+fn a_field_record_with_no_def_needs_an_unresolved_edge() {
+    let (root, g) = line_a();
+    let lines = edges_as_text(&g, &root);
+    let call = index_of(&g, &root, "lineA | each | call each");
+    let open = index_of(&g, &root, "each | f | unresolved function_typed_value");
+    assert_eq!(lines.len(), 3);
+    let row = context_rows()
+        .into_iter()
+        .find(|row| row.id == "instance-base-class")
+        .expect("the row instance-base-class");
+    let (_, project) = open_row(&row);
+    let (_, _, real) = graphs_of(&project, &row, "main");
+    let mut record = real.replaced.first().expect("a replaced site").clone();
+    let template = g.edges[call].clone();
+    let def_of = |name: &str| StableDef::Marked(name.to_owned());
+    let mut to_x = template.clone();
+    let EdgeTo::Context(id, _) = &mut to_x.to else {
+        panic!("the call of lineA is to a context")
+    };
+    id.func = def_of("X");
+    // an `Unresolved` edge at the same site, of the caller of the record
+    let mut unresolved = g.edges[open].clone();
+    unresolved.from = template.from.clone();
+    unresolved.site = template.site;
+    let graph_of =
+        |edges: Vec<_>| Graph::new(Vec::new(), Vec::new(), Vec::new(), edges, g.stats.clone());
+    record.func = template.from.func.clone();
+    record.site = template.site;
+    record.engine = vec![def_of("X")];
+    record.by = Vec::new();
+    let mut walked = Walked::default();
+    let default = graph_of(vec![to_x]);
+    let none = |found: &[String]| {
+        !found
+            .iter()
+            .any(|problem| problem.contains("no def to replace with"))
+    };
+    let lost = |found: &[String]| {
+        found
+            .iter()
+            .any(|problem| problem.contains("is not in the graph with the layer on"))
+    };
+    // a field record, nothing at the site: reported twice over (no def named, and the engine's edge is lost)
+    record.field = true;
+    walked.replaced = vec![record.clone()];
+    let found = never_fewer_edges(&default, &graph_of(vec![]), &walked);
+    assert!(!none(&found) && lost(&found), "{found:?}");
+    // with an `Unresolved` edge there: neither
+    let found = never_fewer_edges(&default, &graph_of(vec![unresolved.clone()]), &walked);
+    assert!(none(&found) && !lost(&found), "{found:?}");
+    // a record of a method has no such allowance
+    record.field = false;
+    walked.replaced = vec![record];
+    let found = never_fewer_edges(&default, &graph_of(vec![unresolved]), &walked);
+    assert!(!none(&found), "{found:?}");
+}
+
 #[test]
 fn a_digest_that_is_not_zeros_is_written_by_its_first_eight_hex_digits() {
     let (root, g) = line_a();
@@ -715,6 +775,42 @@ fn the_counters_of_the_instance_rows() {
         let said = |graph: &Graph| KEYS.map(|key| graph.stats.language.get(key).copied());
         assert_eq!(said(&on), want, "{id} {entry}");
         assert_eq!(said(&off), [None; 3], "{id} {entry}: the layer is off");
+    }
+}
+
+/// TC5 step 4c-3 (D75): `field_replaced` once where the engine's initializer, or a method a field stands over, is left out because the object does not hold it, and
+/// where the site is counted so it is not counted as `instance_dispatch_replaced` too; none where the initializer stays (a maybe write, an object literal that holds it,
+/// a read that may come first, a field nobody writes, a field read before it is written).
+#[test]
+fn the_counters_of_the_field_rows() {
+    const KEYS: [&str; 2] = ["field_replaced", "instance_dispatch_replaced"];
+    let cases: [(&str, Option<u64>); 15] = [
+        ("field-engine-named", Some(1)),
+        ("field-over-method", Some(1)),
+        ("field-named-param", Some(1)),
+        ("field-named-open", Some(1)),
+        ("field-named-unknown", Some(1)),
+        ("field-named-redeclared", Some(1)),
+        ("field-named-subclass", Some(1)),
+        ("field-named-literal-replaced", Some(1)),
+        ("field-named-this", Some(1)),
+        ("field-named-read-after", Some(1)),
+        ("field-named-conditional", None),
+        ("field-named-literal", None),
+        ("field-named-redeclared-early", None),
+        ("field-early-use", None),
+        ("field-never", None),
+    ];
+    for (id, want) in cases {
+        let row = context_rows()
+            .into_iter()
+            .find(|row| row.id == id)
+            .unwrap_or_else(|| panic!("no row `{id}`"));
+        let (_, project) = open_row(&row);
+        let (off, on, _) = graphs_of(&project, &row, "main");
+        let said = |graph: &Graph| KEYS.map(|key| graph.stats.language.get(key).copied());
+        assert_eq!(said(&on), [want, None], "{id}");
+        assert_eq!(said(&off), [None; 2], "{id}: the layer is off");
     }
 }
 

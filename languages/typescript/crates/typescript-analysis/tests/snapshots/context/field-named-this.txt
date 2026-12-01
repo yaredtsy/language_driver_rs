@@ -16,14 +16,10 @@ main | W | construct W init W.constructor
 main
   W.go
     real
-    W.write
-      first
   W
     real [Passed]
 edges:
 W.constructor | real | pass real
-W.go @29c21a05 | this.write | call W.write
 W.go @29c21a05 | this.write | call real
-W.write | first | call first
 main | new W().go | call W.go @29c21a05
 main | W | construct W init W.constructor

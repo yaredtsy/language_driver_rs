@@ -671,16 +671,17 @@ pub(crate) fn member(world: &dyn World, value: &Value, name: &str) -> Value {
     }
 }
 
-/// `x.k` that names the initializer of a class field (TC5 step 4c, `09-tc5` §9 "The table"). With the object's value closed and all instances, what each
-/// instance's field holds (`member`); else what the declaring class's field holds, open, with what `member` gives of the instances and objects the value does hold.
+/// `x.k` that names the initializer of a class field (TC5 step 4c, `09-tc5` §9 "The table"). With the object's value closed and all instances or object literals
+/// (an object literal ran no constructor), what each one's field holds (`member`); else what the declaring class's field holds, open, with what `member` gives of
+/// the instances and objects the value does hold.
 fn field_read(world: &dyn World, env: &Env, read: &FieldRead, below: u32, vars: Vars) -> Value {
     let object = eval_below(world, env, &read.object, below, vars);
-    let instances = !object.known().is_empty()
+    let known = !object.known().is_empty()
         && object
             .known()
             .iter()
-            .all(|one| matches!(one, One::Instance(_)));
-    if !object.is_open() && instances {
+            .all(|one| matches!(one, One::Instance(_) | One::Object(_)));
+    if !object.is_open() && known {
         return member(world, &object, &read.name);
     }
     let held = field_value(world, read.class, &read.name);
