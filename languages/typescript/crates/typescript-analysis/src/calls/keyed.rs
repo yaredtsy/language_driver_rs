@@ -39,6 +39,10 @@ const OTHER: [u8; 16] = [
 const UNKNOWN_A: [u8; 16] = [
     64, 110, 214, 97, 245, 134, 207, 177, 242, 253, 50, 72, 57, 215, 243, 92,
 ];
+/// `Pair.constructor`'s key: `a` for `cb`, and the `Pair` being built as its `this` (TC5 step 4b: its `super(cb)` hands its `this` on).
+const PAIR_A: [u8; 16] = [
+    132, 24, 216, 190, 222, 195, 193, 154, 199, 60, 142, 11, 252, 82, 171, 134,
+];
 const ANON: [u8; 16] = [
     227, 59, 111, 114, 81, 178, 31, 219, 156, 77, 31, 52, 186, 66, 183, 107,
 ];
@@ -244,10 +248,12 @@ fn a_key_passes_through_a_parameter() {
     );
 }
 
-/// What each context of the `keys` fixture should be, with `ignore`'s as `ignore_digests` says: the one thing relevance changes.
+/// What each context of the `keys` fixture should be, with `ignore`'s as `ignore_digests` says (the one thing relevance changes) and `Pair.constructor`'s as
+/// `pair_digest` says (it holds a `this` only where the layer knows `INSTANCES`).
 fn kinds(
     found: &BTreeMap<String, Vec<[u8; 16]>>,
     ignore_digests: &[[u8; 16]],
+    pair_digest: [u8; 16],
 ) -> BTreeMap<String, Vec<[u8; 16]>> {
     let mut want = expected(
         &[
@@ -262,9 +268,10 @@ fn kinds(
             ("second", &[UNKNOWN_A]),
             // a tagged template passes nothing
             ("tagged", &[ZEROS]),
-            // `new Box(a)` and `Pair`'s `super(cb)` share `A`; `new Sub(b)` runs the inherited constructor with `B`
+            // `new Box(a)` and `Pair`'s `super(cb)` share `A`; `new Sub(b)` runs the inherited constructor with `B`. `Pair`'s own key no longer shares
+            // `second`'s: from TC5 step 4b its `this` (the `Pair` being built) is in it, since `super(cb)` hands the `this` on
             ("Box.constructor", &[A, B]),
-            ("Pair.constructor", &[UNKNOWN_A]),
+            ("Pair.constructor", &[pair_digest]),
             ("ignore", ignore_digests),
         ],
         &[],
@@ -283,10 +290,11 @@ fn each_kind_of_argument_makes_its_key() {
     let (_, without) = solve(&sem, None);
     let found = contexts(&with);
     // a parameter nothing reads still splits, until relevance (step 8)
-    assert_eq!(found, kinds(&found, &[A, B]));
+    assert_eq!(found, kinds(&found, &[A, B], UNKNOWN_A));
     // what the key says about each parameter that is called, written by hand (the edges are a set, so a site under two keys is one line):
     //  - `run`: `a` or `b` (`either`), an arrow (`arrowOne`, `arrowTwo`), and the open key of the spread, which keeps the engine's answer
-    //  - `Box.constructor`: `a` (`new Box(a)`, and `Pair`'s `super(cb)`) and `b` (`new Sub(b)`)
+    //  - `Box.constructor`: `a` (`new Box(a)`, and `Pair`'s `super(cb)`) and `b` (`new Sub(b)`); `Pair.constructor`'s own key holds `a` and, from TC5 step 4b,
+    //    its `this`, so it no longer shares `second`'s
     //  - `withDefault`: the default, `a`, for the call that passes nothing, beside the engine's answer (the open key, D72)
     //  - `second`: `a`, the second parameter, after a `string`
     //  - `opt`: nothing was passed, so the open key: the engine's answer, `function_typed_value`, stays (D72)
@@ -532,11 +540,8 @@ fn the_variable_counters_count_where_the_table_says() {
         let start = sem
             .entry(&file, &entry, 0, STYLE)
             .unwrap_or_else(|| panic!("{fixture}: no entry `{entry}`"));
-        // `instance-parameter-property`: `this.w = …` in `Box`'s constructor is read as a write of the parameter `w` until TC5 step 4b (`policy.md`, the row's text)
-        let unmodelled = ((fixture.ends_with("/local-write-unmodelled")
-            || fixture.ends_with("/instance-parameter-property"))
-            && entry == "main")
-            .then_some(1);
+        let unmodelled =
+            (fixture.ends_with("/local-write-unmodelled") && entry == "main").then_some(1);
         // what the engine named and the layer added to: `h()` under `const h = flag ? a : b`, and both calls of `let h = a; h(); h = b; h();`
         let (added, more_than_once) = match (fixture.rsplit('/').next().unwrap(), entry.as_str()) {
             ("local-either", "main") => (Some(1), None),
@@ -855,7 +860,7 @@ fn relevance_and_the_bind_record_on_keys() {
     // with relevance: `ignore`'s parameter is never read, so its two calls share one context
     let (_, masked) = solve_from(&sem, main, Some(Caps::BUILT));
     let found = contexts(&masked);
-    assert_eq!(found, kinds(&found, &[ZEROS]));
+    assert_eq!(found, kinds(&found, &[ZEROS], PAIR_A));
 
     // without it: what `bind` made, before interning, told apart by the arrows
     let (solver, graph) = solve_from(&sem, main, Some(Caps::BUILT - Caps::RELEVANCE));
@@ -874,15 +879,15 @@ fn relevance_and_the_bind_record_on_keys() {
     assert_eq!(distinct(ignore), 2);
 
     let lang = TypeScript::new(&sem, STYLE).with_layer(Some(Caps::BUILT));
-    // the flags of the parameters: the last flag of `relevant` is `this` (TC5 step 4), which none of these defs reads
+    // the flags of the parameters, then `this` (the last flag of `relevant`, TC5 step 4): only `Pair.constructor` passes it on, in `super(cb)` (step 4b)
     let read = |def: DefId| {
         let mut flags = World::relevant(&lang, def).to_vec();
-        assert_eq!(flags.pop(), Some(false), "no `this` here");
-        flags
+        let this = flags.pop().expect("a flag for `this`");
+        (flags, this)
     };
-    assert_eq!(read(ignore), [false]);
-    assert_eq!(read(run), [true]);
-    assert_eq!(read(pair), [false, true]);
+    assert_eq!(read(ignore), (vec![false], false));
+    assert_eq!(read(run), (vec![true], false));
+    assert_eq!(read(pair), (vec![false, true], true));
 }
 
 /// TC4 step 4e-c (D69): relevance follows the assignments of a capable row only. In `relevance-through-data-row`, `g({ n }: { n: number; h: () => void })` reads

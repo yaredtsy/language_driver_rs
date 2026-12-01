@@ -1755,7 +1755,7 @@ fn holds_only_data(checker: &mut Checker, ty: P<Type>, depth: u8) -> bool {
 /// Every write under `container` (its parameters, its body, and the defs and anonymous functions written in it): each `Identifier` that `ast::is_write_access`
 /// says is written (`=`, a compound assignment, `++`, a destructuring or loop target) and has a symbol, with that symbol, sorted by the identifier's place. The
 /// write test is syntax only, so it comes first and the checker is asked only about writes. A declaration's own name is never one: `is_write_access` says
-/// `Read` for it. One walk per def (`06-tc2` §10, step 4d; TC3 step 1).
+/// `Read` for it. The name of a property access is never one (`is_property_name`). One walk per def (`06-tc2` §10, step 4d; TC3 step 1).
 ///
 /// The walk keeps its own stack of nodes still to visit instead of calling itself, so a deep tree cannot overflow the thread's stack.
 fn written_identifiers(
@@ -1767,6 +1767,7 @@ fn written_identifiers(
     let mut pending = vec![container];
     while let Some(node) = pending.pop() {
         if node.kind() == Kind::Identifier
+            && !is_property_name(node)
             && ast::is_write_access(node)
             && let Some(symbol) = checker.get_symbol_at_location_exported(node)
         {
@@ -1779,6 +1780,14 @@ fn written_identifiers(
     }
     written.sort_by_key(|(_, node)| own_span(text, *node).start);
     written
+}
+
+/// Whether `node` is the name of a property access (`this.w`, `o.w`): a property, never a variable, so `this.w = …` writes no variable named `w` (TC5 step 4b:
+/// a parameter property `w` and the field it makes share a name).
+fn is_property_name(node: P<Node>) -> bool {
+    node.parent().is_some_and(|parent| {
+        parent.kind() == Kind::PropertyAccessExpression && parent.name() == Some(node)
+    })
 }
 
 /// What `place` has found of one variable so far; `uses_of` makes the row's `Uses` of it.

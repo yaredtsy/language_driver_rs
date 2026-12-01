@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use crate::eval::World;
-use crate::flow::{DefId, Expr, Flow, Part};
+use crate::flow::{DefId, Expr, Flow, FlowKind, Part};
 use crate::needs::{Reads, each_expr};
 
 /// For each parameter of `def` (in `Flow::params` order): whether its value can reach a call of the body, and **last**, one more flag, for the def's `this`
@@ -60,10 +60,17 @@ pub(crate) fn relevant(world: &dyn World, def: DefId) -> Box<[bool]> {
     });
     for handle in nested {
         for var in world.needs(handle).iter().filter(|var| var.def == def) {
-            if let Some(row) = flow.var_index(var.at) {
+            if var.is_this() {
+                // the nested def reads this def's `this` (TC5 step 4b): it is handed over in the captures
+                marks.this = true;
+            } else if let Some(row) = flow.var_index(var.at) {
                 marks.row(row);
             }
         }
+    }
+    // `super(…)` hands the body's `this` to the base constructor (TC5 step 4b)
+    if reads.instances && flow.sites.iter().any(|site| site.kind == FlowKind::Super) {
+        marks.this = true;
     }
     marks.settle();
     let mut flags = marks.params;
@@ -134,7 +141,7 @@ impl Marks<'_> {
                     self.atoms(callee);
                 }
             }
-            // the def's own `this`; another def's is TC5 step 4b
+            // the def's own `this`; another def's is a variable a nested def captures (`VarId::this_of`)
             Expr::This(d) => {
                 if self.reads.instances && *d == self.def {
                     self.this = true;

@@ -196,7 +196,17 @@ fn eval_below(world: &dyn World, env: &Env, expr: &Expr, below: u32, vars: Vars)
                 _ => this,
             }
         }
-        // another def's `this`: TC5 step 4b
+        // TC5 step 4b: the `this` of a def around, which a nested def captured. A nested def cannot know whether its outer def writes through `this`, so the
+        // objects are opened. Not a row, so never through `as_read`.
+        Expr::This(d) if world.knows(Caps::INSTANCES) && world.knows(Caps::CAPTURES) => {
+            let this = VarId::this_of(*d);
+            let captured = env
+                .key
+                .captured
+                .binary_search_by_key(&this, |(var, _)| *var)
+                .map_or_else(|_| Value::unknown(), |at| env.key.captured[at].1.clone());
+            objects_opened(world, captured)
+        }
         Expr::This(_) => Value::unknown(),
         // TC4 (`08-tc4` §3, §4): behind `OBJECTS`, which is not built yet; with it off these are unknown, as before step 2
         Expr::Member(..) | Expr::Object(_) | Expr::Omit(..) | Expr::Default(..)
@@ -663,6 +673,11 @@ fn function(world: &dyn World, env: &Env, def: DefId, vars: Vars) -> Value {
                         list.push((id, value));
                     }
                 }
+            }
+            // the `this` of this def, for a nested def that reads it (TC5 step 4b); a def around this one passes its own on through the loop below
+            let this = VarId::this_of(env.def);
+            if wanted(&this) && env.key.this != unknown {
+                list.push((this, env.key.this.clone()));
             }
             for (id, value) in env.key.captured.iter() {
                 if id.def != env.def && id.def.index().is_some() && wanted(id) && *value != unknown

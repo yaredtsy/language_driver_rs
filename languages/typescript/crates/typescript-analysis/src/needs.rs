@@ -153,20 +153,27 @@ fn component(world: &dyn World, def: DefId) -> (Component, Work) {
 }
 
 /// The variables `table` (the table of `own`) reads that belong to a def around it: an `Expr::Var` of another def of the outline (not the file's code) whose
-/// row is capable. A variable whose declaring table or row the world does not have is not a read.
+/// row is capable, and with `Reads::instances` the `this` of another def of the outline (`VarId::this_of`, TC5 step 4b). A variable whose declaring table or
+/// row the world does not have is not a read.
 fn reads(world: &dyn World, own: DefId, table: &Flow) -> BTreeSet<VarId> {
     let mut found = BTreeSet::new();
-    each_expr(table, Reads::of(world), &mut |expr| {
-        if let Expr::Var(id) = expr
-            && id.def != own
-            && id.def.index().is_some()
-            && world
-                .flow(id.def)
-                .and_then(|flow| flow.var_index(id.at).map(|row| flow.vars[row].capable))
-                == Some(true)
+    let reads = Reads::of(world);
+    each_expr(table, reads, &mut |expr| match expr {
+        Expr::Var(id)
+            if id.def != own
+                && id.def.index().is_some()
+                && world
+                    .flow(id.def)
+                    .and_then(|flow| flow.var_index(id.at).map(|row| flow.vars[row].capable))
+                    == Some(true) =>
         {
             found.insert(*id);
         }
+        // the `this` of a def around (TC5 step 4b): a nested def that reads it is given it, as it is given a variable
+        Expr::This(d) if reads.instances && *d != own && d.index().is_some() => {
+            found.insert(VarId::this_of(*d));
+        }
+        _ => {}
     });
     found
 }

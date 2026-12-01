@@ -14,10 +14,10 @@ main | Sub | construct Sub init Sub.constructor
 main
   Sub
     Base
-      Base.setup
-        base
+      Sub.setup
+        sub
 edges:
-Base.constructor | this.setup | call Base.setup
-Base.setup | base | call base
-Sub.constructor | super | construct Base init Base.constructor
-main | Sub | construct Sub init Sub.constructor
+Base.constructor @c0ed469a | this.setup | call Sub.setup
+Sub.constructor @c0ed469a | super | construct Base init Base.constructor @c0ed469a
+Sub.setup | sub | call sub
+main | Sub | construct Sub init Sub.constructor @c0ed469a

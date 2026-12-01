@@ -219,18 +219,41 @@ fn keyed<'p>(
             let this = this_of_target(lang, env, site_index, func);
             Target::Call(func, key_of(lang, env, site_index, func, captures, this))
         }
-        // a construction's `this` is the instance it makes: TC5 step 4b
+        // a construction's `this` is the instance it makes (TC5 step 4b); a `super(…)` runs the base constructor on the caller's own `this`, as JavaScript does
         Target::Construct {
             class,
             init: Some((init, _)),
-        } => Target::Construct {
-            class,
-            init: Some((
-                init,
-                key_of(lang, env, site_index, init, None, Value::unknown()),
-            )),
-        },
+        } => {
+            let this = construction_this(lang, env, site_index, class);
+            Target::Construct {
+                class,
+                init: Some((init, key_of(lang, env, site_index, init, None, this))),
+            }
+        }
         other => other,
+    }
+}
+
+/// The `this` of the constructor a construction at `site_index` runs (TC5 step 4b, `09-tc5` §9): at a `super(…)` the caller's own `this`; at any other site the
+/// instance of `class`. Unknown unless the layer knows `INSTANCES`.
+fn construction_this<'p>(
+    lang: &TypeScript<'p>,
+    env: &Env,
+    site_index: usize,
+    class: Func<'p>,
+) -> Value {
+    if !lang.knows(Caps::INSTANCES) {
+        return Value::unknown();
+    }
+    let is_super = env
+        .flow
+        .sites
+        .get(site_index)
+        .is_some_and(|site| site.kind == FlowKind::Super);
+    if is_super {
+        eval(lang, env, &Expr::This(env.def))
+    } else {
+        Value::of([One::Instance(lang.sem.def_id(class))], false)
     }
 }
 

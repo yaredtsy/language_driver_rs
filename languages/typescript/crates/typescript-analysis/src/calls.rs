@@ -219,6 +219,14 @@ impl<'p> TypeScript<'p> {
                 .map_or_else(unknown, |func| self.sem.describe(func, self.style).id)
         };
         let stable_var = |var: VarId| {
+            // the `this` of a def (TC5 step 4b): no variable can be named `this`
+            if var.is_this() {
+                return CanonVar {
+                    def: stable(var.def),
+                    name: "this".into(),
+                    nth: 0,
+                };
+            }
             let (name, nth) = self.sem.var_name(var, self.style).unwrap_or_default();
             CanonVar {
                 def: stable(var.def),
@@ -247,6 +255,14 @@ impl<'p> TypeScript<'p> {
                 .map_or_else(unknown, |func| self.sem.describe(func, self.style).id)
         };
         let stable_var = |var: VarId| {
+            // the `this` of a def (TC5 step 4b): no variable can be named `this`
+            if var.is_this() {
+                return CanonVar {
+                    def: stable(var.def),
+                    name: "this".into(),
+                    nth: 0,
+                };
+            }
             let (name, nth) = self.sem.var_name(var, self.style).unwrap_or_default();
             CanonVar {
                 def: stable(var.def),

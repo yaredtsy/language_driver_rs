@@ -19,7 +19,6 @@ main
 edges:
 Box.constructor @f1b932f8 | CsvWriter | construct CsvWriter no init
 Box.constructor @f1b932f8 | w.write | call JsonWriter.write
-Box.constructor @f1b932f8 | w.write | unresolved function_typed_value
 JsonWriter.write | encode | call encode
 main | Box | construct Box init Box.constructor @f1b932f8
 main | JsonWriter | construct JsonWriter no init

@@ -84,6 +84,18 @@ pub(crate) struct VarId {
     pub(crate) at: u32,
 }
 
+impl VarId {
+    /// The `this` of `def` as a variable a nested def captures (TC5 step 4b): no name starts at `u32::MAX`, so it is never a row.
+    pub(crate) fn this_of(def: DefId) -> VarId {
+        VarId { def, at: u32::MAX }
+    }
+
+    /// Whether this is a `this_of`, not a variable with a row.
+    pub(crate) fn is_this(self) -> bool {
+        self.at == u32::MAX
+    }
+}
+
 /// One variable the def declares (`07-tc3` §2).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Var {
