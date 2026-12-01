@@ -462,7 +462,6 @@ mod tests {
             around: None,
             this_uses: None,
             arrow: false,
-            constructor: false,
         })
     }
 

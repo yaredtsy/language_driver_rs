@@ -11,16 +11,23 @@ main | E | construct E init W.constructor
 -- on
 main
   emit
+    W.write
+      first
     E.write
       second
   E
+    W.write
+      first
     E.write
       second
 edges:
 E.write | second | call second
 W.constructor @0c0f2fe0 | (this as Writer).write | call E.write
+W.constructor @0c0f2fe0 | (this as Writer).write | call W.write
 W.constructor @0c0f2fe0 | (this as Writer).write | unresolved function_typed_value
+W.write | first | call first
 emit @dac1e685 | w.write | call E.write
+emit @dac1e685 | w.write | call W.write
 emit @dac1e685 | w.write | unresolved function_typed_value
 main | emit | call emit @dac1e685
 main | E | construct E init W.constructor @0c0f2fe0

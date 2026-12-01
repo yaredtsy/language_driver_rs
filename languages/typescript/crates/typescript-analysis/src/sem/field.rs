@@ -1,31 +1,43 @@
-//! What a class field holds (TC5 step 4c, D75, `09-tc5` §9 "Step 4c"): `Sem::field_functions`.
+//! What a class field holds (TC5 step 4c, D75, `09-tc5` §9 "Step 4c" and "4c, corrected at the review"): `Sem::field_functions`.
 //!
-//! A field with a function as its initializer (`write = () => {}`) can be written in a constructor (`this.write = real`). The functions it holds once the
-//! constructors of the class chain have run are `last`, those it can hold at any point of a construction are `all`. The value stays open (D60): other code may
-//! write the field, and it is not searched for.
+//! A field with a function as its initializer (`write = () => {}`) can be written by a subclass's initializer or in a constructor (`this.write = real`). The
+//! functions it holds once the constructors of the class chain have run are `last`; those it can hold at any point of a construction are `all` (read by
+//! `walk::gives` alone). The value stays open (D60): other code may write the field, and it is not searched for.
 
 use std::sync::Arc;
+
+use tsrs_ast::SymbolFlags;
 
 use super::collect::unwrap_expression;
 use super::flow::wrapped;
 use super::view::{
-    Binary, Conditional, NameToken, expression_of, initializer_of, members_of, statements_of,
+    Binary, CallOrNew, Conditional, ElementAccess, NameToken, expression_of, initializer_of,
+    members_of, parameters_of, statements_of,
 };
 use super::*;
 use crate::flow::{DefId, FieldFunctions, MemberOf};
 
+/// What an expression gives to a field it is written to (`Sem::given`).
+struct Given {
+    /// The project functions it gives; what the layer cannot follow gives nothing, and the other parts still count.
+    functions: Vec<DefId>,
+    /// Evaluating it runs nothing that can use the field: a name, a function, `this.k`, a `bind`, a `?:` / `??` / `||` / `&&` of these.
+    inert: bool,
+}
+
 impl Sem {
     /// The functions the field `name` of instances of `class` holds: `None` when `name` is not a non-static class property whose initializer is a def
-    /// (`Sem::member_of_class` says `Field`). Over the constructors from the class that declares the field down to `class` (`bases` reversed), each write
-    /// `this.<name> = e`, in order, starting from `{initializer}`. `e` gives functions when it is a name the checker resolves to project functions, a function
-    /// that is a def, or a `c ? a : b` of these; anything else gives none. A **certain** write makes `last` the functions of `e`; any other write adds them.
-    /// `all` is the initializer and every write's functions. Kept per program per `(class, name)`.
+    /// (`Sem::member_of_class` says `Field`).
+    ///
+    /// The chain starts at the furthest class of `bases` that declares a non-static member `name` (any kind) and ends at `class`. `last` and `all` start
+    /// empty, and while no field was seen a class with a **method** `name` sets both to that method. Then per class, in order: its property initializers in
+    /// source order (a non-static property `name` with a function initializer is a write of that def; any initializer that is not a function counts as a use of
+    /// the field), its constructor's parameters (a use in one is a use before every statement), its body. A write `this.<name> = e` (or `this["<name>"]`, with
+    /// wrappers removed around the target and around `this`) gives the functions of `e` (`given`); a **certain** write makes `last` those functions (maybe none),
+    /// any other write (`&&=`, `||=`, `??=` too) adds them. `all` is every write's functions.
     ///
     /// A write is certain when it is a plain `=` that is an expression statement directly in the constructor's block, no `return` is before it (outside nested
-    /// functions), and nothing can have used the field before it: no `this` in an earlier statement other than as the object of an assignment's target, none in
-    /// its own right side, none but such targets anywhere in the constructors above it in the chain, and none in a property initializer of the classes above it
-    /// or its own class outside a function. A write in an arrow inside the constructor is not certain; in a `function`, a method or a class it is not a write
-    /// of this field.
+    /// functions), its right side is inert, and nothing has used the field before it (`uses_field`). Kept per program per `(class, name)`.
     pub(crate) fn field_functions(
         &self,
         class: DefId,
@@ -50,56 +62,99 @@ impl Sem {
         style: MarkerStyle<'_>,
     ) -> Option<FieldFunctions> {
         // asked before a checker is held: `member_of_class` and `bases` take their own
-        let MemberOf::Field(init) = self.member_of_class(class, name, style) else {
+        let MemberOf::Field(_) = self.member_of_class(class, name, style) else {
             return None;
         };
         let bases = self.bases(class, style);
-        let declaring = self.declaring_class(init, style)?;
-        let at = bases.iter().position(|base| *base == declaring)?;
-        let chain: Vec<DefId> = bases[..=at].iter().rev().copied().collect();
+        let furthest = bases
+            .iter()
+            .rposition(|base| self.declares(*base, name, style))?;
+        let chain: Vec<DefId> = bases[..=furthest].iter().rev().copied().collect();
 
         let _scope = self.region.enter();
         let mut checker = self.checker();
-        let mut last = vec![init];
-        let mut all = vec![init];
-        // whether anything that runs before the constructor being read can have used the field
-        let mut used_before = false;
+        let (mut last, mut all): (Vec<DefId>, Vec<DefId>) = (Vec::new(), Vec::new());
+        let mut field_seen = false;
+        // whether anything that ran before the point being read can have used the field
+        let mut used = false;
         for &class in &chain {
             let class = self.func(class)?;
             let class_node = self.node_of(class, style)?;
-            // the property initializers of the class run before its constructor's body, outside a function
-            used_before |= members_of(class_node).iter().any(|&member| {
-                member.kind() == Kind::PropertyDeclaration
-                    && !ast::is_static(member)
-                    && initializer_of(member).is_some_and(|node| uses_this(node, true))
-            });
-            let Some(body) = self
+            let defs = self.file_defs(class.file, style)?;
+            let own = |node: P<Node>| {
+                defs.def_of
+                    .get(&node)
+                    .map(|&index| self.def_id(Func::def(class.file, index)))
+            };
+            let members: Vec<P<Node>> = members_of(class_node)
+                .iter()
+                .copied()
+                .filter(|&member| !ast::is_static(member))
+                .collect();
+            if !field_seen
+                && let Some(method) = members.iter().find(|&&member| {
+                    member.kind() == Kind::MethodDeclaration
+                        && member.body().is_some()
+                        && member.name().is_some_and(|n| name_is(n, name))
+                })
+                && let Some(def) = own(*method)
+            {
+                last = vec![def];
+                all = vec![def];
+            }
+            for &member in &members {
+                if member.kind() != Kind::PropertyDeclaration {
+                    continue;
+                }
+                let initializer = initializer_of(member);
+                let function = initializer
+                    .map(unwrap_expression)
+                    .filter(|node| is_function(*node));
+                if member.name().is_some_and(|n| name_is(n, name)) {
+                    field_seen = true;
+                    if let Some(function) = function {
+                        let given: Vec<DefId> = own(function).into_iter().collect();
+                        if used {
+                            last.extend(&given);
+                        } else {
+                            last = given.clone();
+                        }
+                        all.extend(given);
+                    }
+                }
+                if let Some(initializer) = initializer
+                    && function.is_none()
+                {
+                    used |= self.uses_field(&mut checker, initializer, style);
+                }
+            }
+            let Some(constructor) = self
                 .constructor_of(class, style)
                 .and_then(|constructor| self.node_of(constructor, style))
-                .and_then(|node| node.body())
             else {
                 continue;
             };
-            let mut used_in_body = used_before;
+            for &parameter in parameters_of(constructor) {
+                used |= self.uses_field(&mut checker, parameter, style);
+            }
+            let Some(body) = constructor.body() else {
+                continue;
+            };
             let mut returned = false;
             for &statement in statements_of(body) {
                 for write in writes_in(statement, name) {
-                    let certain = write.certain
-                        && !used_in_body
-                        && !returned
-                        && !uses_this(write.value, false);
-                    let given = self.functions_of(&mut checker, write.value, style);
+                    let given = self.given(&mut checker, write.value, style);
+                    let certain = write.certain && !used && !returned && given.inert;
                     if certain {
-                        last = given.clone().unwrap_or_default();
-                    } else if let Some(given) = &given {
-                        last.extend(given);
+                        last = given.functions.clone();
+                    } else {
+                        last.extend(&given.functions);
                     }
-                    all.extend(given.unwrap_or_default());
+                    all.extend(given.functions);
                 }
                 returned |= has_return(statement);
-                used_in_body |= uses_this(statement, false);
+                used |= self.uses_field(&mut checker, statement, style);
             }
-            used_before |= used_in_body;
         }
         let sorted = |mut ids: Vec<DefId>| -> Box<[DefId]> {
             ids.sort();
@@ -110,6 +165,25 @@ impl Sem {
             last: sorted(last),
             all: sorted(all),
         })
+    }
+
+    /// Whether the class declares a non-static member called `name`, of any kind.
+    fn declares(&self, class: DefId, name: &str, style: MarkerStyle<'_>) -> bool {
+        self.func(class)
+            .and_then(|class| self.node_of(class, style))
+            .is_some_and(|node| {
+                members_of(node).iter().any(|&member| {
+                    !ast::is_static(member)
+                        && matches!(
+                            member.kind(),
+                            Kind::PropertyDeclaration
+                                | Kind::MethodDeclaration
+                                | Kind::GetAccessor
+                                | Kind::SetAccessor
+                        )
+                        && member.name().is_some_and(|n| name_is(n, name))
+                })
+            })
     }
 
     /// The class whose non-static property `init` is the initializer of; `None` when it is not one.
@@ -126,49 +200,194 @@ impl Sem {
         Some(self.def_id(Func::def(func.file, index)))
     }
 
-    /// The project functions the expression `node` gives, `None` when it is not one the layer can follow (`field_functions`).
-    fn functions_of(
+    /// What the expression `node` gives to a field it is written to (`field_functions`), wrappers removed first. A part the layer cannot follow gives
+    /// nothing; the other parts still count.
+    fn given(&self, checker: &mut Checker, node: P<Node>, style: MarkerStyle<'_>) -> Given {
+        let node = unwrap_expression(node);
+        match node.kind() {
+            Kind::ArrowFunction | Kind::FunctionExpression => Given {
+                functions: self.def_of_function(node, style).into_iter().collect(),
+                inert: true,
+            },
+            Kind::Identifier => Given {
+                functions: self.named(checker, node, style),
+                inert: true,
+            },
+            Kind::PropertyAccessExpression => Given {
+                functions: self.named(checker, node, style),
+                inert: self.is_inert_access(checker, node),
+            },
+            Kind::ConditionalExpression => match Conditional::expect(node) {
+                Some(conditional) => {
+                    let mut given = self.given(checker, conditional.when_true(), style);
+                    let other = self.given(checker, conditional.when_false(), style);
+                    given.functions.extend(other.functions);
+                    given.inert =
+                        given.inert && other.inert && !mentions_this(conditional.condition());
+                    given
+                }
+                None => self.other_expression(checker, node, style),
+            },
+            Kind::BinaryExpression => match Binary::cast(node) {
+                Some(binary)
+                    if matches!(
+                        binary.operator(),
+                        Kind::QuestionQuestionToken
+                            | Kind::BarBarToken
+                            | Kind::AmpersandAmpersandToken
+                    ) =>
+                {
+                    let left = self.given(checker, binary.left(), style);
+                    let mut right = self.given(checker, binary.right(), style);
+                    // `a && b` is `b` when it is anything: `a`'s functions are not what the field holds
+                    if binary.operator() != Kind::AmpersandAmpersandToken {
+                        right.functions.extend(left.functions);
+                    }
+                    right.inert = right.inert && left.inert;
+                    right
+                }
+                _ => self.other_expression(checker, node, style),
+            },
+            Kind::CallExpression => match bound_of(node) {
+                Some(function) => self.given(checker, function, style),
+                None => self.other_expression(checker, node, style),
+            },
+            _ => self.other_expression(checker, node, style),
+        }
+    }
+
+    /// An expression the layer does not follow: nothing, inert exactly when it holds no use of the field.
+    fn other_expression(
         &self,
         checker: &mut Checker,
         node: P<Node>,
         style: MarkerStyle<'_>,
-    ) -> Option<Vec<DefId>> {
-        let node = unwrap_expression(node);
-        match node.kind() {
-            Kind::ArrowFunction | Kind::FunctionExpression => {
-                let file = File {
-                    node: ast::get_source_file_of_node(node)?,
-                    _sem: PhantomData,
-                    _one_thread: PhantomData,
-                };
-                let defs = self.file_defs(file, style)?;
-                let &index = defs.def_of.get(&node)?;
-                Some(vec![self.def_id(Func::def(file, index))])
-            }
-            Kind::Identifier | Kind::PropertyAccessExpression => {
-                let (functions, classes) = self.functions_named(checker, node, style);
-                if functions.is_empty() || classes > 0 {
-                    return None;
-                }
-                Some(
-                    functions
-                        .into_iter()
-                        .map(|function| self.def_id(function))
-                        .collect(),
-                )
-            }
-            Kind::ConditionalExpression => {
-                let conditional = Conditional::expect(node)?;
-                let mut both = self.functions_of(checker, conditional.when_true(), style)?;
-                both.extend(self.functions_of(checker, conditional.when_false(), style)?);
-                Some(both)
-            }
-            _ => None,
+    ) -> Given {
+        Given {
+            functions: Vec::new(),
+            inert: !self.uses_field(checker, node, style),
         }
+    }
+
+    /// The def a function expression or an arrow is, when it is one of the outline.
+    fn def_of_function(&self, node: P<Node>, style: MarkerStyle<'_>) -> Option<DefId> {
+        let file = File {
+            node: ast::get_source_file_of_node(node)?,
+            _sem: PhantomData,
+            _one_thread: PhantomData,
+        };
+        let defs = self.file_defs(file, style)?;
+        let &index = defs.def_of.get(&node)?;
+        Some(self.def_id(Func::def(file, index)))
+    }
+
+    /// The project functions a name or an access names, as a call maps them; none when it names a class too.
+    fn named(&self, checker: &mut Checker, node: P<Node>, style: MarkerStyle<'_>) -> Vec<DefId> {
+        let (functions, classes) = self.functions_named(checker, node, style);
+        if classes > 0 {
+            return Vec::new();
+        }
+        functions
+            .into_iter()
+            .map(|function| self.def_id(function))
+            .collect()
+    }
+
+    /// An access whose object is a name, `this`, or such an access, with no accessor among its links (reading it runs nothing).
+    fn is_inert_access(&self, checker: &mut Checker, access: P<Node>) -> bool {
+        let mut at = access;
+        loop {
+            if at
+                .name()
+                .is_some_and(|name| self.is_accessor(checker, name))
+            {
+                return false;
+            }
+            let Some(object) = expression_of(at).map(unwrap_expression) else {
+                return false;
+            };
+            match object.kind() {
+                Kind::Identifier | Kind::ThisKeyword => return true,
+                Kind::PropertyAccessExpression => at = object,
+                _ => return false,
+            }
+        }
+    }
+
+    /// Whether the property named by `name` is an accessor: the symbol's flags (a setter runs when it is assigned, a getter when it is read).
+    fn is_accessor(&self, checker: &mut Checker, name: P<Node>) -> bool {
+        checker
+            .get_symbol_at_location_exported(name)
+            .is_some_and(|symbol| symbol.flags().intersects(SymbolFlags::Accessor))
+    }
+
+    /// Whether running `root` can use the field: it holds a `this`, or a `super` that is not the callee of a call, except (i) an expression statement that is a
+    /// plain `=` to `this.k` / `this["k"]` whose right side is inert and whose `k` is not an accessor, and (ii) the `this` of an assignment's target, unless `k` is
+    /// an accessor. Functions inside are entered: they may be called.
+    fn uses_field(&self, checker: &mut Checker, root: P<Node>, style: MarkerStyle<'_>) -> bool {
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            match node.kind() {
+                Kind::ExpressionStatement if self.is_inert_assignment(checker, node, style) => {
+                    continue;
+                }
+                Kind::ThisKeyword if !self.is_target_this(checker, node) => return true,
+                Kind::SuperKeyword if !is_callee_of_call(node) => return true,
+                _ => {}
+            }
+            node.for_each_child(&mut |child| {
+                pending.push(child);
+                false
+            });
+        }
+        false
+    }
+
+    /// An expression statement `this.k = e` (plain `=`) with `e` inert and `k` not an accessor.
+    fn is_inert_assignment(
+        &self,
+        checker: &mut Checker,
+        statement: P<Node>,
+        style: MarkerStyle<'_>,
+    ) -> bool {
+        let mut child = None;
+        statement.for_each_child(&mut |node| {
+            child.get_or_insert(node);
+            false
+        });
+        let Some(binary) = child.and_then(Binary::cast) else {
+            return false;
+        };
+        binary.operator() == Kind::EqualsToken
+            && this_target(binary.left()).is_some_and(|name| !self.is_accessor(checker, name))
+            && self.given(checker, binary.right(), style).inert
+    }
+
+    /// The `this` of `this.k = …` (wrappers removed around it and around the target), `k` not an accessor.
+    fn is_target_this(&self, checker: &mut Checker, this: P<Node>) -> bool {
+        let top = wrapped(this);
+        let Some(access) = top.parent() else {
+            return false;
+        };
+        if !matches!(
+            access.kind(),
+            Kind::PropertyAccessExpression | Kind::ElementAccessExpression
+        ) || expression_of(access) != Some(top)
+        {
+            return false;
+        }
+        let target = wrapped(access);
+        let assigned = target
+            .parent()
+            .and_then(Binary::cast)
+            .is_some_and(|binary| {
+                binary.operator() == Kind::EqualsToken && binary.left() == target
+            });
+        assigned && this_target(target).is_some_and(|name| !self.is_accessor(checker, name))
     }
 }
 
-/// One write `this.<name> = value` found in a statement.
+/// One write `this.<name> = value` (or a logical assignment) found in a statement.
 struct FieldWrite {
     value: P<Node>,
     /// A plain `=` that is the whole expression of the statement, which is directly in the constructor's block: the part of "certain" the shape decides.
@@ -185,11 +404,18 @@ fn writes_in(statement: P<Node>, name: &str) -> Vec<FieldWrite> {
             continue;
         }
         if let Some(binary) = Binary::cast(node)
-            && binary.operator() == Kind::EqualsToken
-            && is_this_property(binary.left(), name)
+            && matches!(
+                binary.operator(),
+                Kind::EqualsToken
+                    | Kind::AmpersandAmpersandEqualsToken
+                    | Kind::BarBarEqualsToken
+                    | Kind::QuestionQuestionEqualsToken
+            )
+            && this_target(binary.left()).is_some_and(|target| name_is(target, name))
         {
             // the statement's one child expression is the assignment: its parent is the statement
-            let direct = statement.kind() == Kind::ExpressionStatement
+            let direct = binary.operator() == Kind::EqualsToken
+                && statement.kind() == Kind::ExpressionStatement
                 && node.parent() == Some(statement)
                 && statement
                     .parent()
@@ -209,15 +435,48 @@ fn writes_in(statement: P<Node>, name: &str) -> Vec<FieldWrite> {
     found
 }
 
-/// `this.<name>`, with an identifier as the name.
-fn is_this_property(node: P<Node>, name: &str) -> bool {
-    let node = unwrap_expression(node);
-    node.kind() == Kind::PropertyAccessExpression
-        && expression_of(node).is_some_and(|object| object.kind() == Kind::ThisKeyword)
-        && node
-            .name()
-            .and_then(NameToken::cast)
-            .is_some_and(|token| token.value() == name)
+/// The name of `this.k` or `this["k"]`, wrappers removed around the target and around `this` (`(this as any).k`): the identifier or the string literal.
+fn this_target(target: P<Node>) -> Option<P<Node>> {
+    let target = unwrap_expression(target);
+    let (object, name) = match target.kind() {
+        Kind::PropertyAccessExpression => (expression_of(target)?, target.name()?),
+        Kind::ElementAccessExpression => {
+            let key = ElementAccess::cast(target)?.argument();
+            if !matches!(
+                key.kind(),
+                Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral
+            ) {
+                return None;
+            }
+            (expression_of(target)?, key)
+        }
+        _ => return None,
+    };
+    (unwrap_expression(object).kind() == Kind::ThisKeyword).then_some(name)
+}
+
+/// Whether the name node (an identifier or a string literal) spells `name`.
+fn name_is(node: P<Node>, name: &str) -> bool {
+    matches!(
+        node.kind(),
+        Kind::Identifier | Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral
+    ) && NameToken::cast(node).is_some_and(|token| token.value() == name)
+}
+
+/// An arrow or a function expression.
+fn is_function(node: P<Node>) -> bool {
+    matches!(node.kind(), Kind::ArrowFunction | Kind::FunctionExpression)
+}
+
+/// `e.bind(…)`: what is bound, `e`; `None` for any other call.
+fn bound_of(call: P<Node>) -> Option<P<Node>> {
+    let callee = unwrap_expression(CallOrNew::cast(call)?.callee()?);
+    if callee.kind() != Kind::PropertyAccessExpression
+        || !callee.name().is_some_and(|name| name_is(name, "bind"))
+    {
+        return None;
+    }
+    expression_of(callee)
 }
 
 /// A node whose `this` is not the constructor's: a function, a method, an accessor, a class.
@@ -236,17 +495,20 @@ fn has_a_this_of_its_own(node: P<Node>) -> bool {
     )
 }
 
-/// Whether `node` holds a `this` other than as the object of an assignment's target (`this.a = …`). Functions with a `this` of their own are entered too (they may
-/// be handed the constructor's `this` by a name), unless `outside_functions`: a property initializer's function does not run at construction, so only what is
-/// outside every function counts, an arrow included.
-fn uses_this(node: P<Node>, outside_functions: bool) -> bool {
+/// Whether `node` is the callee of a call (`super(…)`).
+fn is_callee_of_call(node: P<Node>) -> bool {
+    node.parent().is_some_and(|parent| {
+        parent.kind() == Kind::CallExpression && expression_of(parent) == Some(node)
+    })
+}
+
+/// Whether a `this` is anywhere under `node`, with no exception: a condition is read as it stands.
+fn mentions_this(node: P<Node>) -> bool {
     let mut pending = vec![node];
     while let Some(node) = pending.pop() {
-        if outside_functions && (has_a_this_of_its_own(node) || node.kind() == Kind::ArrowFunction)
+        if node.kind() == Kind::ThisKeyword
+            || (node.kind() == Kind::SuperKeyword && !is_callee_of_call(node))
         {
-            continue;
-        }
-        if node.kind() == Kind::ThisKeyword && !is_target_object(node) {
             return true;
         }
         node.for_each_child(&mut |child| {
@@ -255,20 +517,6 @@ fn uses_this(node: P<Node>, outside_functions: bool) -> bool {
         });
     }
     false
-}
-
-/// `this` in `this.a = …`: the object of the access that is the left side of a plain assignment.
-fn is_target_object(this: P<Node>) -> bool {
-    let Some(access) = this.parent() else {
-        return false;
-    };
-    access.kind() == Kind::PropertyAccessExpression
-        && expression_of(access) == Some(this)
-        && access.parent().is_some_and(|parent| {
-            Binary::cast(parent).is_some_and(|binary| {
-                binary.operator() == Kind::EqualsToken && binary.left() == access
-            })
-        })
 }
 
 /// Whether a `return` is under `statement`, outside nested functions.

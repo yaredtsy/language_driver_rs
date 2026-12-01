@@ -19,6 +19,8 @@ main | W | construct W init W.constructor
 main
   emit
     real
+    W.write
+      first
   W
     B
     B.setup
@@ -29,6 +31,8 @@ B.setup @bd8ce230 | emit | call emit @92c78f9d
 W.constructor @29c21a05 | super | construct B no init
 W.constructor @29c21a05 | super.setup | call B.setup @bd8ce230
 W.constructor @29c21a05 | real | pass real
+W.write | first | call first
+emit @505ba47a | w.write | call W.write
 emit @505ba47a | w.write | call real
 emit @505ba47a | w.write | unresolved function_typed_value
 emit @92c78f9d | w.write | unresolved function_typed_value

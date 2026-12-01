@@ -330,7 +330,6 @@ impl Reader<'_, '_> {
             around: self.around(),
             this_uses: self.this_uses(),
             arrow: self.def.kind() == Kind::ArrowFunction,
-            constructor: self.def.kind() == Kind::Constructor,
         }
     }
 

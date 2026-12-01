@@ -62,8 +62,6 @@ pub(crate) struct Flow {
     /// The def's own node is an `ArrowFunction` (`08-tc4` §10, step 4d): a property `reset: () => {}` is a def whose node is the arrow. An arrow has no `this` of
     /// its own, so a call of it cannot write the object it is a member of.
     pub(crate) arrow: bool,
-    /// The def is a class constructor (TC5 step 4c): a `this.<field>` read in it may come before a write of the field that the same constructor makes later.
-    pub(crate) constructor: bool,
 }
 
 impl Flow {
@@ -314,7 +312,7 @@ pub(crate) struct FieldRead {
 pub(crate) struct FieldFunctions {
     /// What the field holds once every constructor of the chain has run: the initializer, or what the last certain write gave and the maybe writes after it.
     pub(crate) last: Box<[DefId]>,
-    /// The initializer and the functions of every write: what the field can hold at any point of a construction.
+    /// Every function the field can hold at any point of a construction, a method it replaced included: read by `walk::gives` alone.
     pub(crate) all: Box<[DefId]>,
 }
 

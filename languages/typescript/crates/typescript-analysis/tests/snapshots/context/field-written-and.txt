@@ -10,12 +10,14 @@ main | W | construct W init W.constructor
 -- on
 main
   emit
+    real
     W.write
       first
   W
 edges:
 W.write | first | call first
 emit @505ba47a | w.write | call W.write
+emit @505ba47a | w.write | call real
 emit @505ba47a | w.write | unresolved function_typed_value
 main | emit | call emit @505ba47a
 main | W | construct W init W.constructor

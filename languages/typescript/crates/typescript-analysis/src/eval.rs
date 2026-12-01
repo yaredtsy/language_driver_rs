@@ -612,31 +612,21 @@ pub(crate) fn or_static_class(world: &dyn World, value: Value, class: Option<Def
     }
 }
 
+/// What a class field holds (`World::field_functions`): what its constructors left in it, open. Unknown when the class has no such field or it holds nothing the
+/// layer knows (a certain write of what it cannot follow).
+fn field_value(world: &dyn World, class: DefId, name: &str) -> Value {
+    match world.field_functions(class, name) {
+        Some(held) if !held.last.is_empty() => {
+            Value::of(held.last.iter().map(|def| One::Fn(*def)), true)
+        }
+        _ => Value::unknown(),
+    }
+}
+
 /// The member `name` of `value` (`08-tc4` §4): the join over its members of what each has there. An object with the name, its value; a complete one without
 /// it, `undefined`; one that is not complete, unknown; `undefined`, `undefined` (reading through nothing calls nothing); any other member, unknown. A value
 /// with no member (data: a string has methods) is unknown, and an open value is open.
 pub(crate) fn member(world: &dyn World, value: &Value, name: &str) -> Value {
-    member_in(world, value, name, false)
-}
-
-/// What a class field holds (`World::field_functions`), open: `all` of it when `all`, else `last`. Unknown when the class has no such field or it holds nothing the
-/// layer knows (a certain write of what it cannot follow).
-fn field_value(world: &dyn World, class: DefId, name: &str, all: bool) -> Value {
-    match world.field_functions(class, name) {
-        Some(held) => {
-            let set = if all { &held.all } else { &held.last };
-            if set.is_empty() {
-                Value::unknown()
-            } else {
-                Value::of(set.iter().map(|def| One::Fn(*def)), true)
-            }
-        }
-        None => Value::unknown(),
-    }
-}
-
-/// `member`, where the field of an instance holds `all` its functions when `all`, else `last` (a read in a constructor, which may come before the write).
-fn member_in(world: &dyn World, value: &Value, name: &str, all: bool) -> Value {
     let mut found: Option<Value> = None;
     for one in value.known() {
         let got = match one {
@@ -657,7 +647,7 @@ fn member_in(world: &dyn World, value: &Value, name: &str, all: bool) -> Value {
             One::Instance(class) => match world.member(*class, name) {
                 MemberOf::Def(def) => Value::of([One::Fn(def)], false),
                 // a field's function is what the constructors left in it, and open: other code may write it (D75)
-                MemberOf::Field(_) => field_value(world, *class, name, all),
+                MemberOf::Field(_) => field_value(world, *class, name),
                 _ => Value::unknown(),
             },
             // a static member of a class is TC5's
@@ -683,20 +673,18 @@ fn member_in(world: &dyn World, value: &Value, name: &str, all: bool) -> Value {
 
 /// `x.k` that names the initializer of a class field (TC5 step 4c, `09-tc5` §9 "The table"). With the object's value closed and all instances, what each
 /// instance's field holds (`member`); else what the declaring class's field holds, open, with what `member` gives of the instances and objects the value does hold.
-/// A read of `this` in a constructor may come before a write the constructor makes later, so the field holds `all` its functions there.
 fn field_read(world: &dyn World, env: &Env, read: &FieldRead, below: u32, vars: Vars) -> Value {
     let object = eval_below(world, env, &read.object, below, vars);
-    let all = env.flow.constructor && matches!(read.object, Expr::This(d) if d == env.def);
     let instances = !object.known().is_empty()
         && object
             .known()
             .iter()
             .all(|one| matches!(one, One::Instance(_)));
     if !object.is_open() && instances {
-        return member_in(world, &object, &read.name, all);
+        return member(world, &object, &read.name);
     }
-    let held = field_value(world, read.class, &read.name, all);
-    let known = member_in(world, &object, &read.name, all);
+    let held = field_value(world, read.class, &read.name);
+    let known = member(world, &object, &read.name);
     join(world, &held, &known)
 }
 
@@ -1242,7 +1230,6 @@ mod tests {
                 around: None,
                 this_uses: None,
                 arrow: false,
-                constructor: false,
             }),
             d(9),
             KeyData {
@@ -1296,7 +1283,6 @@ mod tests {
             around: None,
             this_uses: None,
             arrow: false,
-            constructor: false,
         })
     }
 
@@ -1884,7 +1870,6 @@ mod tests {
             around,
             this_uses: None,
             arrow: false,
-            constructor: false,
         })
     }
 
@@ -2674,7 +2659,6 @@ mod tests {
                 around: Some(d(8)),
                 this_uses: None,
                 arrow: false,
-                constructor: false,
             }),
             d(9),
             KeyData {
