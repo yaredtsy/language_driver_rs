@@ -331,6 +331,12 @@ in `instance-not-subclass`) gives **unknown**, not a closed empty value (data): 
 - What moves: `instance-this-in-constructor`, `-this-in-arrow-def`, `-parameter-property`; table snapshots where a parameter written as
   `this.x = …` was open.
 
+**4b, corrected at the build (2026-12-01, the coder's stop).** A constructor that only calls `super(…)` has its `this` relevant (it hands
+`this` on, as a parameter handed to a call is relevant, TC2's rule, without looking into the callee), so its key holds the class being
+built: the pinned digest of `Pair.constructor` in `calls/keyed.rs`'s `relevance_and_the_bind_record_on_keys` moves (it no longer shares
+`second`'s key), and `class-as-value-named-by-type`'s `Sub.constructor` gets a digest (the same edges). Kept: a base constructor that
+calls an overridden method needs it (`instance-this-in-constructor`). Relevance that looks into the base constructor is not built.
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
