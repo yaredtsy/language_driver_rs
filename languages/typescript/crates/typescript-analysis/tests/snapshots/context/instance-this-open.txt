@@ -1,0 +1,27 @@
+== main
+-- off
+main
+  K.later
+    K.flush
+      one
+  K2
+edges:
+K.flush | one | call one
+K.later | this.flush | call K.flush
+main | (flag ? new K2() : k).later | call K.later
+main | K2 | construct K2 no init
+-- on
+main
+  K.later
+    K.flush
+      one
+    K2.flush
+      two
+  K2
+edges:
+K.flush | one | call one
+K.later @61f1a211 | this.flush | call K.flush
+K.later @61f1a211 | this.flush | call K2.flush
+K2.flush | two | call two
+main | (flag ? new K2() : k).later | call K.later @61f1a211
+main | K2 | construct K2 no init

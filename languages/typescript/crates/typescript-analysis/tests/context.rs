@@ -667,7 +667,7 @@ fn the_counters_of_the_instance_rows() {
         "instance_dispatch_replaced",
     ];
     // (row, entry, the count of each key with the layer on); `None` is a counter that is not said at all
-    let cases: [(&str, &str, [Option<u64>; 3]); 17] = [
+    let cases: [(&str, &str, [Option<u64>; 3]); 19] = [
         ("instance-interface", "main", [None, None, None]),
         ("instance-interface", "emit", [None, None, None]),
         ("instance-base-class", "main", [None, None, Some(1)]),
@@ -694,6 +694,9 @@ fn the_counters_of_the_instance_rows() {
         ("instance-this-static-receiver", "main", [None, None, None]),
         ("instance-this-not-relevant", "main", [None, None, None]),
         ("instance-literal-this", "main", [None, None, None]),
+        // each target's own `this`, and a `this` that is open
+        ("instance-this-per-target", "main", [None, None, Some(1)]),
+        ("instance-this-open", "main", [Some(1), None, None]),
     ];
     for (id, entry, want) in cases {
         let row = context_rows()

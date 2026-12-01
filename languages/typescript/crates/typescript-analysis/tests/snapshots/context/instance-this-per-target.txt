@@ -1,0 +1,33 @@
+== main
+-- off
+main
+  emit
+    Base.write
+  A
+  B
+edges:
+emit | w.write | call Base.write
+main | emit | call emit
+main | A | construct A no init
+main | B | construct B no init
+-- on
+main
+  emit
+    A.write
+      A.helper
+        a
+    B.write
+      B.helper
+        b
+  A
+  B
+edges:
+A.helper | a | call a
+A.write @90c0f957 | this.helper | call A.helper
+B.helper | b | call b
+B.write @bd8ce230 | this.helper | call B.helper
+emit @030d707e | w.write | call A.write @90c0f957
+emit @030d707e | w.write | call B.write @bd8ce230
+main | emit | call emit @030d707e
+main | A | construct A no init
+main | B | construct B no init
