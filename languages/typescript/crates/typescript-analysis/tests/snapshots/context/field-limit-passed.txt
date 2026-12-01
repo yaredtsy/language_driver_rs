@@ -1,0 +1,31 @@
+== main
+-- off
+main
+  run
+  W.write [Passed]
+    first
+  W
+    real [Passed]
+edges:
+W.constructor | real | pass real
+W.write | first | call first
+main | run | call run
+main | new W().write | pass W.write
+main | W | construct W init W.constructor
+run | f | unresolved function_typed_value
+-- on
+main
+  run
+    real
+  W.write [Passed]
+    first
+  W
+    real [Passed]
+edges:
+W.constructor | real | pass real
+W.write | first | call first
+main | run | call run @9abf1d03
+main | new W().write | pass W.write
+main | W | construct W init W.constructor
+run @9abf1d03 | f | call real
+run @9abf1d03 | f | unresolved function_typed_value

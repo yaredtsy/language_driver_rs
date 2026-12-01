@@ -1,0 +1,25 @@
+== main
+-- off
+main
+  E
+    emit
+edges:
+W.constructor | emit | call emit
+emit | w.write | unresolved function_typed_value
+main | E | construct E init W.constructor
+-- on
+main
+  E
+    emit
+      W.write
+        first
+      E.write
+        real
+edges:
+E.write | real | call real
+W.constructor @0c0f2fe0 | emit | call emit @dac1e685
+W.write | first | call first
+emit @dac1e685 | w.write | call E.write
+emit @dac1e685 | w.write | call W.write
+emit @dac1e685 | w.write | unresolved function_typed_value
+main | E | construct E init W.constructor @0c0f2fe0

@@ -1,0 +1,25 @@
+== main
+-- off
+main
+  W
+    real [Passed]
+    W.write
+      first
+edges:
+W.constructor | real | pass real
+W.constructor | this.write | call W.write
+W.write | first | call first
+main | W | construct W init W.constructor
+-- on
+main
+  W
+    real [Passed]
+    real
+    W.write
+      first
+edges:
+W.constructor @29c21a05 | real | pass real
+W.constructor @29c21a05 | this.write | call W.write
+W.constructor @29c21a05 | this.write | call real
+W.write | first | call first
+main | W | construct W init W.constructor @29c21a05

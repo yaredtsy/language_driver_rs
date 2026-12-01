@@ -1,0 +1,30 @@
+== main
+-- off
+main
+  emit
+  W
+    W.use
+      emit
+edges:
+W.constructor | (real as (n?: number) => void).bind | external typescript:lib CallableFunction.bind
+W.constructor | this.use | call W.use
+W.use | emit | call emit
+emit | w.write | unresolved function_typed_value
+main | emit | call emit
+main | W | construct W init W.constructor
+-- on
+main
+  emit
+    real
+  W
+    W.use
+      emit
+        real
+edges:
+W.constructor @29c21a05 | (real as (n?: number) => void).bind | external typescript:lib CallableFunction.bind
+W.constructor @29c21a05 | this.use | call W.use @29c21a05
+W.use @29c21a05 | emit | call emit @505ba47a
+emit @505ba47a | w.write | call real
+emit @505ba47a | w.write | unresolved function_typed_value
+main | emit | call emit @505ba47a
+main | W | construct W init W.constructor @29c21a05

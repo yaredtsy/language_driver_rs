@@ -1,0 +1,27 @@
+== main
+-- off
+main
+  go
+    W.write
+      first
+  second [Passed]
+edges:
+W.write | first | call first
+go | w.write | call W.write
+main | go | call go
+main | second | pass second
+-- on
+main
+  go
+    real
+    second
+    W.write
+      first
+  second [Passed]
+edges:
+W.write | first | call first
+go @93c11306 | w.write | call W.write
+go @93c11306 | w.write | call real
+go @93c11306 | w.write | call second
+main | go | call go @93c11306
+main | second | pass second

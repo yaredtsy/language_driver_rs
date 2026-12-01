@@ -1,0 +1,27 @@
+== main
+-- off
+main
+  go
+    W.write
+      first
+  W
+    make
+edges:
+W.constructor | make | call make
+W.write | first | call first
+go | w.write | call W.write
+main | go | call go
+main | W | construct W init W.constructor
+-- on
+main
+  go
+    W.write
+      first
+  W
+    make
+edges:
+W.constructor | make | call make
+W.write | first | call first
+go @505ba47a | w.write | call W.write
+main | go | call go @505ba47a
+main | W | construct W init W.constructor
