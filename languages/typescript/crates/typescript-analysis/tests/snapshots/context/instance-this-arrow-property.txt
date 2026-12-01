@@ -1,0 +1,23 @@
+== main
+-- off
+main
+  K.handler
+    K.flush
+      one
+  K2
+edges:
+K.flush | one | call one
+K.handler | this.flush | call K.flush
+main | new K2().handler | call K.handler
+main | K2 | construct K2 no init
+-- on
+main
+  K.handler
+    K.flush
+      one
+  K2
+edges:
+K.flush | one | call one
+K.handler | this.flush | call K.flush
+main | new K2().handler | call K.handler
+main | K2 | construct K2 no init
