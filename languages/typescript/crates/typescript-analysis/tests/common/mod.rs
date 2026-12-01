@@ -4,9 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
+use typescript_analysis::testing::Walked;
 use typescript_analysis::{
     Cancel, EdgeTo, Entry, Graph, MarkerStyle, Options, Placement, Project, RenderOptions, Session,
-    Site, StableDef, breakdown, render, to_text,
+    StableDef, breakdown, render, to_text,
 };
 
 pub(crate) mod context;
@@ -206,19 +207,18 @@ pub(crate) fn call_graph(
     ))
 }
 
-/// `typescript_analysis::testing::call_graph_and_emptied`: the graph, put through the same `checked` as `call_graph`, and the sites the layer emptied in
-/// it (the list `never_fewer_edges` allows).
-pub(crate) fn call_graph_and_emptied(
+/// `typescript_analysis::testing::call_graph_and_walk`: the graph, put through the same `checked` as `call_graph`, and what its walk knew: the sites the
+/// layer emptied and the sites it replaced (the lists `never_fewer_edges` allows).
+pub(crate) fn call_graph_and_walk(
     project: &Project,
     file: &str,
     entry: &Entry<'_>,
     options: &Options,
     cancel: &Cancel,
-) -> Option<(Graph, Vec<(StableDef, Site)>)> {
-    let (graph, emptied) = typescript_analysis::testing::call_graph_and_emptied(
-        project, file, entry, options, cancel,
-    )?;
-    Some((checked(Some(graph))?, emptied))
+) -> Option<(Graph, Walked)> {
+    let (graph, walked) =
+        typescript_analysis::testing::call_graph_and_walk(project, file, entry, options, cancel)?;
+    Some((checked(Some(graph))?, walked))
 }
 
 /// A graph, as it came (`Session::graph` too), after the check of `call_graph` above.

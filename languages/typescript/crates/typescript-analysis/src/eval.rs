@@ -61,7 +61,6 @@ pub(crate) trait World {
     /// What `name` is on an instance of the project class `class` (TC5, `09-tc5` §9 row 4).
     fn member(&self, class: DefId, name: &str) -> MemberOf;
     /// `class`, then each project base class in order (TC5, `09-tc5` §9 row 4).
-    #[expect(dead_code, reason = "read by TC5 step 3")]
     fn bases(&self, class: DefId) -> Arc<[DefId]>;
 }
 

@@ -46,7 +46,6 @@ pub(super) struct Flows {
     /// What the program says of each variable's object (`trust::trust_of_component`): trusted or not, and the methods called on it. Kept the same way as `relevance`: a fact of the code.
     trust: RefCell<HashMap<VarId, Trust>>,
     /// A class and its project base classes (`Sem::bases`): a fact of the code.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 3"))]
     pub(super) bases: RefCell<HashMap<DefId, Arc<[DefId]>>>,
     /// What a member name is on an instance of a class (`Sem::member_of_class`): a fact of the code.
     pub(super) members: RefCell<HashMap<(DefId, Box<str>), MemberOf>>,

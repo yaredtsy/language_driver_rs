@@ -27,6 +27,8 @@ use crate::needs::{Reads, needs_of_component};
 use crate::nested::{CaptureList, Nested, ObjectData};
 use crate::relevance::relevant;
 use crate::sem::{Func, FunctionOrigin, Handed, Sem, UNHANDLED_KEY, Uncovered, counted};
+#[cfg(feature = "__testing")]
+use crate::testing::Replaced;
 use crate::trust::{
     MEMBER_CALL_ON_TRUSTED, MODULE_OBJECT_SHARED, THIS_WRITTEN_OUTSIDE_CLASS, Trust, body_counts,
     trust_of_component,
@@ -119,6 +121,9 @@ pub(crate) struct TypeScript<'p> {
     /// The sites a walk of this request left with no edge because the callee holds only `undefined` (`walk::resolve_from_env`), for the tests' "never
     /// fewer edges" (`08-tc4` §0, step 0b).
     emptied: RefCell<Vec<(Func<'p>, Site)>>,
+    /// The sites a walk of this request replaced the engine's answer at (`walk::replaced`, TC5 step 3): the def, the site, the engine's defs, and the defs
+    /// that stand for them; for the tests' "never fewer edges".
+    replaced: RefCell<Vec<ReplacedSite<'p>>>,
     /// Every key of this request (`key.rs`); `digest` reads it, and the walk interns into it (`intern_key`).
     keys: RefCell<Keys>,
     /// Every list of captured variables of this request (`nested.rs`): a `One::Closure` is a number into it.
@@ -136,6 +141,9 @@ pub(crate) struct TypeScript<'p> {
     measure: RefCell<keyed::Measure>,
 }
 
+/// A site a walk replaced the engine's answer at: the def, the site, the engine's defs, and the defs that stand for them (`TypeScript::note_replaced`).
+type ReplacedSite<'p> = (Func<'p>, Site, Vec<Func<'p>>, Vec<Func<'p>>);
+
 impl<'p> TypeScript<'p> {
     pub(crate) fn new(sem: &'p Sem, style: MarkerStyle<'p>) -> Self {
         TypeScript {
@@ -147,6 +155,7 @@ impl<'p> TypeScript<'p> {
             handed: RefCell::new(HashMap::new()),
             demoted: RefCell::new(HashSet::new()),
             emptied: RefCell::new(Vec::new()),
+            replaced: RefCell::new(Vec::new()),
             keys: RefCell::new(Keys::new()),
             nested: RefCell::new(Nested::new()),
             modules: RefCell::new(HashMap::new()),
@@ -302,8 +311,22 @@ impl<'p> TypeScript<'p> {
         self.emptied.borrow_mut().push((f, site));
     }
 
+    /// Remember that the walk of `f` replaced the engine's defs `engine` at `site` by `by` (`walk::replaced`).
+    pub(crate) fn note_replaced(
+        &self,
+        f: Func<'p>,
+        site: Site,
+        engine: &[Func<'p>],
+        by: &[Func<'p>],
+    ) {
+        self.replaced
+            .borrow_mut()
+            .push((f, site, engine.to_vec(), by.to_vec()));
+    }
+
     /// The sites `note_emptied` was told, each def as the id the graph's edges carry, sorted and without repeats (one def walked in two contexts can empty
     /// the same site twice).
+    #[cfg(feature = "__testing")]
     pub(crate) fn emptied_sites(&self) -> Vec<(StableDef, Site)> {
         let mut sites: Vec<(StableDef, Site)> = self
             .emptied
@@ -312,6 +335,35 @@ impl<'p> TypeScript<'p> {
             .map(|(f, site)| (self.sem.describe(*f, self.style).id, *site))
             .collect();
         sites.sort();
+        sites.dedup();
+        sites
+    }
+
+    /// The sites `note_replaced` was told, each def as the id the graph's edges carry, each list sorted, the whole sorted and without repeats (one def walked
+    /// in two contexts replaces the same site twice).
+    #[cfg(feature = "__testing")]
+    pub(crate) fn replaced_sites(&self) -> Vec<Replaced> {
+        let id = |func: &Func<'p>| self.sem.describe(*func, self.style).id;
+        let ids = |funcs: &[Func<'p>]| {
+            let mut ids: Vec<StableDef> = funcs.iter().map(id).collect();
+            ids.sort();
+            ids.dedup();
+            ids
+        };
+        let mut sites: Vec<Replaced> = self
+            .replaced
+            .borrow()
+            .iter()
+            .map(|(f, site, engine, by)| Replaced {
+                func: id(f),
+                site: *site,
+                engine: ids(engine),
+                by: ids(by),
+            })
+            .collect();
+        sites.sort_by(|a, b| {
+            (&a.func, a.site, &a.engine, &a.by).cmp(&(&b.func, b.site, &b.engine, &b.by))
+        });
         sites.dedup();
         sites
     }
@@ -528,18 +580,36 @@ pub(crate) fn graph_within(
     budget: &Budget,
     cancel: &Cancel,
 ) -> Option<Graph> {
-    graph_and_emptied(project, file, entry, opts, budget, cancel).map(|(graph, _)| graph)
+    graph_solved(project, file, entry, opts, budget, cancel).map(|(graph, _)| graph)
 }
 
-/// `graph_within`, and the sites the walk emptied (`TypeScript::emptied_sites`), for `typescript_analysis::testing`.
-pub(crate) fn graph_and_emptied(
+/// `graph_within`, and what the walk knew that the graph does not say (`TypeScript::emptied_sites`, `replaced_sites`), for `typescript_analysis::testing`.
+#[cfg(feature = "__testing")]
+pub(crate) fn graph_and_walk(
     project: &Project,
     file: &str,
     entry: &Entry<'_>,
     opts: &Options,
     budget: &Budget,
     cancel: &Cancel,
-) -> Option<(Graph, Vec<(StableDef, Site)>)> {
+) -> Option<(Graph, crate::testing::Walked)> {
+    let (graph, solver) = graph_solved(project, file, entry, opts, budget, cancel)?;
+    let walked = crate::testing::Walked {
+        emptied: solver.lang().emptied_sites(),
+        replaced: solver.lang().replaced_sites(),
+    };
+    Some((graph, walked))
+}
+
+/// The graph under `entry`, and the solver that made it (its language holds what the walk noted).
+fn graph_solved<'p>(
+    project: &'p Project,
+    file: &str,
+    entry: &Entry<'_>,
+    opts: &Options,
+    budget: &Budget,
+    cancel: &Cancel,
+) -> Option<(Graph, Solver<TypeScript<'p>>)> {
     let sem = &project.sem;
     let func = match *entry {
         Entry::Def {
@@ -560,7 +630,7 @@ pub(crate) fn graph_and_emptied(
     });
     solver.lang().note_body_n(UNHANDLED_KEY, unhandled);
     finish(&mut graph, solver.lang());
-    Some((graph, solver.lang().emptied_sites()))
+    Some((graph, solver))
 }
 
 /// Where a request for `func` starts. A class is a construction, as at a `new C()` site (D25): its tree is its constructor's calls, not the class def's body,

@@ -22,18 +22,14 @@ main
   read_json
     JsonWriter
     emit
-      Writer.write
       JsonWriter.write
   read_csv
     CsvWriter
     emit
-      Writer.write
       CsvWriter.write
 edges:
 emit @0382dcfc | w.write | call CsvWriter.write
-emit @0382dcfc | w.write | call Writer.write
 emit @f1b932f8 | w.write | call JsonWriter.write
-emit @f1b932f8 | w.write | call Writer.write
 main | read_json | call read_json
 main | read_csv | call read_csv
 read_csv | CsvWriter | construct CsvWriter no init

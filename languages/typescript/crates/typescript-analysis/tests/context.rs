@@ -10,9 +10,10 @@ use analyzer_testkit::expect_file;
 use analyzer_testkit::graph::check_invariants;
 use common::context::{a_context_is_a_function_of_its_key, never_fewer_edges};
 use common::{
-    Row, STYLE, call_graph, call_graph_and_emptied, edges_as_text, render_graph, rows,
-    split_policy, tests_dir,
+    Row, STYLE, call_graph, call_graph_and_walk, edges_as_text, render_graph, rows, split_policy,
+    tests_dir,
 };
+use typescript_analysis::testing::Walked;
 use typescript_analysis::{
     Cancel, Cut, EdgeTo, Entry, Graph, Limits, Options, Precision, Project, Site, StableDef, Status,
 };
@@ -121,23 +122,29 @@ fn precise() -> Options {
     options
 }
 
-/// The graphs of one entry of a row, the layer off and on, and the sites the layer emptied in the "on" graph.
-fn graphs_of(project: &Project, row: &Row, entry: &str) -> (Graph, Graph, Vec<(StableDef, Site)>) {
+/// What a walk knew, with only these emptied sites (`Walked` is non_exhaustive: outside its crate it is made by `Default` and then assigned).
+fn walked_with(emptied: Vec<(StableDef, Site)>) -> Walked {
+    let mut walked = Walked::default();
+    walked.emptied = emptied;
+    walked
+}
+
+/// The graphs of one entry of a row, the layer off and on, and what the walk of the "on" graph knew (the sites it emptied and replaced).
+fn graphs_of(project: &Project, row: &Row, entry: &str) -> (Graph, Graph, Walked) {
     let file = &row.words[1];
     let entry = Entry::Def {
         qualname: entry,
         occurrence: 0,
     };
     let make = |options: &Options| {
-        let (graph, emptied) =
-            call_graph_and_emptied(project, file, &entry, options, &Cancel::new())
-                .unwrap_or_else(|| panic!("row `{}`: no def `{entry:?}` in {file}", row.id));
+        let (graph, walked) = call_graph_and_walk(project, file, &entry, options, &Cancel::new())
+            .unwrap_or_else(|| panic!("row `{}`: no def `{entry:?}` in {file}", row.id));
         check_invariants(&graph);
-        (graph, emptied)
+        (graph, walked)
     };
     let (off, _) = make(&Options::new(STYLE));
-    let (on, emptied) = make(&precise());
-    (off, on, emptied)
+    let (on, walked) = make(&precise());
+    (off, on, walked)
 }
 
 fn open_row(row: &Row) -> (PathBuf, Project) {
@@ -238,8 +245,8 @@ fn the_properties_hold_on_every_context_row() {
         let (_, project) = open_row(&row);
         let (mut offs, mut ons) = (Vec::new(), Vec::new());
         for entry in &row.words[2..] {
-            let (off, on, emptied) = graphs_of(&project, &row, entry);
-            for problem in never_fewer_edges(&off, &on, &emptied) {
+            let (off, on, walked) = graphs_of(&project, &row, entry);
+            for problem in never_fewer_edges(&off, &on, &walked) {
                 found.push(format!("row `{}` `{entry}`: {problem}", row.id));
             }
             offs.push(off);
@@ -302,16 +309,16 @@ fn each_property_finds_what_it_is_for() {
     h.edges.remove(call);
 
     // never_fewer_edges
-    assert!(never_fewer_edges(&g, &g, &[]).is_empty());
-    assert!(!never_fewer_edges(&g, &h, &[]).is_empty());
+    assert!(never_fewer_edges(&g, &g, &walked_with(vec![])).is_empty());
+    assert!(!never_fewer_edges(&g, &h, &walked_with(vec![])).is_empty());
     // an unresolved answer replaced by a function
     let mut k = g.clone();
     k.edges[open].to = g.edges[pass].to.clone();
-    assert!(never_fewer_edges(&g, &k, &[]).is_empty());
+    assert!(never_fewer_edges(&g, &k, &walked_with(vec![])).is_empty());
     // another function at the same site: the site still has an edge, so only check (a) can see it
     let mut m = g.clone();
     m.edges[call].to = g.edges[pass].to.clone();
-    let found = never_fewer_edges(&g, &m, &[]);
+    let found = never_fewer_edges(&g, &m, &walked_with(vec![]));
     assert!(
         found
             .iter()
@@ -328,11 +335,11 @@ fn each_property_finds_what_it_is_for() {
     let call_site = (g.edges[call].from.func.clone(), g.edges[call].site);
     let mut lost = g.clone();
     lost.edges.remove(open);
-    assert!(never_fewer_edges(&g, &lost, &[each_site]).is_empty());
-    let found = never_fewer_edges(&g, &lost, &[]);
+    assert!(never_fewer_edges(&g, &lost, &walked_with(vec![each_site])).is_empty());
+    let found = never_fewer_edges(&g, &lost, &walked_with(vec![]));
     assert!(found.iter().any(|p| p.contains("has no edge")), "{found:?}");
     // another site is listed: the lost one is still reported, and so is the listed one, which had an answer
-    let found = never_fewer_edges(&g, &lost, std::slice::from_ref(&call_site));
+    let found = never_fewer_edges(&g, &lost, &walked_with(vec![call_site.clone()]));
     assert!(found.iter().any(|p| p.contains("has no edge")), "{found:?}");
     assert!(
         found
@@ -343,12 +350,49 @@ fn each_property_finds_what_it_is_for() {
     // a site that had an answer is reported even when it is listed
     let mut answered = g.clone();
     answered.edges.remove(call);
-    let found = never_fewer_edges(&g, &answered, &[call_site]);
+    let found = never_fewer_edges(&g, &answered, &walked_with(vec![call_site]));
     assert!(found.iter().any(|p| p.contains("has no edge")), "{found:?}");
     assert!(
         found.iter().any(|p| p.contains("has an answer")),
         "{found:?}"
     );
+
+    // the allowance of a replaced site names the engine's defs: `default` calls `X` and `Y` at one site, `precise` only `Z`, and the record says `X` was
+    // replaced by `Z`. The lost edge to `X` is allowed, the one to `Y` is not (a record is made by a real walk: `Replaced` is non_exhaustive, so the one
+    // of `instance-base-class` is taken and its fields are set)
+    let row = context_rows()
+        .into_iter()
+        .find(|row| row.id == "instance-base-class")
+        .expect("the row instance-base-class");
+    let (_, project) = open_row(&row);
+    let (_, _, real) = graphs_of(&project, &row, "main");
+    let mut record = real.replaced.first().expect("a replaced site").clone();
+    let template = g.edges[call].clone();
+    let edge_to = |def: &str| {
+        let mut edge = template.clone();
+        let EdgeTo::Context(id, _) = &mut edge.to else {
+            panic!("the call of lineA is to a context")
+        };
+        id.func = StableDef::Marked(def.to_owned());
+        edge
+    };
+    let def_of = |name: &str| StableDef::Marked(name.to_owned());
+    let graph_of =
+        |edges: Vec<_>| Graph::new(Vec::new(), Vec::new(), Vec::new(), edges, g.stats.clone());
+    record.func = template.from.func.clone();
+    record.site = template.site;
+    record.engine = vec![def_of("X")];
+    record.by = vec![def_of("Z")];
+    let mut replaced = Walked::default();
+    replaced.replaced = vec![record];
+    let default = graph_of(vec![edge_to("X"), edge_to("Y")]);
+    let precise = graph_of(vec![edge_to("Z")]);
+    let found: Vec<String> = never_fewer_edges(&default, &precise, &replaced)
+        .into_iter()
+        .filter(|problem| problem.contains("is not in the graph with the layer on"))
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("\"Y\""), "{found:?}");
 
     // a_context_is_a_function_of_its_key
     assert!(a_context_is_a_function_of_its_key(&[&g, &g]).is_empty());
@@ -406,7 +450,8 @@ fn the_layer_lists_the_site_it_emptied() {
     // the positive case: a member that a complete object lacks
     let row = row_of("props-optional-not-passed");
     let (_, project) = open_row(&row);
-    let (off, on, emptied) = graphs_of(&project, &row, "main");
+    let (off, on, walked) = graphs_of(&project, &row, "main");
+    let emptied = &walked.emptied;
     let dialog = on
         .defs
         .iter()
@@ -457,7 +502,8 @@ fn the_layer_lists_the_site_it_emptied() {
 
     let row = row_of("callback-not-passed");
     let (_, project) = open_row(&row);
-    let (off, on, emptied) = graphs_of(&project, &row, "main");
+    let (off, on, walked) = graphs_of(&project, &row, "main");
+    let emptied = &walked.emptied;
     let def_of_run = |graph: &Graph| {
         graph
             .defs
@@ -476,13 +522,13 @@ fn the_layer_lists_the_site_it_emptied() {
     // since TC4 step 8-2c (D72) a call that passes nothing has the open key: the engine's answer stands, so `main` empties nothing
     assert!(emptied.is_empty(), "{emptied:?}");
     // the open key: the engine's answer stands, nothing is emptied
-    let (_, _, emptied) = graphs_of(&project, &row, "run");
-    assert!(emptied.is_empty(), "{emptied:?}");
+    let (_, _, walked) = graphs_of(&project, &row, "run");
+    assert!(walked.emptied.is_empty(), "{:?}", walked.emptied);
     // the layer finds the functions: nothing is emptied
     let row = row_of("callback-either");
     let (_, project) = open_row(&row);
-    let (_, _, emptied) = graphs_of(&project, &row, "pick");
-    assert!(emptied.is_empty(), "{emptied:?}");
+    let (_, _, walked) = graphs_of(&project, &row, "pick");
+    assert!(walked.emptied.is_empty(), "{:?}", walked.emptied);
 }
 
 /// The counters follow the edges (`06-tc2` §10, step 5a): a `function_typed_value` is counted only for an edge that is drawn, and the one site whose
@@ -609,23 +655,35 @@ fn the_counters_of_the_member_rows() {
     }
 }
 
-/// The counters of TC5 step 2 (`policy.md`, the `instance-*` rows marked step 2), with the layer on and off: `variable_added_to_engine` once per context that draws
-/// an instance's method beside the engine's answer, `instance_member_external` once per site whose instance has a library's member.
+/// The counters of TC5 steps 2 and 3 (`policy.md`, the `instance-*` rows), with the layer on and off: `variable_added_to_engine` once per context that draws
+/// an instance's method beside the engine's answer, `instance_member_external` once per site whose instance has a library's member, and
+/// `instance_dispatch_replaced` once per context that replaces the engine's method by the override the receiver's instances give (it returns before the
+/// add-beside rule, so a replaced site says no `variable_added_to_engine`).
 #[test]
 fn the_counters_of_the_instance_rows() {
-    const KEYS: [&str; 2] = ["variable_added_to_engine", "instance_member_external"];
+    const KEYS: [&str; 3] = [
+        "variable_added_to_engine",
+        "instance_member_external",
+        "instance_dispatch_replaced",
+    ];
     // (row, entry, the count of each key with the layer on); `None` is a counter that is not said at all
-    let cases: [(&str, &str, [Option<u64>; 2]); 10] = [
-        ("instance-interface", "main", [None, None]),
-        ("instance-interface", "emit", [None, None]),
-        ("instance-base-class", "main", [Some(1), None]),
-        ("instance-not-subclass", "main", [Some(1), None]),
-        ("instance-two-callers", "main", [Some(2), None]),
-        ("instance-inherited", "main", [None, None]),
-        ("instance-external-base", "main", [None, Some(1)]),
-        ("instance-external-member-read", "main", [None, Some(1)]),
-        ("instance-signature-only", "main", [None, None]),
-        ("member-named-by-type-instance", "main", [None, None]),
+    let cases: [(&str, &str, [Option<u64>; 3]); 12] = [
+        ("instance-interface", "main", [None, None, None]),
+        ("instance-interface", "emit", [None, None, None]),
+        ("instance-base-class", "main", [None, None, Some(1)]),
+        ("instance-not-subclass", "main", [Some(1), None, None]),
+        ("instance-two-callers", "main", [None, None, Some(2)]),
+        ("instance-inherited", "main", [None, None, None]),
+        ("instance-external-base", "main", [None, Some(1), None]),
+        (
+            "instance-external-member-read",
+            "main",
+            [None, Some(1), None],
+        ),
+        ("instance-signature-only", "main", [None, None, None]),
+        ("member-named-by-type-instance", "main", [None, None, None]),
+        ("instance-replaced-subtree", "main", [None, None, Some(1)]),
+        ("instance-open-receiver", "main", [Some(1), None, None]),
     ];
     for (id, entry, want) in cases {
         let row = context_rows()
@@ -636,7 +694,7 @@ fn the_counters_of_the_instance_rows() {
         let (off, on, _) = graphs_of(&project, &row, entry);
         let said = |graph: &Graph| KEYS.map(|key| graph.stats.language.get(key).copied());
         assert_eq!(said(&on), want, "{id} {entry}");
-        assert_eq!(said(&off), [None; 2], "{id} {entry}: the layer is off");
+        assert_eq!(said(&off), [None; 3], "{id} {entry}: the layer is off");
     }
 }
 
@@ -783,16 +841,16 @@ fn the_cap_per_function_cuts_the_third_context_of_run() {
             qualname: "main",
             occurrence: 0,
         };
-        let (graph, emptied) =
-            call_graph_and_emptied(&project, &row.words[1], &entry, &options, &Cancel::new())
+        let (graph, walked) =
+            call_graph_and_walk(&project, &row.words[1], &entry, &options, &Cancel::new())
                 .expect("a def `main`");
         check_invariants(&graph);
-        (graph, emptied)
+        (graph, walked)
     };
     let graph_with = |precision: Precision, cap: Option<u32>| graph_and_list_with(precision, cap).0;
     let off = graph_with(Precision::Default, Some(64));
     let uncapped = graph_with(Precision::Precise, None);
-    let (capped, emptied) = graph_and_list_with(Precision::Precise, Some(2));
+    let (capped, walked) = graph_and_list_with(Precision::Precise, Some(2));
     let qname = |graph: &Graph, id: &typescript_analysis::ContextId| {
         graph.def(&id.func).unwrap().qname.clone()
     };
@@ -858,7 +916,7 @@ fn the_cap_per_function_cuts_the_third_context_of_run() {
     );
     assert_eq!(capped.stats.cuts.len(), 1, "{:?}", capped.stats.cuts);
 
-    assert!(never_fewer_edges(&off, &capped, &emptied).is_empty());
+    assert!(never_fewer_edges(&off, &capped, &walked).is_empty());
     assert!(a_context_is_a_function_of_its_key(&[&uncapped, &capped]).is_empty());
 
     // a cap of 3 is not reached

@@ -13,15 +13,11 @@ main | JsonWriter | construct JsonWriter no init
 -- on
 main
   emit
-    Writer.write
-      base
     JsonWriter.write
       json
   JsonWriter
 edges:
 JsonWriter.write | json | call json
-Writer.write | base | call base
 emit @f1b932f8 | w.write | call JsonWriter.write
-emit @f1b932f8 | w.write | call Writer.write
 main | emit | call emit @f1b932f8
 main | JsonWriter | construct JsonWriter no init

@@ -847,7 +847,6 @@ impl Sem {
 
     /// `class`, then each project base class in order (TC5, `09-tc5` §9 row 4): it stops at the first base that is not a project class (a library class, an
     /// unknown expression). Kept per program. A number of another program gives `class` alone.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by TC5 step 3"))]
     pub(crate) fn bases(&self, class: DefId, style: MarkerStyle<'_>) -> Arc<[DefId]> {
         if let Some(found) = self.flows.bases.borrow().get(&class) {
             return Arc::clone(found);

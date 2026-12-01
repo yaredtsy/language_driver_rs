@@ -44,6 +44,11 @@ pub(crate) const CALLEE_UNDEFINED: &str = "callee_undefined";
 /// `eval` counts each evaluation, this counts each site.
 pub(crate) const INSTANCE_MEMBER_EXTERNAL: &str = "instance_member_external";
 
+/// The key of the counter, in `Stats.language`, for a call `r.m()` whose engine answer the layer replaced: the engine names the method the static type of `r`
+/// declares, the value of `r` is complete and holds only instances, and their classes' own `m` is that method's override (TC5 step 3). The one place the layer
+/// removes an engine edge on purpose; `TypeScript::note_replaced` lists the site.
+pub(crate) const INSTANCE_DISPATCH_REPLACED: &str = "instance_dispatch_replaced";
+
 /// The key of the counter, in `Stats.language`, for a function the layer drew at the call of a value (`06-tc2` §10, step 5c) that the checker says does **not** fit
 /// the callee's type, where no type parameter is in scope. On a project that compiles it must be 0: one there is a bug of the layer (a wrong binding). The
 /// engine's answer for the site stays beside the edge, so a wrong edge never stands alone.
@@ -524,6 +529,9 @@ fn resolve_from_env<'p>(
     // a class is constructed by `new` and by a JSX tag, never by a call (TC4 step 7)
     let constructs = matches!(site.kind, FlowKind::New | FlowKind::Jsx);
     if !found.iter().any(is_open_entry) {
+        if let Some(spoken) = replaced(lang, env, f, site_index, found) {
+            return Some(spoken);
+        }
         if !lang.knows(Caps::LOCALS) || !holds_name(&site.callee) {
             return None;
         }
@@ -615,6 +623,92 @@ fn resolve_from_env<'p>(
         targets,
         open_drawn: open,
         emptied,
+    })
+}
+
+/// The one place the layer removes an engine edge on purpose (TC5 step 3, `09-tc5` §4): `emit(new JsonWriter())` with `emit(w: Writer)`, `Writer` a class. The
+/// engine says `Writer.write`, the declared type's method; JavaScript runs the method of the object's own class. `None` unless **all** hold:
+///
+/// - the layer knows `INSTANCES`, and every entry of `found` is a def that is not a class;
+/// - the site is `r.m()`, and `r` evaluates to a value that is complete, not empty, and holds only instances;
+/// - for each instance's class `C`, `m` on `C` is a def with a body (`World::member`) that is one of the engine's defs **or overrides one**: its class and
+///   the engine def's class are the `around` of their tables, and the engine's class is among the first's bases (`World::bases`: the class itself, then
+///   each project base class).
+///
+/// Then the targets are those defs, in the order of `member_order`. If they are the engine's own defs, nothing is said (today's rule runs). Otherwise the
+/// site is counted (`INSTANCE_DISPATCH_REPLACED`) and listed (`TypeScript::note_replaced`), so a test can allow exactly these lost edges. An open value, a
+/// signature, a library member and a receiver that is not a project instance all leave the engine's answer as it was.
+fn replaced<'p>(
+    lang: &TypeScript<'p>,
+    env: &Env,
+    f: Func<'p>,
+    site_index: usize,
+    found: &[Resolved<'p>],
+) -> Option<Spoken<'p>> {
+    if !lang.knows(Caps::INSTANCES) || found.is_empty() {
+        return None;
+    }
+    let receiver = env.flow.sites.get(site_index)?.receiver.as_ref()?;
+    let mut engine: Vec<Func<'p>> = Vec::new();
+    for resolved in found {
+        match resolved {
+            Resolved::Def(def) if lang.sem.kind_of(*def, lang.style) != DefKind::Class => {
+                engine.push(*def);
+            }
+            _ => return None,
+        }
+    }
+    let value = eval(lang, env, &receiver.expr);
+    if value.is_open() || value.known().is_empty() {
+        return None;
+    }
+    let engine_ids: Vec<DefId> = engine.iter().map(|def| lang.sem.def_id(*def)).collect();
+    let class_of = |def: DefId| World::flow(lang, def).and_then(|flow| flow.around);
+    let overrides = |def: DefId, base: DefId| match (class_of(def), class_of(base)) {
+        (Some(class), Some(base_class)) => World::bases(lang, class).contains(&base_class),
+        _ => false,
+    };
+    let mut replacing: Vec<DefId> = Vec::new();
+    for one in value.known() {
+        let One::Instance(class) = one else {
+            return None;
+        };
+        let MemberOf::Def(def) = World::member(lang, *class, &receiver.name) else {
+            return None;
+        };
+        if !engine_ids
+            .iter()
+            .any(|engine| *engine == def || overrides(def, *engine))
+        {
+            return None;
+        }
+        if !replacing.contains(&def) {
+            replacing.push(def);
+        }
+    }
+    let mut engine_set = engine_ids;
+    engine_set.sort();
+    engine_set.dedup();
+    let mut replacing_set = replacing.clone();
+    replacing_set.sort();
+    if engine_set == replacing_set {
+        return None;
+    }
+    let mut by: Vec<Func<'p>> = replacing
+        .iter()
+        .map(|def| lang.sem.func(*def))
+        .collect::<Option<_>>()?;
+    by.sort_by_cached_key(|func| member_order(lang, &One::Fn(lang.sem.def_id(*func))));
+    let site = *sites(lang.sem, f, lang.style)?.get(site_index)?;
+    lang.note_walk(INSTANCE_DISPATCH_REPLACED);
+    lang.note_replaced(f, site, &engine, &by);
+    Some(Spoken {
+        targets: by
+            .into_iter()
+            .map(|func| (Target::Call(func, KeyId::OPEN), None))
+            .collect(),
+        open_drawn: false,
+        emptied: false,
     })
 }
 

@@ -45,10 +45,10 @@ use std::hash::Hasher;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use typescript_analysis::testing::session_graph_and_emptied;
+use typescript_analysis::testing::{Walked, session_graph_and_walk};
 use typescript_analysis::{
     Budget, Cancel, ContextId, EdgeTo, Entry, Graph, MarkerStyle, Options, Placement, Precision,
-    Session, Site, StableDef,
+    Session,
 };
 use typescript_syntax::Dialect;
 
@@ -60,17 +60,17 @@ const STYLE: MarkerStyle<'static> = MarkerStyle {
     placement: Placement::Docstring,
 };
 
-/// `Session::graph`, and the sites the layer emptied in it (none when there is no graph): what `Comparison::entry` allows as lost.
-fn graph_and_emptied(
+/// `Session::graph`, and what its walk knew (nothing when there is no graph): what `Comparison::entry` allows as lost.
+fn graph_and_walk(
     session: &Session,
     file: &str,
     entry: &Entry<'_>,
     budget: &Budget,
     cancel: &Cancel,
-) -> (Option<Graph>, Vec<(StableDef, Site)>) {
-    match session_graph_and_emptied(session, file, entry, budget, cancel) {
-        Some((graph, emptied)) => (Some(graph), emptied),
-        None => (None, Vec::new()),
+) -> (Option<Graph>, Option<Walked>) {
+    match session_graph_and_walk(session, file, entry, budget, cancel) {
+        Some((graph, walked)) => (Some(graph), Some(walked)),
+        None => (None, None),
     }
 }
 
@@ -457,17 +457,18 @@ impl Comparison {
         (qualname, occurrence): (&str, u16),
         (budget, cancel): (&Budget, &Cancel),
         precise: &Option<Graph>,
-        emptied: &[(StableDef, Site)],
+        walked: &Option<Walked>,
     ) {
         self.entries += 1;
         let default = self.default.graph(file, entry, budget, cancel);
         let at = format!("{file} {qualname} {occurrence}");
         match (&default, precise) {
             (Some(default), Some(precise)) => {
+                let walked = walked.as_ref().expect("a graph comes with its walk");
                 if default.edges != precise.edges {
                     self.with_other_edges += 1;
                 }
-                for problem in never_fewer_edges(default, precise, emptied) {
+                for problem in never_fewer_edges(default, precise, walked) {
                     self.problems.push(format!("{at}: {problem}"));
                 }
             }
@@ -573,8 +574,7 @@ fn sweep_every_def_of_a_project() {
                 ),
             };
             let started = Instant::now();
-            let (graph, emptied) =
-                graph_and_emptied(&session, &line.file, &entry, &budget, &cancel);
+            let (graph, walked) = graph_and_walk(&session, &line.file, &entry, &budget, &cancel);
             let time = started.elapsed();
             assert!(
                 graph.is_some(),
@@ -588,7 +588,7 @@ fn sweep_every_def_of_a_project() {
                     (qualname, occurrence),
                     (&budget, &cancel),
                     &graph,
-                    &emptied,
+                    &walked,
                 );
             }
             totals.add(&line.file, qualname, occurrence, graph, time);
@@ -624,7 +624,7 @@ fn sweep_every_def_of_a_project() {
                     continue;
                 }
                 let started = Instant::now();
-                let (graph, emptied) = graph_and_emptied(&session, name, &entry, &budget, &cancel);
+                let (graph, walked) = graph_and_walk(&session, name, &entry, &budget, &cancel);
                 let time = started.elapsed();
                 if let Some(comparison) = &mut comparison {
                     comparison.entry(
@@ -633,15 +633,15 @@ fn sweep_every_def_of_a_project() {
                         (&def.qualname, this),
                         (&budget, &cancel),
                         &graph,
-                        &emptied,
+                        &walked,
                     );
                 }
                 totals.add(name, &def.qualname, this, graph, time);
             }
             if file_code {
                 let started = Instant::now();
-                let (graph, emptied) =
-                    graph_and_emptied(&session, name, &Entry::File, &budget, &cancel);
+                let (graph, walked) =
+                    graph_and_walk(&session, name, &Entry::File, &budget, &cancel);
                 let time = started.elapsed();
                 if let Some(comparison) = &mut comparison {
                     comparison.entry(
@@ -650,7 +650,7 @@ fn sweep_every_def_of_a_project() {
                         ("FILE", 0),
                         (&budget, &cancel),
                         &graph,
-                        &emptied,
+                        &walked,
                     );
                 }
                 totals.add(name, "FILE", 0, graph, time);

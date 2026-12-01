@@ -1,33 +1,58 @@
-//! Not API. What a graph's walk knew that the graph does not say: the sites the layer emptied (a callee that holds only `undefined` has no edge).
-//! The crate's own tests read it to make "never fewer edges" exact (`tests/common/context.rs`, `08-tc4` §0, step 0b); the public call functions still
-//! return a `Graph` and nothing else (rule 7). Turned on by the feature `__testing`, which the crate's tests enable through a dev-dependency on itself.
+//! Not API. What a graph's walk knew that the graph does not say: the sites the layer emptied (a callee that holds only `undefined` has no edge), and the
+//! sites where it replaced the engine's answer (TC5 step 3). The crate's own tests read it to make "never fewer edges" exact (`tests/common/context.rs`,
+//! `08-tc4` §0, step 0b; `09-tc5` §9); the public call functions still return a `Graph` and nothing else (rule 7). Turned on by the feature `__testing`,
+//! which the crate's tests enable through a dev-dependency on itself.
 
 use analyzer_core::graph::{Entry, Graph, Site, StableDef};
 use analyzer_core::solve::{Budget, Cancel};
 
-use crate::calls::graph_and_emptied;
+use crate::calls::graph_and_walk;
 use crate::{Options, Project, Session};
 
-/// `call_graph`, and the sites the layer emptied in it (sorted): a callee that holds only `undefined` has no edge.
-pub fn call_graph_and_emptied(
+/// What the walk of one graph knew that the graph does not say.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct Walked {
+    /// The sites the layer emptied: a callee that holds only `undefined` has no edge. Sorted, without repeats.
+    pub emptied: Vec<(StableDef, Site)>,
+    /// The sites where the layer replaced the engine's answer, sorted, without repeats.
+    pub replaced: Vec<Replaced>,
+}
+
+/// One site where the layer took the engine's methods away for the override the receiver's instances give (`09-tc5` §4).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Replaced {
+    /// The def whose body holds the site.
+    pub func: StableDef,
+    /// The site, relative to the start of `func`.
+    pub site: Site,
+    /// The engine's defs there, sorted.
+    pub engine: Vec<StableDef>,
+    /// The defs that stand for them, sorted: each is one of `engine` or overrides one.
+    pub by: Vec<StableDef>,
+}
+
+/// `call_graph`, and what its walk knew.
+pub fn call_graph_and_walk(
     project: &Project,
     file: &str,
     entry: &Entry<'_>,
     opts: &Options,
     cancel: &Cancel,
-) -> Option<(Graph, Vec<(StableDef, Site)>)> {
-    graph_and_emptied(project, file, entry, opts, &Budget::default(), cancel)
+) -> Option<(Graph, Walked)> {
+    graph_and_walk(project, file, entry, opts, &Budget::default(), cancel)
 }
 
-/// `Session::graph`, and the sites the layer emptied in it.
-pub fn session_graph_and_emptied(
+/// `Session::graph`, and what its walk knew.
+pub fn session_graph_and_walk(
     session: &Session,
     file: &str,
     entry: &Entry<'_>,
     budget: &Budget,
     cancel: &Cancel,
-) -> Option<(Graph, Vec<(StableDef, Site)>)> {
-    graph_and_emptied(
+) -> Option<(Graph, Walked)> {
+    graph_and_walk(
         session.project()?,
         file,
         entry,
