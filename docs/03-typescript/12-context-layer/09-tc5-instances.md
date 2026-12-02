@@ -452,7 +452,14 @@ alone, `factory(this)`), the default mode's gap stays as it is (D60: the engine 
   not follow (a certain write sets it to its own, a maybe write adds its own). Where `replaced` or `field_replaced` removes an engine entry
   of a field that is unfollowed, the site keeps one `function_typed_value` beside what it draws (`or_function_typed_value`, which gave
   one only when nothing was left).
-- 3.4 and 3.5: rows only. 3.4's fix waits for the one visitor of §6 (before TC6).
+- 3.5: a row only.
+- 3.4: a row, then a fix **inside 6c** (commit 6c-3; decided 2026-12-02, after 6c-1). The coder found the cause (it was "not checked"):
+  `relevance.rs` (nested defs of the table) and `eval.rs` `reads_of_row` match `Expr::Def` only, and a class field's initializer has been
+  an `Expr::Field` since step 4c, so `make` is given none of `W.write`'s needs. It is more than a precision loss: `calls::keyed::relevance_changes_no_edge`
+  (relevance on and off draw the same edges) fails on the row, which the release CLI's off/on comparison could not show. So 6c-1 blesses the row
+  with today's code and the test names it as an exception; 6c-3 adds the `Field` arm where `Def` is matched for a nested def (the two sites
+  above, and `calls.rs`'s two checks if they need it), moves the row's on half to `a` and `b`, and removes the exception. The one visitor of §6
+  still comes before TC6; this is the two-line fix, not the visitor.
 - §4: `Sem::checker` answers `None` when a handle is held (the `debug_assert!` stays), counted per request as `checker_refused`; each of the
   twelve callers answers what it answers when it cannot say, and a site with no answer is `Unresolved(checker_busy)`. The digest check runs
   in every build and counts `key_digest_collision`.
