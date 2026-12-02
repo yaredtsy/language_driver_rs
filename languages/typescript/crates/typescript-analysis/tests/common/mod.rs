@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use typescript_analysis::testing::Walked;
 use typescript_analysis::{
-    Cancel, EdgeTo, Entry, Graph, MarkerStyle, Options, Placement, Project, RenderOptions, Session,
-    StableDef, breakdown, render, to_text,
+    Cancel, EdgeTo, Entry, Graph, MarkerStyle, Options, Placement, Precision, Project,
+    RenderOptions, Session, StableDef, breakdown, render, to_text,
 };
 
 pub(crate) mod context;
@@ -103,6 +103,14 @@ pub(crate) const STYLE: MarkerStyle<'static> = MarkerStyle {
     placement: Placement::Docstring,
 };
 
+/// The options of a test that pins the engine's resolver alone: `STYLE`, and `Precision::Default` named, so that the default precision can change without
+/// moving the test (D64).
+pub(crate) fn engine_options() -> Options {
+    let mut options = Options::new(STYLE);
+    options.precision = Precision::Default;
+    options
+}
+
 const TABLE: &str = include_str!("../../../../docs/policy.md");
 
 /// The heading of the section of `docs/policy.md` that is the table of the context layer: not a table of the first kind.
@@ -188,7 +196,7 @@ pub(crate) fn cases() -> Vec<Case> {
 }
 
 pub(crate) fn open(case: &Case) -> Session {
-    Session::open(&case.root, Path::new(&case.file), Options::new(STYLE))
+    Session::open(&case.root, Path::new(&case.file), engine_options())
         .unwrap_or_else(|error| panic!("{}: {error:?}", case.name))
 }
 

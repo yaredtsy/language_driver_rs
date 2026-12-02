@@ -10,7 +10,7 @@ mod common;
 use std::path::Path;
 
 use common::{STYLE, call_graph, edges_as_text};
-use typescript_analysis::{Cancel, Entry, Options, Project};
+use typescript_analysis::{Cancel, Entry, Project};
 
 const FTV: &str = "unresolved function_typed_value";
 
@@ -25,7 +25,7 @@ fn graph(entry: &str) -> typescript_analysis::Graph {
             qualname: entry,
             occurrence: 0,
         },
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .unwrap_or_else(|| panic!("no def `{entry}` in {file}"))

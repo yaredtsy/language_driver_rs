@@ -31,8 +31,14 @@ fn graph_of(root: &Path, file: &str, entry: &str) -> Graph {
         qualname: entry,
         occurrence: 0,
     };
-    call_graph(&project, file, &entry, &Options::new(STYLE), &Cancel::new())
-        .unwrap_or_else(|| panic!("no entry {entry:?} in {file}"))
+    call_graph(
+        &project,
+        file,
+        &entry,
+        &common::engine_options(),
+        &Cancel::new(),
+    )
+    .unwrap_or_else(|| panic!("no entry {entry:?} in {file}"))
 }
 
 fn scenario_graph_at(program: &Path, precision: Precision) -> Option<Graph> {
@@ -238,7 +244,7 @@ fn a_cancelled_request_marks_the_entry_instead_of_inventing_edges() {
         &project,
         "src/main.ts",
         &entry,
-        &Options::new(STYLE),
+        &common::engine_options(),
         &cancel,
     )
     .unwrap();
@@ -250,7 +256,7 @@ fn a_cancelled_request_marks_the_entry_instead_of_inventing_edges() {
 #[test]
 fn a_def_that_is_not_there_has_no_graph() {
     let project = Project::open(&fixture("resolve"), Path::new("src/main.ts")).unwrap();
-    let opts = Options::new(STYLE);
+    let opts = common::engine_options();
     let none = |file: &str, qualname: &str, occurrence: u16| {
         call_graph(
             &project,
@@ -1219,7 +1225,7 @@ fn decorator_a_class_entry_counts_no_decorator_because_the_module_draws_them() {
         &project,
         file,
         &Entry::File,
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .unwrap();
@@ -1271,7 +1277,13 @@ fn occurrence_picks_the_second_def_of_a_qualname() {
             qualname: "Box.value",
             occurrence,
         };
-        call_graph(&project, file, &entry, &Options::new(STYLE), &Cancel::new())
+        call_graph(
+            &project,
+            file,
+            &entry,
+            &common::engine_options(),
+            &Cancel::new(),
+        )
     };
     let trees: Vec<String> = [0, 1]
         .into_iter()

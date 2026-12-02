@@ -8,12 +8,7 @@ use std::path::{Path, PathBuf};
 use analyzer_testkit::expect_file;
 use analyzer_testkit::graph::check_invariants;
 use common::{Row, call_graph, render_graph, rows, split_policy};
-use typescript_analysis::{Cancel, Entry, MarkerStyle, Options, Placement, Project};
-
-const STYLE: MarkerStyle<'static> = MarkerStyle {
-    label: "ID",
-    placement: Placement::Docstring,
-};
+use typescript_analysis::{Cancel, Entry, Project};
 
 const TABLE: &str = include_str!("../../../docs/policy.md");
 
@@ -99,7 +94,7 @@ fn render_row(row: &Row) -> String {
                 qualname: entry,
                 occurrence: 0,
             },
-            &Options::new(STYLE),
+            &common::engine_options(),
             &Cancel::new(),
         )
         .unwrap_or_else(|| panic!("row `{}`: no def `{entry}` in {file}", row.id));

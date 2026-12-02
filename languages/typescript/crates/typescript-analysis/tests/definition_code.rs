@@ -6,9 +6,9 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use analyzer_testkit::graph::check_invariants;
-use common::{STYLE, call_graph, edges_as_text};
+use common::{call_graph, edges_as_text};
 use typescript_analysis::{
-    Cancel, Entry, Graph, Options, Project, RenderOptions, breakdown, render, to_text,
+    Cancel, Entry, Graph, Project, RenderOptions, breakdown, render, to_text,
 };
 
 fn root() -> PathBuf {
@@ -21,7 +21,7 @@ fn graph_of(entry: &Entry<'_>) -> Graph {
         &project,
         "src/main.ts",
         entry,
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .unwrap_or_else(|| panic!("no entry {entry:?}"));

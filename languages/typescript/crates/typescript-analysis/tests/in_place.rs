@@ -10,13 +10,7 @@ mod common;
 use common::call_graph;
 
 use typescript_analysis::{
-    Cancel, Entry, Graph, MarkerStyle, Options, Placement, Project, RenderOptions, breakdown,
-    render, to_text,
-};
-
-const STYLE: MarkerStyle<'static> = MarkerStyle {
-    label: "ID",
-    placement: Placement::Docstring,
+    Cancel, Entry, Graph, Project, RenderOptions, breakdown, render, to_text,
 };
 
 fn root() -> PathBuf {
@@ -33,7 +27,7 @@ fn graph_of(entry: &str) -> Graph {
         &project,
         "src/main.ts",
         &entry,
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .unwrap_or_else(|| panic!("no entry {entry:?}"));

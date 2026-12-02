@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::thread;
 
-use typescript_analysis::{Cancel, Entry, MarkerStyle, Options, Placement, Project, call_graph};
+use typescript_analysis::{
+    Cancel, Entry, MarkerStyle, Options, Placement, Precision, Project, call_graph,
+};
 use typescript_syntax::{Dialect, outline};
 
 /// What the driver is told to give every thread that calls an analyzer function. Measured in a release build at `DEPTH` levels (H7): a `+` chain passes at
@@ -25,6 +27,13 @@ const STYLE: MarkerStyle<'static> = MarkerStyle {
     label: "ID",
     placement: Placement::Docstring,
 };
+
+/// `STYLE`, and `Precision::Default` named: these tests pin the engine's resolver alone (D64).
+fn engine_options() -> Options {
+    let mut options = Options::new(STYLE);
+    options.precision = Precision::Default;
+    options
+}
 
 fn stack_size() -> usize {
     std::env::var("TS_STACK_KB")
@@ -86,7 +95,7 @@ fn edges_of(file: &'static str, entry: &'static str) -> usize {
             qualname: entry,
             occurrence: 0,
         };
-        call_graph(&project, file, &entry, &Options::new(STYLE), &Cancel::new())
+        call_graph(&project, file, &entry, &engine_options(), &Cancel::new())
             .expect("the entry is there")
             .edges
             .len()

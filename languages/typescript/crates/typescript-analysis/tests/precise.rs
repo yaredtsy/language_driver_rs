@@ -72,7 +72,7 @@ fn precise_never_has_fewer_edges() {
         assert!(plans.insert(key, Plan { project, entries }).is_none());
     }
 
-    let default = Options::new(STYLE);
+    let default = common::engine_options();
     let mut precise = Options::new(STYLE);
     precise.precision = Precision::Precise;
     let cancel = Cancel::new();

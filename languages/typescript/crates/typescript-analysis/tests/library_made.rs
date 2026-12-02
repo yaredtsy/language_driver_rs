@@ -7,8 +7,8 @@ mod common;
 
 use std::path::Path;
 
-use common::{STYLE, call_graph, edges_as_text, tests_dir};
-use typescript_analysis::{Cancel, Entry, Options, Project, breakdown};
+use common::{call_graph, edges_as_text, tests_dir};
+use typescript_analysis::{Cancel, Entry, Project, breakdown};
 
 fn graph() -> typescript_analysis::Graph {
     let root = tests_dir().join("policy");
@@ -20,7 +20,7 @@ fn graph() -> typescript_analysis::Graph {
             qualname: "library_made",
             occurrence: 0,
         },
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .expect("the def is there")

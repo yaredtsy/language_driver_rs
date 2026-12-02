@@ -6,10 +6,10 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use analyzer_testkit::graph::check_invariants;
-use common::{STYLE, call_graph, edges_as_text};
+use common::{call_graph, edges_as_text};
 use typescript_analysis::{
-    Budget, Cancel, DefKind, Entry, Graph, Options, Project, RenderOptions, Session, StableDef,
-    WireOptions, WireStyle, breakdown, render, to_text, wire,
+    Budget, Cancel, DefKind, Entry, Graph, Project, RenderOptions, Session, StableDef, WireOptions,
+    WireStyle, breakdown, render, to_text, wire,
 };
 
 fn root() -> PathBuf {
@@ -25,7 +25,7 @@ fn file_graph(file: &str) -> Option<Graph> {
         &project(),
         file,
         &Entry::File,
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
 }
@@ -162,7 +162,7 @@ fn a_named_iife_in_a_function_is_a_call_to_its_def() {
         &project,
         "src/iife-forms.ts",
         &entry,
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .unwrap();
@@ -261,7 +261,7 @@ fn a_function_entry_is_what_it_was() {
         &project(),
         "src/cut.ts",
         &entry,
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .unwrap();
@@ -277,7 +277,8 @@ fn a_function_entry_is_what_it_was() {
 
 #[test]
 fn a_session_gives_the_module_a_budget_and_a_cut_def_continues_from_there() {
-    let session = Session::open(&root(), Path::new("src/cut.ts"), Options::new(STYLE)).unwrap();
+    let session =
+        Session::open(&root(), Path::new("src/cut.ts"), common::engine_options()).unwrap();
     let first = session
         .graph(
             "src/cut.ts",
@@ -326,7 +327,7 @@ fn a_file_outside_the_root_or_in_node_modules_has_no_file_entry() {
             project,
             file,
             &Entry::File,
-            &Options::new(STYLE),
+            &common::engine_options(),
             &Cancel::new(),
         )
         .is_none()
@@ -337,7 +338,7 @@ fn a_file_outside_the_root_or_in_node_modules_has_no_file_entry() {
             &app,
             "src/main.ts",
             &Entry::File,
-            &Options::new(STYLE),
+            &common::engine_options(),
             &Cancel::new()
         )
         .is_some()
@@ -350,7 +351,7 @@ fn a_file_outside_the_root_or_in_node_modules_has_no_file_entry() {
             &inner,
             "src/main.ts",
             &Entry::File,
-            &Options::new(STYLE),
+            &common::engine_options(),
             &Cancel::new()
         )
         .is_some()

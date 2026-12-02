@@ -860,7 +860,7 @@ fn seen(tracker: &Tracker) -> Vec<String> {
 /// created later is noticed), and so is a folder the config's `include` lists (a file created in it).
 #[test]
 fn the_seen_paths_after_a_call_graph_are_the_seen_paths_after_open() {
-    use crate::{Entry, Options, Project, call_graph};
+    use crate::{Entry, Options, Precision, Project, call_graph};
     use analyzer_core::solve::Cancel;
 
     let root = crate::scratch::scratch("seen-paths");
@@ -884,7 +884,8 @@ fn the_seen_paths_after_a_call_graph_are_the_seen_paths_after_open() {
         qualname: "main",
         occurrence: 0,
     };
-    let options = Options::new(MarkerStyle::docstring("ID"));
+    let mut options = Options::new(MarkerStyle::docstring("ID"));
+    options.precision = Precision::Default;
     call_graph(&project, "src/main.ts", &entry, &options, &Cancel::new()).expect("main is there");
     assert_eq!(seen(&tracker), after_open);
 

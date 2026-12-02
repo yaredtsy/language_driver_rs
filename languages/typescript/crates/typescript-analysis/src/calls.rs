@@ -1204,7 +1204,8 @@ mod tests {
             qualname: "callers",
             occurrence: 0,
         };
-        let opts = Options::new(STYLE);
+        let mut opts = Options::new(STYLE);
+        opts.precision = Precision::Default;
         let mut graph = call_graph(&project, "src/main.ts", &entry, &opts, &Cancel::new()).unwrap();
         assert!(!graph.stats.language.contains_key("def_written_not_called"));
         let lang = TypeScript::new(&project.sem, STYLE);
@@ -1241,14 +1242,9 @@ mod tests {
             qualname: "callers",
             occurrence: 0,
         };
-        let graph = call_graph(
-            &project,
-            "src/main.ts",
-            &entry,
-            &Options::new(STYLE),
-            &Cancel::new(),
-        )
-        .unwrap();
+        let mut options = Options::new(STYLE);
+        options.precision = Precision::Default;
+        let graph = call_graph(&project, "src/main.ts", &entry, &options, &Cancel::new()).unwrap();
         check_invariants(&graph);
         assert_eq!(graph.edges.len(), 1);
         assert_eq!(

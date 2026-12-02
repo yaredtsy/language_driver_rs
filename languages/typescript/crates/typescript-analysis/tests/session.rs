@@ -11,10 +11,10 @@ mod common;
 use std::path::PathBuf;
 
 use analyzer_testkit::graph::check_invariants;
-use common::{Case, STYLE, call_graph, cases, open, tests_dir};
+use common::{Case, call_graph, cases, open, tests_dir};
 use typescript_analysis::{
-    Budget, Cancel, Entry, Graph, Mark, Node, Options, RenderOptions, Session, StableDef, Status,
-    render, to_text,
+    Budget, Cancel, Entry, Graph, Mark, Node, RenderOptions, Session, StableDef, Status, render,
+    to_text,
 };
 
 fn request(
@@ -211,7 +211,7 @@ fn with_no_budget_a_session_gives_the_graph_call_graph_gives() {
             session.project().unwrap(),
             &case.file,
             &entry,
-            &Options::new(STYLE),
+            &common::engine_options(),
             &Cancel::new(),
         )
         .unwrap();

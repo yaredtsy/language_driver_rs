@@ -928,14 +928,11 @@ fn the_counters_say_what_the_spans_say() {
             qualname: &info.qualname,
             occurrence: info.occurrence,
         };
-        let graph = crate::calls::call_graph(
-            &project,
-            &info.file,
-            &entry,
-            &crate::calls::Options::new(STYLE),
-            &Cancel::new(),
-        )
-        .unwrap();
+        let mut options = crate::calls::Options::new(STYLE);
+        options.precision = crate::calls::Precision::Default;
+        let graph =
+            crate::calls::call_graph(&project, &info.file, &entry, &options, &Cancel::new())
+                .unwrap();
         if sem.kind_of(func, STYLE) == DefKind::Class {
             let (_, chain) = sem.init_chain(func, STYLE);
             let initializers: usize = chain

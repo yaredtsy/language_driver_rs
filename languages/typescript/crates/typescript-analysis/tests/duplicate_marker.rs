@@ -6,8 +6,8 @@ mod common;
 
 use common::{call_graph, edges_as_text};
 use typescript_analysis::{
-    Cancel, DefInfo, EdgeTo, Entry, Frame, Graph, MarkerStyle, Options, Placement, Project,
-    RenderOptions, StableDef, WireOptions, WireStyle, breakdown, render, to_text, wire,
+    Cancel, DefInfo, EdgeTo, Entry, Frame, Graph, MarkerStyle, Placement, Project, RenderOptions,
+    StableDef, WireOptions, WireStyle, breakdown, render, to_text, wire,
 };
 
 const STYLE: MarkerStyle<'static> = MarkerStyle {
@@ -32,7 +32,7 @@ fn graph_of(entry: &str) -> Graph {
         &project(),
         "src/main.ts",
         &entry,
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .unwrap()
@@ -228,7 +228,7 @@ fn a_graph_with_no_duplicate_has_no_counter_and_no_line() {
         &none,
         "src/main.ts",
         &entry,
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .unwrap();
@@ -249,7 +249,7 @@ fn the_same_marker_in_a_second_file_is_one_node_and_is_counted() {
         &project,
         "src/main.ts",
         &entry,
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .unwrap();

@@ -7,10 +7,20 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use typescript_analysis::{
-    Budget, Cancel, Entry, MarkerStyle, Options, Placement, Project, Session, call_graph,
+    Budget, Cancel, Entry, MarkerStyle, Options, Placement, Precision, Project, Session, call_graph,
 };
 
 /// Rounds of the graph-building loop: enough to see a leak of a megabyte a round, few enough to stay a test.
+/// The marker style of these tests, and `Precision::Default` named: they pin the engine's resolver alone (D64).
+fn engine_options() -> Options {
+    let mut options = Options::new(MarkerStyle {
+        label: "ID",
+        placement: Placement::Docstring,
+    });
+    options.precision = Precision::Default;
+    options
+}
+
 const ROUNDS: usize = 100;
 
 /// Both tests read the **process's** memory, so one running beside the other would count the other's growth as its own (H2). Each takes this for its whole
@@ -61,10 +71,7 @@ fn build_graphs(root: &Path, file: &str, entries: &[&str]) -> usize {
                 qualname: entry,
                 occurrence: 0,
             },
-            &Options::new(MarkerStyle {
-                label: "ID",
-                placement: Placement::Docstring,
-            }),
+            &engine_options(),
             &Cancel::new(),
         )
         .unwrap_or_else(|| panic!("no def `{entry}` in {file}"));
@@ -133,15 +140,7 @@ fn rewriting_a_file_refreshing_and_building_a_graph_50_times_does_not_grow_the_p
         )
     };
     write("src/lib.ts", &lib(0));
-    let mut session = Session::open(
-        &root,
-        Path::new("src/main.ts"),
-        Options::new(MarkerStyle {
-            label: "ID",
-            placement: Placement::Docstring,
-        }),
-    )
-    .unwrap();
+    let mut session = Session::open(&root, Path::new("src/main.ts"), engine_options()).unwrap();
 
     let mut early = 0.0;
     let mut peak: f64 = 0.0;

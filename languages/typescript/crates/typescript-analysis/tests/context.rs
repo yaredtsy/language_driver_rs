@@ -142,7 +142,7 @@ fn graphs_of(project: &Project, row: &Row, entry: &str) -> (Graph, Graph, Walked
         check_invariants(&graph);
         (graph, walked)
     };
-    let (off, _) = make(&Options::new(STYLE));
+    let (off, _) = make(&common::engine_options());
     let (on, walked) = make(&precise());
     (off, on, walked)
 }
@@ -275,7 +275,7 @@ fn line_a() -> (PathBuf, Graph) {
             qualname: "lineA",
             occurrence: 0,
         },
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .unwrap();
