@@ -13,15 +13,11 @@ main | X | construct X no init
 -- on
 main
   go
-    W.write
-      first
     X.write
       second
   X
 edges:
-W.write | first | call first
 X.write | second | call second
-go @101e1e41 | w.write | call W.write
 go @101e1e41 | w.write | call X.write
 main | go | call go @101e1e41
 main | X | construct X no init

@@ -784,7 +784,7 @@ fn the_counters_of_the_instance_rows() {
 #[test]
 fn the_counters_of_the_field_rows() {
     const KEYS: [&str; 2] = ["field_replaced", "instance_dispatch_replaced"];
-    let cases: [(&str, Option<u64>); 15] = [
+    let cases: [(&str, Option<u64>); 18] = [
         ("field-engine-named", Some(1)),
         ("field-over-method", Some(1)),
         ("field-named-param", Some(1)),
@@ -795,11 +795,14 @@ fn the_counters_of_the_field_rows() {
         ("field-named-literal-replaced", Some(1)),
         ("field-named-this", Some(1)),
         ("field-named-read-after", Some(1)),
+        ("field-not-subclass-replaced", Some(1)),
+        ("field-named-call-result", Some(1)),
         ("field-named-conditional", None),
         ("field-named-literal", None),
         ("field-named-redeclared-early", None),
         ("field-early-use", None),
         ("field-never", None),
+        ("field-not-subclass", None),
     ];
     for (id, want) in cases {
         let row = context_rows()

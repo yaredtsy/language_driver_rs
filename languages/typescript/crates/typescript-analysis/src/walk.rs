@@ -563,16 +563,6 @@ fn field_reads<'e>(expr: &'e Expr, found: &mut Vec<&'e FieldRead>) {
     }
 }
 
-/// Whether `value` is complete, not empty, and holds only instances: the receiver whose class's own members `replaced` reads.
-fn closed_instances(value: &Value) -> bool {
-    !value.is_open()
-        && !value.known().is_empty()
-        && value
-            .known()
-            .iter()
-            .all(|one| matches!(one, One::Instance(_)))
-}
-
 /// Whether `expr` is a name the layer tracks (a variable, or a parameter: a parameter is a variable too, D59), or has one among the members of its `OneOf`. A def
 /// or an anonymous function written as the callee is not a name: the engine's answer for it is the whole answer.
 fn holds_name(expr: &Expr) -> bool {
@@ -895,14 +885,13 @@ fn or_function_typed_value<'p>(
 }
 
 /// The second way the layer removes an engine edge (TC5 step 4c-3, `09-tc5` §9): a call `r.m()` whose callee reads a class field and the engine names the field's
-/// initializer, where `r` is **not** a closed value of instances (`replaced` speaks for that). Every object of the class that declares the field ran its
+/// initializer, after `replaced` declined. Every object of the class that declares the field ran its
 /// constructor, and one of a subclass did too or declared the field again; an object literal ran none and holds no initializer. So when the initializer is not
 /// in `last` of the field (`World::field_functions`), the engine's entry for it is left out. The targets are the rest of `found`, then one for each member of the
 /// callee's value that the engine does not call (`members`), then the mismatch mark if due; when nothing is left, `or_function_typed_value`. It goes on even when
 /// the callee holds no name or the value holds nothing known. `None` unless all hold:
 ///
 /// - the layer knows `INSTANCES`, the site is a call, and the callee is a field read or a `OneOf` with one;
-/// - the receiver is not closed and all instances;
 /// - an entry of `found` is the initializer of such a read, and is not in `last` of its field.
 ///
 /// Counted `FIELD_REPLACED`; the add-beside counter only when something was added. The record (`TypeScript::note_replaced`) has the left-out initializers as
@@ -923,11 +912,6 @@ fn field_replaced<'p>(
     let mut reads = Vec::new();
     field_reads(&site.callee, &mut reads);
     if reads.is_empty() {
-        return None;
-    }
-    if let Some(receiver) = &site.receiver
-        && closed_instances(&eval(lang, env, &receiver.expr))
-    {
         return None;
     }
     let mut gone: Vec<Func<'p>> = Vec::new();
