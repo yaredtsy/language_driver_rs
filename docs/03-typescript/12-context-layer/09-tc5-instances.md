@@ -416,7 +416,8 @@ literal does not. **More limits, with rows**: the field read through a name firs
 **The type questions, to be asked only when needed (6b, to be measured first).** Step 1 asks the checker for the class of every argument and every receiver
 when a table is read. They are read in two places only: `key_of` (an argument whose value is exactly unknown and whose parameter is
 relevant) and `this_of_target` (a receiver of which nothing is known, for a callee whose `this` is relevant). Asked there instead, the
-answers are the same and most are never asked. Not built: first the measure of what they cost.
+answers are the same and most are never asked. Not built: first the measure of what they cost. **Measured (2026-12-02, `engine/12-tc5.md`): about 5 s and 160 MB on vscode; decided.** Asked
+at the place of use, kept per program per `(def, site, slot)`, with today's rule; answers and digests do not change.
 
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
