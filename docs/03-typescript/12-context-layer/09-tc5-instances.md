@@ -420,6 +420,47 @@ answers are the same and most are never asked. Not built: first the measure of w
 at the place of use, kept per program per `(def, site, slot)`, with today's rule; answers and digests do not change.
 **Built** (`3949fe8`): the questions halved, a small part of the cost; the table build is the rest (`engine/12-tc5.md` "TC5 step 6b").
 
+**The review before the tag** ([`13-review-before-the-tag.md`](13-review-before-the-tag.md), another session, 2026-12-02), **checked by the
+manager the same day.** Its §2 holds: `needs::each_expr`, `relevance::relevant` and the counter scan `site_reads_many_sources` read every
+site's callee and arguments, and `eval::solve` every row, so a site or a type made on first use is made at once. The manager's plan of the
+morning (lazy sites, lazy variable types) is dropped. Two rows of its §1.2 rerun with `cli-tc5-6b`: the compiler's `createProgram --depth 1`
+42-53 ms off, 188-196 ms on; V-NOC `Dashboard --depth 2` 35-36 ms off, 119-161 ms on (the review: 38/187, 33/124).
+
+Its §3, probed with `cli-tc5-6b` (rows in `handoffs/ts-context-layer/fixtures-tc5/`, entry `main`):
+
+| finding | row | today, on | verdict |
+|---|---|---|---|
+| 3.1 a spread before the argument | `trust-spread-before-object` | `f` alone, closed (without the spread: `f` and `function_typed_value`) | **wrong answer, confirmed** |
+| 3.2 `None` read two ways | `field-base-unnamed` (a mixin base) | the engine's right `WithLog.<locals>.log` replaced by `function_typed_value` | **confirmed**: a right edge lost |
+| 3.3 a project's own `bind` | `field-own-bind` | `real` alone; the same write with `factory(this)` keeps `W.write` beside | **confirmed** |
+| 3.4 `Field` missing where `Def` is matched | `field-arrow-captures` | `cb()` open in one context; with a method in place of the arrow field, `a` and `b` | precision lost, honest; cause not checked |
+| 3.5 `this` of a class member | `this-borrowed-method` | `f` beside `function_typed_value` | not a wrong answer |
+
+**Found by the probes, the manager's own 4c-3 rule:** where the layer removes the engine's entry for an initializer, `last` can hold only part
+of what the field holds: `this.write = c ? real : make()` (`field-named-partial`) and `this.write = real; if (c) this.write = make();`
+(`field-named-maybe-partial`) draw `real` alone, closed. 4c-3 kept a mark only when nothing was left. Off draws `W.write` alone there, so
+this is not worse than the engine; it is the removal claiming more than it knows. Where the layer does not remove (a maybe write of `make()`
+alone, `factory(this)`), the default mode's gap stays as it is (D60: the engine names only the initializer).
+
+**Step 6c, as decided (2026-12-02).** Three commits: the seven rows blessed with today's code; the fixes; §4.
+
+- 3.1: `place_used` point 6: an argument after a spread among the call's arguments escapes.
+- 3.2: `walk::replaced` reads `field_functions` = `None` as `field_replaced` does: the rule does not speak.
+- 3.3: one test of "this is `Function.prototype.bind`" in `sem/flow.rs`, asked by the table and by `sem/field.rs` (`bound_of` goes). The
+  third test by name, `sem/collect.rs` (the default mode's `binds`, D22), is not the layer's and stays: not checked.
+- **Unfollowed**: `Given` says whether every part was followed; `FieldFunctions.unfollowed` whether `last` may hold a function the layer did
+  not follow (a certain write sets it to its own, a maybe write adds its own). Where `replaced` or `field_replaced` removes an engine entry
+  of a field that is unfollowed, the site keeps one `function_typed_value` beside what it draws (`or_function_typed_value`, which gave
+  one only when nothing was left).
+- 3.4 and 3.5: rows only. 3.4's fix waits for the one visitor of §6 (before TC6).
+- §4: `Sem::checker` answers `None` when a handle is held (the `debug_assert!` stays), counted per request as `checker_refused`; each of the
+  twelve callers answers what it answers when it cannot say, and a site with no answer is `Unresolved(checker_busy)`. The digest check runs
+  in every build and counts `key_digest_collision`.
+
+**Step 6d** (next prompt): the measure of the review's §8 item 3. If a depth-2 request on vscode costs a second or more extra, "no table for a
+def that is not walked" moves before the tag. Whether a def the budget cuts gets the open key, and whether the cost step goes before or after
+the tag, are the owner's.
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
