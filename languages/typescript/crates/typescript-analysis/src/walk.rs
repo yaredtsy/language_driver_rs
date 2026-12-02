@@ -806,6 +806,8 @@ fn replaced<'p>(
     let mut replacing: Vec<DefId> = Vec::new();
     // a member that is a field (D75): what it gives is `last` of its class's field, none when empty
     let mut field = false;
+    // a field's `last` may hold a function the layer did not follow: the site keeps one `function_typed_value` beside what it draws
+    let mut unfollowed = false;
     for one in value.known() {
         let One::Instance(class) = one else {
             return None;
@@ -815,10 +817,10 @@ fn replaced<'p>(
             MemberOf::Def(def) => (def, vec![def]),
             MemberOf::Field(init) => {
                 field = true;
-                let held = World::field_functions(lang, *class, &receiver.name)
-                    .map(|held| held.last.to_vec())
-                    .unwrap_or_default();
-                (init, held)
+                // the field could not be followed: the rule does not speak, as `field_replaced` reads it
+                let held = World::field_functions(lang, *class, &receiver.name)?;
+                unfollowed |= held.unfollowed;
+                (init, held.last.to_vec())
             }
             _ => return None,
         };
@@ -866,26 +868,30 @@ fn replaced<'p>(
         .map(|func| (Target::Call(func, KeyId::OPEN), None))
         .collect();
     Some(Spoken {
-        targets: or_function_typed_value(lang, targets),
+        targets: or_function_typed_value(lang, targets, unfollowed),
         open_drawn: false,
         emptied: false,
     })
 }
 
-/// `targets`, or when there are none one `Unresolved` of `function_typed_value`: the site keeps an edge (rule 8) where the layer took the engine's answer away
-/// and could not name another (a certain write of what it cannot follow). Counted under `FunctionOrigin::Other`, so the split by origin still adds up.
+/// `targets`, then one `Unresolved` of `function_typed_value` when there are none (the layer took the engine's answer away and could not name another: rule 8)
+/// or when `unfollowed` (a field whose engine entry was removed may hold a function the layer did not follow, `FieldFunctions::unfollowed`). Never two: none
+/// is pushed when `targets` already has one. Counted under `FunctionOrigin::Other`, so the split by origin still adds up.
 fn or_function_typed_value<'p>(
     lang: &TypeScript<'p>,
-    targets: Vec<Targeted<'p>>,
+    mut targets: Vec<Targeted<'p>>,
+    unfollowed: bool,
 ) -> Vec<Targeted<'p>> {
-    if !targets.is_empty() {
+    let counter = Why::FunctionTypedValue.counter();
+    let has_one = targets.iter().any(
+        |(target, _)| matches!(target, Target::Unresolved(reason) if reason.as_str() == counter),
+    );
+    if has_one || (!targets.is_empty() && !unfollowed) {
         return targets;
     }
     lang.note_walk(FunctionOrigin::Other.counter());
-    vec![(
-        Target::Unresolved(Reason::new(Why::FunctionTypedValue.counter())),
-        None,
-    )]
+    targets.push((Target::Unresolved(Reason::new(counter)), None));
+    targets
 }
 
 /// The second way the layer removes an engine edge (TC5 step 4c-3, `09-tc5` §9): a call `r.m()` whose callee reads a class field and the engine names the field's
@@ -919,6 +925,8 @@ fn field_replaced<'p>(
         return None;
     }
     let mut gone: Vec<Func<'p>> = Vec::new();
+    // a field whose initializer is left out may hold a function the layer did not follow
+    let mut unfollowed = false;
     for read in reads {
         let Some(init) = lang.sem.func(read.init) else {
             continue;
@@ -926,10 +934,15 @@ fn field_replaced<'p>(
         let named = found
             .iter()
             .any(|resolved| matches!(resolved, Resolved::Def(def) if *def == init));
-        let kept = World::field_functions(lang, read.class, &read.name)
+        let held = World::field_functions(lang, read.class, &read.name);
+        let kept = held
+            .as_ref()
             .is_none_or(|held| held.last.contains(&read.init));
-        if named && !kept && !gone.contains(&init) {
-            gone.push(init);
+        if named && !kept {
+            unfollowed |= held.is_some_and(|held| held.unfollowed);
+            if !gone.contains(&init) {
+                gone.push(init);
+            }
         }
     }
     if gone.is_empty() {
@@ -984,7 +997,7 @@ fn field_replaced<'p>(
         targets.push((Target::Unresolved(Reason::new(VALUE_TYPE_MISMATCH)), None));
     }
     Some(Spoken {
-        targets: or_function_typed_value(lang, targets),
+        targets: or_function_typed_value(lang, targets, unfollowed),
         open_drawn: false,
         emptied: false,
     })

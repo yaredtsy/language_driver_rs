@@ -25,5 +25,6 @@ edges:
 W.constructor | real | pass real
 W.constructor | make | call make
 go @505ba47a | w.write | call real
+go @505ba47a | w.write | unresolved function_typed_value
 main | go | call go @505ba47a
 main | W | construct W init W.constructor

@@ -318,6 +318,8 @@ pub(crate) struct FieldFunctions {
     pub(crate) last: Box<[DefId]>,
     /// Every function the field can hold at any point of a construction, a method it replaced included: read by `walk::gives` alone.
     pub(crate) all: Box<[DefId]>,
+    /// `last` may hold a function the layer did not follow.
+    pub(crate) unfollowed: bool,
 }
 
 /// One part of an `Expr::Object`.

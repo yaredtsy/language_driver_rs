@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tsrs_ast::SymbolFlags;
 
 use super::collect::unwrap_expression;
-use super::flow::wrapped;
+use super::flow::{library_bind, wrapped};
 use super::view::{
     Binary, CallOrNew, Conditional, ElementAccess, NameToken, expression_of, initializer_of,
     members_of, parameters_of, statements_of,
@@ -23,6 +23,9 @@ struct Given {
     functions: Vec<DefId>,
     /// Evaluating it runs nothing that can use the field: a name, a function, `this.k`, a `bind`, a `?:` / `??` / `||` / `&&` of these.
     inert: bool,
+    /// Every part of it gave its functions: an arrow or a function expression whose def was found, a name or an access that named at least one function,
+    /// a `?:` / `??` / `||` whose two parts were followed, an `&&` whose right side was, `Function.prototype.bind` of what was followed.
+    followed: bool,
 }
 
 impl Sem {
@@ -74,6 +77,8 @@ impl Sem {
         let _scope = self.region.enter();
         let mut checker = self.checker();
         let (mut last, mut all): (Vec<DefId>, Vec<DefId>) = (Vec::new(), Vec::new());
+        // `last` may hold a function the layer did not follow
+        let mut unfollowed = false;
         let mut field_seen = false;
         // whether anything that ran before the point being read can have used the field
         let mut used = false;
@@ -101,6 +106,7 @@ impl Sem {
             {
                 last = vec![def];
                 all = vec![def];
+                unfollowed = false;
             }
             for &member in &members {
                 if member.kind() != Kind::PropertyDeclaration {
@@ -114,10 +120,14 @@ impl Sem {
                     field_seen = true;
                     if let Some(function) = function {
                         let given: Vec<DefId> = own(function).into_iter().collect();
+                        // a function whose def is not found is not followed
+                        let followed = !given.is_empty();
                         if used {
                             last.extend(&given);
+                            unfollowed |= !followed;
                         } else {
                             last = given.clone();
+                            unfollowed = !followed;
                         }
                         all.extend(given);
                     }
@@ -147,8 +157,10 @@ impl Sem {
                     let certain = write.certain && !used && !returned && given.inert;
                     if certain {
                         last = given.functions.clone();
+                        unfollowed = !given.followed;
                     } else {
                         last.extend(&given.functions);
+                        unfollowed |= !given.followed;
                     }
                     all.extend(given.functions);
                 }
@@ -164,6 +176,7 @@ impl Sem {
         Some(FieldFunctions {
             last: sorted(last),
             all: sorted(all),
+            unfollowed,
         })
     }
 
@@ -205,18 +218,30 @@ impl Sem {
     fn given(&self, checker: &mut Checker, node: P<Node>, style: MarkerStyle<'_>) -> Given {
         let node = unwrap_expression(node);
         match node.kind() {
-            Kind::ArrowFunction | Kind::FunctionExpression => Given {
-                functions: self.def_of_function(node, style).into_iter().collect(),
-                inert: true,
-            },
-            Kind::Identifier => Given {
-                functions: self.named(checker, node, style),
-                inert: true,
-            },
-            Kind::PropertyAccessExpression => Given {
-                functions: self.named(checker, node, style),
-                inert: self.is_inert_access(checker, node),
-            },
+            Kind::ArrowFunction | Kind::FunctionExpression => {
+                let functions: Vec<DefId> = self.def_of_function(node, style).into_iter().collect();
+                Given {
+                    followed: !functions.is_empty(),
+                    functions,
+                    inert: true,
+                }
+            }
+            Kind::Identifier => {
+                let functions = self.named(checker, node, style);
+                Given {
+                    followed: !functions.is_empty(),
+                    functions,
+                    inert: true,
+                }
+            }
+            Kind::PropertyAccessExpression => {
+                let functions = self.named(checker, node, style);
+                Given {
+                    followed: !functions.is_empty(),
+                    functions,
+                    inert: self.is_inert_access(checker, node),
+                }
+            }
             Kind::ConditionalExpression => match Conditional::expect(node) {
                 Some(conditional) => {
                     let mut given = self.given(checker, conditional.when_true(), style);
@@ -224,6 +249,7 @@ impl Sem {
                     given.functions.extend(other.functions);
                     given.inert =
                         given.inert && other.inert && !mentions_this(conditional.condition());
+                    given.followed = given.followed && other.followed;
                     given
                 }
                 None => self.other_expression(checker, node, style),
@@ -242,14 +268,15 @@ impl Sem {
                     // `a && b` is `b` when it is anything: `a`'s functions are not what the field holds
                     if binary.operator() != Kind::AmpersandAmpersandToken {
                         right.functions.extend(left.functions);
+                        right.followed = right.followed && left.followed;
                     }
                     right.inert = right.inert && left.inert;
                     right
                 }
                 _ => self.other_expression(checker, node, style),
             },
-            // `e.bind(…)` gives what `e` gives; its arguments run when the write does, so each must be inert, a bare `this` allowed
-            Kind::CallExpression => match bound_of(node) {
+            // `e.bind(…)` of `Function.prototype.bind` gives what `e` gives; its arguments run when the write does, so each must be inert, a bare `this` allowed
+            Kind::CallExpression => match library_bind(self, checker, node) {
                 Some(function) => {
                     let mut given = self.given(checker, function, style);
                     let arguments = CallOrNew::cast(node).map_or(&[][..], CallOrNew::arguments);
@@ -276,6 +303,7 @@ impl Sem {
         Given {
             functions: Vec::new(),
             inert: !self.uses_field(checker, node, style),
+            followed: false,
         }
     }
 
@@ -476,17 +504,6 @@ fn name_is(node: P<Node>, name: &str) -> bool {
 /// An arrow or a function expression.
 fn is_function(node: P<Node>) -> bool {
     matches!(node.kind(), Kind::ArrowFunction | Kind::FunctionExpression)
-}
-
-/// `e.bind(…)`: what is bound, `e`; `None` for any other call.
-fn bound_of(call: P<Node>) -> Option<P<Node>> {
-    let callee = unwrap_expression(CallOrNew::cast(call)?.callee()?);
-    if callee.kind() != Kind::PropertyAccessExpression
-        || !callee.name().is_some_and(|name| name_is(name, "bind"))
-    {
-        return None;
-    }
-    expression_of(callee)
 }
 
 /// A node whose `this` is not the constructor's: a function, a method, an accessor, a class.

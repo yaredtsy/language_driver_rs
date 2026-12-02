@@ -20,3 +20,4 @@ g | other | pass other
 main | f | pass f
 main | g | call g
 main | o.onDone | call f
+main | o.onDone | unresolved function_typed_value

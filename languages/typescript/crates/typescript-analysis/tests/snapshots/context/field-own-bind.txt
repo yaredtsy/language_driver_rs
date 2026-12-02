@@ -20,6 +20,8 @@ main | Registry | construct Registry no init
 main
   go
     real
+    W.write
+      first
   W
     real [Passed]
     Registry.bind
@@ -27,6 +29,8 @@ main
 edges:
 W.constructor @1fd61015 | real | pass real
 W.constructor @1fd61015 | registry.bind | call Registry.bind
+W.write | first | call first
+go @505ba47a | w.write | call W.write
 go @505ba47a | w.write | call real
 main | go | call go @505ba47a
 main | W | construct W init W.constructor @1fd61015

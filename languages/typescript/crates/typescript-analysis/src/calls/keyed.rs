@@ -463,7 +463,7 @@ fn the_objects_bit_off_is_tc3() {
 
 /// With `INSTANCES` off the layer is TC4 exactly (`Caps::PARAMS | Caps::LOCALS | Caps::CAPTURES | Caps::MODULES | Caps::RELEVANCE | Caps::OBJECTS`): every entry of
 /// every row, written out whole, in `snapshots/context/instances-off.txt`. Blessed before TC5 step 2 changed any code and never changed since: the proof that the bit
-/// off is the layer of TC4.
+/// off is the layer of TC4, except TC5 step 6c-2, which corrects the trust rule of OBJECTS: `trust-spread-before-object` gains `function_typed_value`.
 #[test]
 fn the_instances_bit_off_is_tc4() {
     let mut text = String::new();
