@@ -418,6 +418,7 @@ when a table is read. They are read in two places only: `key_of` (an argument wh
 relevant) and `this_of_target` (a receiver of which nothing is known, for a callee whose `this` is relevant). Asked there instead, the
 answers are the same and most are never asked. Not built: first the measure of what they cost. **Measured (2026-12-02, `engine/12-tc5.md`): about 5 s and 160 MB on vscode; decided.** Asked
 at the place of use, kept per program per `(def, site, slot)`, with today's rule; answers and digests do not change.
+**Built** (`3949fe8`): the questions halved, a small part of the cost; the table build is the rest (`engine/12-tc5.md` "TC5 step 6b").
 
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
