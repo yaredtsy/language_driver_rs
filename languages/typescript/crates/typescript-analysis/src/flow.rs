@@ -202,8 +202,15 @@ pub(crate) struct Receiver {
     pub(crate) expr: Expr,
     /// The name called: the property's name as the table reads one (a private name keeps its `#`; an element access, its string key).
     pub(crate) name: Box<str>,
-    /// The project class `r`'s static type is an instance of, read as `Arg::class` is.
-    pub(crate) class: Option<DefId>,
+}
+
+/// Where, in a site, a type question is asked (`Sem::static_class_at`): the object of the call's callee, or one of its arguments (TC5 step 6b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Slot {
+    /// `r` in `r.m()`.
+    Receiver,
+    /// The i-th argument.
+    Arg(usize),
 }
 
 /// What a site is, as far as the layer tells them apart.
@@ -241,9 +248,6 @@ pub(crate) struct Arg {
     pub(crate) value: Expr,
     /// `...xs`: `value` is what is spread, and it is not one argument.
     pub(crate) spread: bool,
-    /// The project class the argument's static type is an instance of (`09-tc5` §9 row 3); read only where `value` is not already a value: `None` for a def,
-    /// an anonymous function, a class, data, `undefined`, an object, a `new`, and for a spread.
-    pub(crate) class: Option<DefId>,
 }
 
 /// An anonymous function written in a body.

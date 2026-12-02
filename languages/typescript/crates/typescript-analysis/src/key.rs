@@ -152,7 +152,7 @@ pub(crate) fn bind(
     params: &[Param],
     args: &[Arg],
     relevant: &[bool],
-    mut value_of: impl FnMut(&Arg) -> Value,
+    mut value_of: impl FnMut(usize, &Arg) -> Value,
 ) -> KeyData {
     let spread = args.iter().position(|arg| arg.spread);
     let params = params
@@ -165,7 +165,7 @@ pub(crate) fn bind(
             {
                 Value::unknown()
             } else if let Some(arg) = args.get(i) {
-                let value = value_of(arg);
+                let value = value_of(i, arg);
                 if param.capable {
                     value
                 } else {
@@ -530,13 +530,12 @@ mod tests {
         Arg {
             value: Expr::Def(d(index)),
             spread,
-            class: None,
         }
     }
 
     /// What `value_of` answers by hand: `{Fn(d<i>)}` for `Def(d<i>)`, counting its calls.
-    fn by_hand(calls: &mut u32) -> impl FnMut(&Arg) -> Value + '_ {
-        move |arg| {
+    fn by_hand(calls: &mut u32) -> impl FnMut(usize, &Arg) -> Value + '_ {
+        move |_, arg| {
             *calls += 1;
             match &arg.value {
                 Expr::Def(def) => Value::of([One::Fn(*def)], false),
@@ -908,7 +907,7 @@ mod tests {
         let slot = |value: Option<Value>| {
             let args: Vec<Arg> = value.iter().map(|_| arg(0, false)).collect();
             let given = value.unwrap_or_else(Value::unknown);
-            let key = bind(&[param(false, false)], &args, &[true], |_| given.clone());
+            let key = bind(&[param(false, false)], &args, &[true], |_, _| given.clone());
             key.params[0].clone()
         };
         let object = One::Object(ObjectId::new(0));
@@ -935,7 +934,7 @@ mod tests {
             Value::of([One::AnonFunction], false)
         );
         // a capable parameter is as it was: data stays data
-        let key = bind(&[param(true, false)], &[arg(0, false)], &[true], |_| {
+        let key = bind(&[param(true, false)], &[arg(0, false)], &[true], |_, _| {
             Value::data()
         });
         assert_eq!(*key.params, [Value::data()]);

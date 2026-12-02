@@ -126,7 +126,7 @@ fn qualname(sem: &Sem, def: DefId) -> String {
 }
 
 /// A site as `<kind> <callee> (<args>)`, plus ` in anon#<i>`; `(-)` for arguments that were not read.
-fn show(sem: &Sem, own: DefId, text: &str, site: &SiteFlow) -> String {
+fn show(sem: &Sem, own: DefId, index: usize, text: &str, site: &SiteFlow) -> String {
     let kind = match site.kind {
         FlowKind::Call => "call",
         FlowKind::New => "new",
@@ -140,9 +140,11 @@ fn show(sem: &Sem, own: DefId, text: &str, site: &SiteFlow) -> String {
         None => "-".to_owned(),
         Some(args) => args
             .iter()
-            .map(|arg| {
+            .enumerate()
+            .map(|(at, arg)| {
                 let spread = if arg.spread { "..." } else { "" };
-                let class = arg.class.map_or(String::new(), |class| {
+                let asked = sem.static_class_at(own, index, Slot::Arg(at), &arg.value, STYLE);
+                let class = asked.map_or(String::new(), |class| {
                     format!(" [class {}]", qualname(sem, class))
                 });
                 format!("{spread}{}{class}", expr(sem, own, text, &arg.value))
@@ -154,7 +156,8 @@ fn show(sem: &Sem, own: DefId, text: &str, site: &SiteFlow) -> String {
         .anon
         .map_or(String::new(), |index| format!(" in anon#{index}"));
     let receiver = site.receiver.as_ref().map_or(String::new(), |receiver| {
-        let class = receiver.class.map_or(String::new(), |class| {
+        let asked = sem.static_class_at(own, index, Slot::Receiver, &receiver.expr, STYLE);
+        let class = asked.map_or(String::new(), |class| {
             format!(" [class {}]", qualname(sem, class))
         });
         format!(" on {}{class}", expr(sem, own, text, &receiver.expr))
@@ -258,7 +261,8 @@ fn sites(sem: &Sem, file: &str, qualname: &str, occurrence: u16) -> Vec<String> 
     let text = sem.text_of(file).unwrap();
     flow.sites
         .iter()
-        .map(|site| show(sem, own, &text, site))
+        .enumerate()
+        .map(|(index, site)| show(sem, own, index, &text, site))
         .collect()
 }
 
@@ -305,7 +309,8 @@ fn the_table_of_flow_reads_each_callee_and_argument() {
     let shown: Vec<String> = flow
         .sites
         .iter()
-        .map(|site| show(&sem, own, &text, site))
+        .enumerate()
+        .map(|(index, site)| show(&sem, own, index, &text, site))
         .collect();
     assert_eq!(
         shown,
@@ -579,8 +584,8 @@ fn show_table(sem: &Sem, own: DefId, text: &str, flow: &Flow) -> String {
         out.push_str("sites: none\n");
     } else {
         out.push_str("sites:\n");
-        for site in &flow.sites {
-            out.push_str(&format!("  {}\n", show(sem, own, text, site)));
+        for (index, site) in flow.sites.iter().enumerate() {
+            out.push_str(&format!("  {}\n", show(sem, own, index, text, site)));
         }
     }
     out.push_str(&format!("anons: {}\n", flow.anons.len()));
@@ -683,6 +688,16 @@ impl crate::eval::World for OfSem<'_> {
         name: &str,
     ) -> Option<Arc<crate::flow::FieldFunctions>> {
         self.0.field_functions(class, name, STYLE)
+    }
+
+    fn static_class_at(
+        &self,
+        def: DefId,
+        site_index: usize,
+        slot: Slot,
+        value: &Expr,
+    ) -> Option<DefId> {
+        self.0.static_class_at(def, site_index, slot, value, STYLE)
     }
 }
 

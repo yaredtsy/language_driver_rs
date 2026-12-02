@@ -374,6 +374,16 @@ mod tests {
         ) -> Option<Arc<crate::flow::FieldFunctions>> {
             None
         }
+
+        fn static_class_at(
+            &self,
+            _def: DefId,
+            _site_index: usize,
+            _slot: crate::flow::Slot,
+            _value: &Expr,
+        ) -> Option<DefId> {
+            None
+        }
     }
 
     fn d(index: u32) -> DefId {

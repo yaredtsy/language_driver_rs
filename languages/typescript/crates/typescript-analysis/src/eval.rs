@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::caps::Caps;
 use crate::env::{Env, MODULE_READS_MODULE, VARIABLE_ROUNDS_CAPPED};
-use crate::flow::{DefId, Expr, FieldFunctions, FieldRead, Flow, MemberOf, Part, VarId};
+use crate::flow::{DefId, Expr, FieldFunctions, FieldRead, Flow, MemberOf, Part, Slot, VarId};
 use crate::needs::{Reads, each_in};
 use crate::nested::{CaptureList, ObjectData, VALUE_WIDENED_DEPTH, VALUE_WIDENED_MEMBERS};
 use crate::trust::{self, Calls, Trust};
@@ -65,6 +65,15 @@ pub(crate) trait World {
     fn bases(&self, class: DefId) -> Arc<[DefId]>;
     /// The functions the field `name` of `class` holds (TC5 step 4c, D75); `None` when it is not a non-static class property with a function as its initializer.
     fn field_functions(&self, class: DefId, name: &str) -> Option<Arc<FieldFunctions>>;
+    /// The project class the static type of the receiver or an argument of the site `site_index` of `def` is an instance of (TC5 step 6b): asked where it is used.
+    /// `value` is what the table wrote for that node.
+    fn static_class_at(
+        &self,
+        def: DefId,
+        site_index: usize,
+        slot: Slot,
+        value: &Expr,
+    ) -> Option<DefId>;
 }
 
 /// A world that counts nothing: `solve` asks the same questions many times over while it settles, and the facts are said once, in its last round.
@@ -135,6 +144,16 @@ impl World for Quiet<'_> {
 
     fn field_functions(&self, class: DefId, name: &str) -> Option<Arc<FieldFunctions>> {
         self.0.field_functions(class, name)
+    }
+
+    fn static_class_at(
+        &self,
+        def: DefId,
+        site_index: usize,
+        slot: Slot,
+        value: &Expr,
+    ) -> Option<DefId> {
+        self.0.static_class_at(def, site_index, slot, value)
     }
 }
 
@@ -601,14 +620,20 @@ fn reaches_a_call(world: &dyn World, value: &Value) -> bool {
     })
 }
 
-/// `value`, or an instance of `class` where the layer knows nothing of the argument (`09-tc5` §9 row 3; D69: a value before a type): only when `value` is
-/// exactly unknown (no member, open, not wide) and the world knows `INSTANCES`.
-pub(crate) fn or_static_class(world: &dyn World, value: Value, class: Option<DefId>) -> Value {
-    match class {
-        Some(class) if world.knows(Caps::INSTANCES) && value == Value::unknown() => {
-            Value::of([One::Instance(class)], false)
-        }
-        _ => value,
+/// `value`, or an instance of the class `class` gives where the layer knows nothing of the argument (`09-tc5` §9 row 3; D69: a value before a type): only when
+/// `value` is exactly unknown (no member, open, not wide) and the world knows `INSTANCES`. `class` is the type question (`World::static_class_at`), and it is
+/// asked only then (step 6b): the one place that decides whether to ask.
+pub(crate) fn or_static_class(
+    world: &dyn World,
+    value: Value,
+    class: impl FnOnce() -> Option<DefId>,
+) -> Value {
+    if !world.knows(Caps::INSTANCES) || value != Value::unknown() {
+        return value;
+    }
+    match class() {
+        Some(class) => Value::of([One::Instance(class)], false),
+        None => value,
     }
 }
 
@@ -1184,6 +1209,16 @@ mod tests {
             _class: DefId,
             _name: &str,
         ) -> Option<Arc<crate::flow::FieldFunctions>> {
+            None
+        }
+
+        fn static_class_at(
+            &self,
+            _def: DefId,
+            _site_index: usize,
+            _slot: crate::flow::Slot,
+            _value: &Expr,
+        ) -> Option<DefId> {
             None
         }
     }

@@ -21,7 +21,7 @@ use super::view::{
 use super::*;
 use crate::flow::{
     AnonFlow, Arg, DefId, Expr, FieldFunctions, FieldRead, Flow, FlowKind, HandedFlow, MemberOf,
-    Param, Part, Receiver, SiteFlow, Uses, Var, VarId,
+    Param, Part, Receiver, SiteFlow, Slot, Uses, Var, VarId,
 };
 use crate::needs::Reads;
 use crate::trust::Trust;
@@ -54,6 +54,8 @@ pub(super) struct Flows {
     pub(super) members: RefCell<HashMap<(DefId, Box<str>), MemberOf>>,
     /// What a class field holds (`Sem::field_functions`): a fact of the code. `None` is kept too: the name is not such a field.
     pub(super) fields: RefCell<HashMap<(DefId, Box<str>), Held>>,
+    /// The project class a site's receiver or argument is an instance of (`Sem::static_class_at`): asked where it is used, kept so the checker is asked once.
+    classes: RefCell<HashMap<(DefId, usize, Slot), Option<DefId>>>,
 }
 
 /// The next program's number. It never reaches an output: it only tells two programs' numbers apart.
@@ -71,6 +73,7 @@ impl Flows {
             bases: RefCell::new(HashMap::new()),
             members: RefCell::new(HashMap::new()),
             fields: RefCell::new(HashMap::new()),
+            classes: RefCell::new(HashMap::new()),
         }
     }
 }
@@ -1075,13 +1078,10 @@ impl Reader<'_, '_> {
                 }
             }
         }
-        // `r.m()`: what `r` is, and the project class its type is an instance of (TC5); read by nothing before TC5 step 2
+        // `r.m()`: what `r` is (TC5); the project class its type is an instance of is asked where it is used (`Sem::static_class_at`, step 6b)
         let receiver = self
             .receiver_of(call.expr, kind)
-            .map(|(object, expr, name)| {
-                let class = self.static_class(object, &expr);
-                Receiver { expr, name, class }
-            });
+            .map(|(_, expr, name)| Receiver { expr, name });
         let args = match kind {
             FlowKind::Call | FlowKind::New | FlowKind::Super => Some(
                 arguments_of(call.call)
@@ -1093,7 +1093,6 @@ impl Reader<'_, '_> {
                 vec![Arg {
                     value: self.jsx_attributes(call.call),
                     spread: false,
-                    class: None,
                 }]
                 .into(),
             ),
@@ -1135,58 +1134,6 @@ impl Reader<'_, '_> {
         let object = expression_of(access)?;
         let value = self.expr_of(object);
         Some((object, value, name))
-    }
-
-    /// The project class the static type of `node` is an instance of (`09-tc5` §9 row 3), for a `value` that is not already a value of the layer. A class
-    /// type, or a reference to a generic class; an interface, a union, `any`, a type parameter, `this`'s type and a library class are none.
-    fn static_class(&mut self, node: P<Node>, value: &Expr) -> Option<DefId> {
-        if matches!(
-            value,
-            Expr::Def(_)
-                | Expr::Anon(_)
-                | Expr::Class(_)
-                | Expr::Data
-                | Expr::Undefined
-                | Expr::Object(_)
-                | Expr::New(_)
-        ) {
-            return None;
-        }
-        let ty = self.checker.get_type_at_location(node);
-        if !ty.flags().intersects(TypeFlags::Object) {
-            return None;
-        }
-        let flags = ty.object_flags();
-        let symbol = if flags.intersects(ObjectFlags::Class) {
-            ty.symbol()
-        } else if flags.intersects(ObjectFlags::Reference) {
-            let target = ty.target()?;
-            if !target.object_flags().intersects(ObjectFlags::Class) {
-                return None;
-            }
-            target.symbol()
-        } else {
-            None
-        }?;
-        let declaration = symbol.value_declaration()?;
-        if !matches!(
-            declaration.kind(),
-            Kind::ClassDeclaration | Kind::ClassExpression
-        ) {
-            return None;
-        }
-        let file = File {
-            node: ast::get_source_file_of_node(declaration)?,
-            _sem: PhantomData,
-            _one_thread: PhantomData,
-        };
-        if !self.sem.is_project_code(file) {
-            return None;
-        }
-        let defs = self.sem.file_defs(file, self.style)?;
-        let &index = defs.def_of.get(&declaration)?;
-        (defs.outline.defs[index].kind == DefKind::Class)
-            .then(|| self.sem.def_id(Func::def(file, index)))
     }
 
     /// The one argument of a JSX site (`08-tc4` §2): an `Object` of the attributes of `tag`, a `JsxOpeningElement` or a `JsxSelfClosingElement`, and last
@@ -1267,15 +1214,11 @@ impl Reader<'_, '_> {
             return Arg {
                 value: expression_of(argument).map_or(Expr::Unknown, |inner| self.expr_of(inner)),
                 spread: true,
-                class: None,
             };
         }
-        let value = self.expr_of(argument);
-        let class = self.static_class(argument, &value);
         Arg {
-            value,
+            value: self.expr_of(argument),
             spread: false,
-            class,
         }
     }
 
@@ -2007,3 +1950,98 @@ fn is_data_operator(operator: Kind) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+impl Sem {
+    /// The project class the static type of the receiver or an argument of a site is an instance of (`09-tc5` §9 row 3, step 6b), for a `value` (what the table
+    /// wrote for that node) that is not already a value of the layer. A class type, or a reference to a generic class; an interface, a union, `any`, a type
+    /// parameter, `this`'s type and a library class are none, and so is a spread argument. Asked where the answer is used (`walk::key_of`, `this_of_target`),
+    /// and kept per program for each `(def, site, slot)`: the checker is asked once.
+    pub(crate) fn static_class_at(
+        &self,
+        def: DefId,
+        site_index: usize,
+        slot: Slot,
+        value: &Expr,
+        style: MarkerStyle<'_>,
+    ) -> Option<DefId> {
+        if matches!(
+            value,
+            Expr::Def(_)
+                | Expr::Anon(_)
+                | Expr::Class(_)
+                | Expr::Data
+                | Expr::Undefined
+                | Expr::Object(_)
+                | Expr::New(_)
+        ) {
+            return None;
+        }
+        let key = (def, site_index, slot);
+        if let Some(found) = self.flows.classes.borrow().get(&key) {
+            return *found;
+        }
+        let found = self.static_class_unkept(def, site_index, slot, style);
+        self.flows.classes.borrow_mut().insert(key, found);
+        found
+    }
+
+    /// `static_class_at` without the kept answer and without the check of the value: the node of the slot, found as the table finds it, and its type.
+    fn static_class_unkept(
+        &self,
+        def: DefId,
+        site_index: usize,
+        slot: Slot,
+        style: MarkerStyle<'_>,
+    ) -> Option<DefId> {
+        let func = self.func(def)?;
+        let body = self.body(func, style)?;
+        let call = body.sites.get(site_index)?;
+        let node = match slot {
+            Slot::Receiver => expression_of(unwrap_expression(call.expr))?,
+            Slot::Arg(index) => {
+                let argument = *arguments_of(call.call).get(index)?;
+                if argument.kind() == Kind::SpreadElement {
+                    return None;
+                }
+                argument
+            }
+        };
+        let _scope = self.region.enter();
+        let mut checker = self.checker();
+        let ty = checker.get_type_at_location(node);
+        if !ty.flags().intersects(TypeFlags::Object) {
+            return None;
+        }
+        let flags = ty.object_flags();
+        let symbol = if flags.intersects(ObjectFlags::Class) {
+            ty.symbol()
+        } else if flags.intersects(ObjectFlags::Reference) {
+            let target = ty.target()?;
+            if !target.object_flags().intersects(ObjectFlags::Class) {
+                return None;
+            }
+            target.symbol()
+        } else {
+            None
+        }?;
+        let declaration = symbol.value_declaration()?;
+        if !matches!(
+            declaration.kind(),
+            Kind::ClassDeclaration | Kind::ClassExpression
+        ) {
+            return None;
+        }
+        let file = File {
+            node: ast::get_source_file_of_node(declaration)?,
+            _sem: PhantomData,
+            _one_thread: PhantomData,
+        };
+        if !self.is_project_code(file) {
+            return None;
+        }
+        let defs = self.file_defs(file, style)?;
+        let &index = defs.def_of.get(&declaration)?;
+        (defs.outline.defs[index].kind == DefKind::Class)
+            .then(|| self.def_id(Func::def(file, index)))
+    }
+}

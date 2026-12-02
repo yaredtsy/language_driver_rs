@@ -13,7 +13,7 @@ use crate::calls::TypeScript;
 use crate::caps::Caps;
 use crate::env::{Env, VARIABLE_ADDED_TO_ENGINE, VARIABLE_ASSIGNED_MORE_THAN_ONCE};
 use crate::eval::{World, eval, member, or_static_class};
-use crate::flow::{DefId, Expr, FieldRead, FlowKind, MemberOf, VarId};
+use crate::flow::{DefId, Expr, FieldRead, FlowKind, MemberOf, Slot, VarId};
 use crate::key::{Key, KeyData, KeyId, bind};
 use crate::sem::{
     Fits, Func, FunctionOrigin, Init, Resolved, Sem, UNHANDLED_KEY, Uncovered, Why, counted,
@@ -327,7 +327,8 @@ fn this_of_target<'p>(
             kept
         };
     }
-    match receiver.class {
+    // nothing is known of the receiver: its static class is asked now (TC5 step 6b), and only here
+    match World::static_class_at(lang, env.def, site_index, Slot::Receiver, &receiver.expr) {
         Some(class) if gives(lang, class, &receiver.name, id) => {
             Value::of([One::Instance(class)], false)
         }
@@ -380,8 +381,11 @@ fn key_of<'p>(
     };
     let params = match args {
         Some(args) => {
-            let data = bind(&flow.params, args, &relevant, |arg| {
-                or_static_class(lang, eval(lang, env, &arg.value), arg.class)
+            let data = bind(&flow.params, args, &relevant, |index, arg| {
+                // the type of an argument is asked only when its value is exactly unknown (TC5 step 6b)
+                or_static_class(lang, eval(lang, env, &arg.value), || {
+                    World::static_class_at(lang, env.def, site_index, Slot::Arg(index), &arg.value)
+                })
             });
             #[cfg(test)]
             let data = lang.measured(id, data);
