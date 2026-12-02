@@ -486,6 +486,18 @@ value that is not a function (`write = make()`) draws the base's initializer, on
 def that is not walked" moves before the tag. Whether a def the budget cuts gets the open key, and whether the cost step goes before or after
 the tag, are the owner's.
 
+**Step 8, as decided (2026-12-02).** Two commits, so that what moves is only what a caller gets without naming a precision.
+
+- **8a, nothing moves.** Every test that builds `Options` without naming a precision and pins the engine's answer names `Precision::Default`
+  (layer 1's tests, the policy table, the scenarios' default trees, the session tests). Non-test code is not changed; the report lists each
+  `Options::default()` in `src/` and what it serves.
+- **8b, the flip.** `#[default]` moves to `Precision::Precise`; the variants keep their names (`Precision::Default` is "the engine's resolver
+  alone", no longer the default: a rename would break a driver for a word). The CLI: `--precise` is still accepted (now what it does anyway),
+  `--engine-only` asks for `Precision::Default`. No test moves except one that asserts the default value. Proof: on the compiler's
+  `createProgram`, the new CLI with no flag gives the graph `cli-tc5-6c --precise` gave, and with `--engine-only` the one `cli-tc5-6c` gave with
+  none, byte for byte. Then the tag notes (the manager drafts, the owner tags): the default trees changed; `Precision::Default` / `--engine-only`
+  gives the old ones; context ids now carry digests in more nodes.
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
