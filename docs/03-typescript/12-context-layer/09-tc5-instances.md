@@ -464,6 +464,14 @@ alone, `factory(this)`), the default mode's gap stays as it is (D60: the engine 
   twelve callers answers what it answers when it cannot say, and a site with no answer is `Unresolved(checker_busy)`. The digest check runs
   in every build and counts `key_digest_collision`.
 
+**6c-2, two answers to the coder's stop (2026-12-02).** (1) `instances-off.txt` takes one line: `trust-spread-before-object` gains
+`function_typed_value` there. That file is the layer before INSTANCES and holds TC4's trust rule, which fix 1 corrects; "never changed
+since" in `calls/keyed.rs` gets that exception written in. (2) `library_bind` answers only **which** call is `Function.prototype.bind` (spelled
+`bind`, declared in the library's `Function`, `CallableFunction` or `NewableFunction`) and gives what is bound. The argument count stays
+with the table (`Reader::bound_function`: none, or one that is not a spread), since a bound argument shifts the parameters a key binds; the
+field's `given` keeps its own rule (the arguments inert, a bare `this` allowed). So `(real as …).bind(null, this.use())` still gives `real`
+to the field (`field-early-bind-argument` unchanged: `W.write` and `real`). The 3.4 fix became 6c-3 (`6896ce1`, another session) and §4 is 6c-4.
+
 **Step 6d** (next prompt): the measure of the review's §8 item 3. If a depth-2 request on vscode costs a second or more extra, "no table for a
 def that is not walked" moves before the tag. Whether a def the budget cuts gets the open key, and whether the cost step goes before or after
 the tag, are the owner's.
