@@ -52,7 +52,13 @@ pub(crate) fn relevant(world: &dyn World, def: DefId) -> Box<[bool]> {
     let mut named: HashSet<DefId> = HashSet::new();
     let mut nested: Vec<DefId> = Vec::new();
     each_expr(&flow, reads, &mut |expr| {
-        if let Expr::Def(handle) = expr
+        // a field read still names the initializer (TC5 step 4c, review 3.4): the def it gives without `INSTANCES`, and what the field starts as with it
+        let handle = match expr {
+            Expr::Def(handle) => Some(handle),
+            Expr::Field(read) => Some(&read.init),
+            _ => None,
+        };
+        if let Some(handle) = handle
             && named.insert(*handle)
         {
             nested.push(*handle);

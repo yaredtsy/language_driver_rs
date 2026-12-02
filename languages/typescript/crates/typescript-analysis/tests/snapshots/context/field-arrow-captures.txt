@@ -22,16 +22,21 @@ main
   make
     make.<locals>.W
     make.<locals>.W.write
+      a
   a [Passed]
   make
     make.<locals>.W
     make.<locals>.W.write
+      b
   b [Passed]
 edges:
-main | make | call make
+main | make | call make @5d2e5760
 main | a | pass a
-main | make | call make
+main | make | call make @ac15243e
 main | b | pass b
-make | W | construct make.<locals>.W no init
-make | w.write | call make.<locals>.W.write
-make.<locals>.W.write | cb | unresolved function_typed_value
+make @5d2e5760 | W | construct make.<locals>.W no init
+make @5d2e5760 | w.write | call make.<locals>.W.write @b4ecd91d
+make @ac15243e | W | construct make.<locals>.W no init
+make @ac15243e | w.write | call make.<locals>.W.write @b7e2ab05
+make.<locals>.W.write @b4ecd91d | cb | call a
+make.<locals>.W.write @b7e2ab05 | cb | call b

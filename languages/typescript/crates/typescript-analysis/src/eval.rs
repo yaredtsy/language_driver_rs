@@ -932,6 +932,12 @@ fn reads_of_row(world: &dyn World, env: &Env, i: usize) -> Vec<usize> {
                 found.extend(env.flow.var_index(id.at));
             }
         }
+        // kept for parity with `Def` (a field read names its initializer, review 3.4); no row needs the order today
+        Expr::Field(read) if captures => {
+            for id in world.needs(read.init).iter().filter(|id| id.def == env.def) {
+                found.extend(env.flow.var_index(id.at));
+            }
+        }
         _ => {}
     };
     for assigned in &row.assigned {

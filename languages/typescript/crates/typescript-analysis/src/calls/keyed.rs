@@ -438,7 +438,8 @@ fn the_relevance_bit_off_is_step_5() {
 
 /// With `OBJECTS` off the layer is TC3 exactly (`Caps::PARAMS | Caps::LOCALS | Caps::CAPTURES | Caps::MODULES | Caps::RELEVANCE`): every entry of every row,
 /// written out whole, in `snapshots/context/objects-off.txt`. Blessed before TC4 step 4 changed any code and never changed since: the proof that the bit
-/// off is the layer of TC3.
+/// off is the layer of TC3, except TC5 step 6c-3, which lets relevance read the needs of a field's initializer (`Expr::Field`) as it read them through
+/// `Expr::Def` before step 4c: `field-arrow-captures` gives `make` two contexts.
 #[test]
 fn the_objects_bit_off_is_tc3() {
     let mut text = String::new();
@@ -463,7 +464,8 @@ fn the_objects_bit_off_is_tc3() {
 
 /// With `INSTANCES` off the layer is TC4 exactly (`Caps::PARAMS | Caps::LOCALS | Caps::CAPTURES | Caps::MODULES | Caps::RELEVANCE | Caps::OBJECTS`): every entry of
 /// every row, written out whole, in `snapshots/context/instances-off.txt`. Blessed before TC5 step 2 changed any code and never changed since: the proof that the bit
-/// off is the layer of TC4, except TC5 step 6c-2, which corrects the trust rule of OBJECTS: `trust-spread-before-object` gains `function_typed_value`.
+/// off is the layer of TC4, except TC5 step 6c-2, which corrects the trust rule of OBJECTS: `trust-spread-before-object` gains `function_typed_value`,
+/// and TC5 step 6c-3, which lets relevance read the needs of a field's initializer (`Expr::Field`) as it read them through `Expr::Def` before step 4c: `field-arrow-captures` gives `make` two contexts.
 #[test]
 fn the_instances_bit_off_is_tc4() {
     let mut text = String::new();
@@ -506,15 +508,6 @@ fn relevance_changes_no_edge() {
             .unwrap_or_else(|| panic!("{fixture}: no entry `{entry}`"));
         let (_, without) = solve_from(&sem, start, Some(Caps::BUILT - Caps::RELEVANCE));
         let (_, with) = solve_from(&sem, start, Some(Caps::BUILT));
-        if fixture.ends_with("/field-arrow-captures") {
-            // review 3.4, removed in 6c-3: relevance reads no needs of a field's initializer, so the bit moves `cb()` here; the exception must still be needed
-            assert_ne!(
-                readable(&fixture, &with),
-                readable(&fixture, &without),
-                "{fixture} {entry}: the exception is no longer needed"
-            );
-            continue;
-        }
         assert_eq!(
             readable(&fixture, &with),
             readable(&fixture, &without),
