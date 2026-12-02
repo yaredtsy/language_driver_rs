@@ -505,6 +505,10 @@ for what it now checks). Nothing asserted the default (the mutation passed 601):
 `Precision::Precise`, and a CLI test that no flag and `--precise` print the same graph for `scenarios/two-callers`. `--precise --engine-only`
 together is a usage error, accepted. Measured by the coder: `createProgram --graph` prints 124 MB with the layer, 78 MB with `--engine-only`.
 
+**TC5 closed (2026-12-02, `384f19e`).** Step 8 built (`b78fdeb`, `031b43f`, 8c `384f19e`): the layer is on by default. The phase rule
+checked (`engine/12-tc5.md` "TC5 closed"). The tag that carries the layer is the owner's; after it: the cost work and 6d (the review's §8
+items 3-6), the review's §6 (one visitor) before TC6, then TC6 (owner, 2026-12-02: tag first).
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
