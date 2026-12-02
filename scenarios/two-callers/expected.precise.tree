@@ -1,0 +1,9 @@
+main
+  read_json
+    JsonWriter
+    emit
+      JsonWriter.write
+  read_csv
+    CsvWriter
+    emit
+      CsvWriter.write

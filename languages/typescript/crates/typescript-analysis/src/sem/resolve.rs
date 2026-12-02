@@ -8,8 +8,22 @@ use super::hierarchy::{
     declarations_of, declarations_of_signature, declarations_of_union_symbol,
     is_property_function_value, symbol_of_declaration,
 };
-use super::view::{expression_of, initializer_of, spelled};
+use super::view::{
+    Binding, CallOrNew, Generic, TypeReference, elements_of, expression_of, initializer_of, spelled,
+};
 use super::*;
+use crate::flow::{DefId, MemberOf};
+
+/// Whether a function drawn at a call fits the type of the callee (`Sem::fits`). Plain words: no engine type crosses out of `sem` (rule 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fits {
+    /// The function is assignable to the callee's type.
+    Yes,
+    /// It is not, and no type parameter is in scope at the call: a type error of the program, or a wrong binding of the layer.
+    No,
+    /// The check cannot say: it failed inside generic code, or a node it needs is missing.
+    Unchecked,
+}
 
 /// What one declaration the engine found for a site is.
 #[derive(Clone, PartialEq, Eq)]
@@ -22,6 +36,13 @@ pub(crate) enum Resolved<'p> {
         package: String,
         name: String,
         outside_root: bool,
+    },
+    /// A function a library made and handed back (D56): the callee is a `const` name bound straight from a call outside the project. No body to enter.
+    /// `walk::target` alone says how it is drawn.
+    LibraryMade {
+        package: String,
+        maker: String,
+        path: String,
     },
     /// The engine gives no declaration to enter.
     Unknown(Why),
@@ -99,6 +120,18 @@ pub(crate) enum Init<'p> {
     Unknown,
 }
 
+/// One step from a class to its base class (`Sem::base_class_of`).
+enum BaseStep<'p> {
+    /// The class has no `extends`.
+    NoBase,
+    /// The base is a project class.
+    Class(Func<'p>),
+    /// The base is outside project code, every declaration of it.
+    External,
+    /// The base cannot be named as a class.
+    Unknown,
+}
+
 /// Why a site has no target. Each is counted apart in `Stats.language` (D16, rule 8), so a missing edge can be explained from a number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Why {
@@ -121,6 +154,8 @@ pub(crate) enum Why {
     AnonymousFunctionCalled,
     /// None of the above: no symbol, or a symbol with nothing to call.
     NoDeclaration,
+    /// The checker was asked for while a handle was out (`Sem::try_checker`): the site could not be asked about, so it keeps an edge (rule 8) and the request counts it.
+    CheckerBusy,
 }
 
 impl Why {
@@ -135,6 +170,7 @@ impl Why {
             Why::DecoratorResult => "decorator_result",
             Why::AnonymousFunctionCalled => "anonymous_function_called",
             Why::NoDeclaration => "no_declaration",
+            Why::CheckerBusy => "checker_busy",
         }
     }
 }
@@ -159,7 +195,7 @@ impl Sem {
         site_index: usize,
         style: MarkerStyle<'_>,
     ) -> (Vec<Resolved<'_>>, SiteFacts) {
-        let (found, mut facts) = self.callee_found(func, site_index, style);
+        let (mut found, mut facts) = self.callee_found(func, site_index, style);
         facts.outside_root = found
             .iter()
             .filter(|resolved| {
@@ -174,8 +210,87 @@ impl Sem {
             .count() as u64;
         if found.contains(&Resolved::Unknown(Why::FunctionTypedValue)) {
             facts.function_typed = self.function_origin(func, site_index, style);
+            // a function a library made has no body to enter, and is named after the call that made it (D56). One handle at a time: `function_origin`'s is
+            // dropped by now
+            if facts.function_typed == Some(FunctionOrigin::CallResult)
+                && let Some(made) = self.library_made(func, site_index, style)
+            {
+                for resolved in &mut found {
+                    if *resolved == Resolved::Unknown(Why::FunctionTypedValue) {
+                        *resolved = made.clone();
+                    }
+                }
+            }
         }
         (found, facts)
+    }
+
+    /// The function a library made, when the callee of the site is one (D56, `docs/03-typescript/12-context-layer/11-later.md` §4.1): a plain name that is a
+    /// `const` bound straight from a call whose resolved signature is declared outside the project, **not in a bundled library** (condition 5), and whose written
+    /// return type is not a type parameter (condition 7: `useCallback<T>(cb: T): T` hands back the caller's own function). `None` when any of the seven
+    /// conditions fails: the site then stays a `function_typed_value`.
+    fn library_made(
+        &self,
+        func: Func<'_>,
+        site_index: usize,
+        style: MarkerStyle<'_>,
+    ) -> Option<Resolved<'_>> {
+        let calls = self.body(func, style)?;
+        let callee = unwrap_expression(calls.sites.get(site_index)?.expr);
+        // 1. a name: no member step
+        if callee.kind() != Kind::Identifier {
+            return None;
+        }
+        let _scope = self.region.enter();
+        let mut checker = self.checker()?;
+        let mut symbol = checker.get_symbol_at_location_exported(callee)?;
+        // through an import: the declaration it leads to
+        if symbol.flags().intersects(SymbolFlags::Alias) {
+            symbol = checker.get_aliased_symbol(symbol);
+        }
+        // 2. a plain name, or one element of one pattern, of a variable
+        let declaration = *symbol.declarations().first()?;
+        let text = ast::get_source_file_of_node(declaration)?.text();
+        let (variable, path) = variable_and_path(declaration, text)?;
+        // 3. `const`
+        if !ast::get_combined_node_flags(variable).intersects(NodeFlags::Const) {
+            return None;
+        }
+        // 4. a call
+        let made = call_result(initializer_of(variable)?)?;
+        // 5. whose signature is declared outside the project
+        let signature = checker
+            .get_resolved_signature_exported(made)
+            .declaration()?;
+        let file = File {
+            node: ast::get_source_file_of_node(signature)?,
+            _sem: PhantomData,
+            _one_thread: PhantomData,
+        };
+        if self.is_project_code(file) {
+            return None;
+        }
+        let package = self.package_of(file).unwrap_or_else(|| self.place_of(file));
+        // 5. … and not TypeScript's own library: what it hands back (`map.get(k)`) is a value the project put there
+        if package == BUNDLED_LIBS {
+            return None;
+        }
+        // 7. the library made it: a return type that is one of the type's parameters is the caller's own value handed back (`useCallback<T>(cb: T): T`)
+        if signature
+            .type_node()
+            .and_then(TypeReference::cast)
+            .and_then(|written| checker.get_symbol_at_location_exported(written.type_name()))
+            .is_some_and(|symbol| symbol.flags().intersects(SymbolFlags::TypeParameter))
+        {
+            return None;
+        }
+        // 6. the call as written
+        let maker = spell_call(made, ast::get_source_file_of_node(made)?.text())?;
+        Some(Resolved::LibraryMade {
+            package,
+            maker,
+            path,
+        })
     }
 
     /// Where the function of the site comes from (`FunctionOrigin`), read from the leftmost name of its callee expression. `None` when the def has no body to
@@ -189,7 +304,7 @@ impl Sem {
         let calls = self.body(func, style)?;
         let callee = calls.sites.get(site_index)?.expr;
         let _scope = self.region.enter();
-        let mut checker = self.checker();
+        let mut checker = self.checker()?;
         let Some(name) = leftmost_name(callee) else {
             return Some(FunctionOrigin::Other);
         };
@@ -212,6 +327,45 @@ impl Sem {
         Some(origin)
     }
 
+    /// Whether the function `target`, drawn at the site `site_index` of `func` because a value that holds it is called there, fits the type the checker gives
+    /// the callee (`06-tc2` §10, step 5c): the type of `target` must be assignable to the type of the site's expression. Where it is not, the answer is `No`
+    /// only when no type parameter is in scope at the site: inside generic code a correct function is not assignable to a type that names a type
+    /// parameter (`engine/09-tc2.md`, "the probe"), so the answer is `Unchecked` there. A missing body, site, node or symbol is `Unchecked` too.
+    pub(crate) fn fits(
+        &self,
+        func: Func<'_>,
+        site_index: usize,
+        target: Func<'_>,
+        style: MarkerStyle<'_>,
+    ) -> Fits {
+        let Some(calls) = self.body(func, style) else {
+            return Fits::Unchecked;
+        };
+        let Some(site) = calls.sites.get(site_index) else {
+            return Fits::Unchecked;
+        };
+        let Some(target_node) = self.node_of(target, style) else {
+            return Fits::Unchecked;
+        };
+        let _scope = self.region.enter();
+        // one checker, so one handle at a time: it is dropped before this returns
+        let Some(mut checker) = self.checker() else {
+            return Fits::Unchecked;
+        };
+        let callee = checker.get_type_at_location(site.expr);
+        let Some(symbol) = checker.get_symbol_of_declaration_exported(target_node) else {
+            return Fits::Unchecked;
+        };
+        let target_type = checker.get_type_of_symbol(symbol);
+        if checker.is_type_assignable_to_exported(target_type, callee) {
+            Fits::Yes
+        } else if under_type_parameters(site.expr) {
+            Fits::Unchecked
+        } else {
+            Fits::No
+        }
+    }
+
     fn callee_found(
         &self,
         func: Func<'_>,
@@ -229,7 +383,9 @@ impl Sem {
         facts.jsx = call.kind == SiteKind::Jsx;
         let _scope = self.region.enter();
         // one checker, so one handle at a time: it is dropped before this returns
-        let mut checker = self.checker();
+        let Some(mut checker) = self.checker() else {
+            return (vec![Resolved::Unknown(Why::CheckerBusy)], facts);
+        };
         let callee = call.expr;
         if let SiteKind::Accessor(access) = call.kind {
             return (
@@ -352,7 +508,9 @@ impl Sem {
         if candidates.is_empty() {
             return Vec::new();
         }
-        let mut checker = self.checker();
+        let Some(mut checker) = self.checker() else {
+            return Vec::new();
+        };
         candidates
             .iter()
             .filter(|candidate| {
@@ -636,53 +794,183 @@ impl Sem {
             if let Some(constructor) = self.constructor_of(class, style) {
                 return Init::Enter(constructor);
             }
-            let Some(node) = self.node_of(class, style) else {
-                return Init::Unknown;
-            };
-            let Some(heritage) = ast::get_class_extends_heritage_element(node) else {
-                return Init::Nothing;
-            };
-            let Some(base) = expression_of(heritage) else {
-                return Init::Unknown;
-            };
-            let _scope = self.region.enter();
-            let mut checker = self.checker();
-            let mut resolved: Vec<Resolved<'_>> = Vec::new();
-            let mut declarations = declarations_of(&mut checker, base);
-            if declarations.is_empty() {
-                // a library's class (`Error`) is an interface and a `var`: the same fallback as a `new` of it
-                if let Some(external) = self.external_declarations(&mut checker, base) {
-                    resolved = external;
-                }
-            } else {
-                declarations.dedup();
-                for declaration in declarations {
-                    let found = self.classify(&mut checker, declaration, style);
-                    if !resolved.contains(&found) {
-                        resolved.push(found);
-                    }
-                }
-            }
-            match resolved.as_slice() {
-                [Resolved::Def(base_class)]
-                    if self.kind_of(*base_class, style) == DefKind::Class =>
-                {
+            match self.base_class_of(class, style) {
+                BaseStep::NoBase => return Init::Nothing,
+                BaseStep::External => return Init::External,
+                BaseStep::Unknown => return Init::Unknown,
+                BaseStep::Class(base_class) => {
                     // a class that extends itself is an error in the program, not a loop here
-                    if seen.contains(base_class) {
+                    if seen.contains(&base_class) {
                         return Init::Unknown;
                     }
-                    seen.push(*base_class);
-                    class = *base_class;
+                    seen.push(base_class);
+                    class = base_class;
                 }
-                [_, ..]
-                    if resolved
-                        .iter()
-                        .all(|r| matches!(r, Resolved::External { .. })) =>
-                {
-                    return Init::External;
-                }
-                _ => return Init::Unknown,
             }
+        }
+    }
+
+    /// One step from a class to its base class, as `init_chain` and `bases` take it: the `extends` expression's declarations, each as `classify` says.
+    fn base_class_of<'p>(&'p self, class: Func<'p>, style: MarkerStyle<'_>) -> BaseStep<'p> {
+        let Some(node) = self.node_of(class, style) else {
+            return BaseStep::Unknown;
+        };
+        let Some(heritage) = ast::get_class_extends_heritage_element(node) else {
+            return BaseStep::NoBase;
+        };
+        let Some(base) = expression_of(heritage) else {
+            return BaseStep::Unknown;
+        };
+        let _scope = self.region.enter();
+        let Some(mut checker) = self.checker() else {
+            return BaseStep::Unknown;
+        };
+        let mut resolved: Vec<Resolved<'_>> = Vec::new();
+        let mut declarations = declarations_of(&mut checker, base);
+        if declarations.is_empty() {
+            // a library's class (`Error`) is an interface and a `var`: the same fallback as a `new` of it
+            if let Some(external) = self.external_declarations(&mut checker, base) {
+                resolved = external;
+            }
+        } else {
+            declarations.dedup();
+            for declaration in declarations {
+                let found = self.classify(&mut checker, declaration, style);
+                if !resolved.contains(&found) {
+                    resolved.push(found);
+                }
+            }
+        }
+        match resolved.as_slice() {
+            [Resolved::Def(base_class)] if self.kind_of(*base_class, style) == DefKind::Class => {
+                BaseStep::Class(*base_class)
+            }
+            [_, ..]
+                if resolved
+                    .iter()
+                    .all(|r| matches!(r, Resolved::External { .. })) =>
+            {
+                BaseStep::External
+            }
+            _ => BaseStep::Unknown,
+        }
+    }
+
+    /// `class`, then each project base class in order (TC5, `09-tc5` §9 row 4): it stops at the first base that is not a project class (a library class, an
+    /// unknown expression). Kept per program. A number of another program gives `class` alone.
+    pub(crate) fn bases(&self, class: DefId, style: MarkerStyle<'_>) -> Arc<[DefId]> {
+        if let Some(found) = self.flows.bases.borrow().get(&class) {
+            return Arc::clone(found);
+        }
+        let mut chain = vec![class];
+        if let Some(mut at) = self.func(class) {
+            while let BaseStep::Class(base) = self.base_class_of(at, style) {
+                let id = self.def_id(base);
+                // a class that extends itself is an error in the program, not a loop here
+                if chain.contains(&id) {
+                    break;
+                }
+                chain.push(id);
+                at = base;
+            }
+        }
+        let chain: Arc<[DefId]> = chain.into();
+        self.flows
+            .bases
+            .borrow_mut()
+            .insert(class, Arc::clone(&chain));
+        chain
+    }
+
+    /// What `name` is on an instance of the project class `class` (TC5, `09-tc5` §9 row 4): the property of the class's instance type, then its declarations.
+    /// Each in a library counts **library**; each that is a def with a body (a method, an accessor, a property whose initializer is an arrow or a function
+    /// expression the outline holds) counts **def**; each other counts **signature**. Exactly one distinct def is `Def` (the overload signatures beside their
+    /// implementation do not matter), or `Field` when it is the initializer of a non-static property (TC5 step 4c); two or more are `Signature`; else any library is `External`; else `Signature`. Kept per program per `(class, name)`.
+    pub(crate) fn member_of_class(
+        &self,
+        class: DefId,
+        name: &str,
+        style: MarkerStyle<'_>,
+    ) -> MemberOf {
+        let key = (class, Box::<str>::from(name));
+        if let Some(found) = self.flows.members.borrow().get(&key) {
+            return *found;
+        }
+        let found = self.member_of_class_unkept(class, name, style);
+        self.flows.members.borrow_mut().insert(key, found);
+        found
+    }
+
+    fn member_of_class_unkept(&self, class: DefId, name: &str, style: MarkerStyle<'_>) -> MemberOf {
+        let Some(node) = self.func(class).and_then(|func| self.node_of(func, style)) else {
+            return MemberOf::Nothing;
+        };
+        let _scope = self.region.enter();
+        let Some(mut checker) = self.checker() else {
+            return MemberOf::Nothing;
+        };
+        let Some(symbol) = symbol_of_declaration(&mut checker, node) else {
+            return MemberOf::Nothing;
+        };
+        let instance = checker.get_declared_type_of_symbol_exported(symbol);
+        let Some(property) = checker.get_property_of_type_exported(instance, name) else {
+            return MemberOf::Nothing;
+        };
+        let (mut defs, mut library) = (Vec::new(), false);
+        // the defs that are the initializer of a non-static class property (TC5 step 4c)
+        let mut fields: Vec<DefId> = Vec::new();
+        for &declaration in property.declarations() {
+            let Some(file_node) = ast::get_source_file_of_node(declaration) else {
+                continue;
+            };
+            let file = File {
+                node: file_node,
+                _sem: PhantomData,
+                _one_thread: PhantomData,
+            };
+            if !self.is_project_code(file) {
+                library = true;
+                continue;
+            }
+            let Some(file_defs) = self.file_defs(file, style) else {
+                continue;
+            };
+            // a method or an accessor is the def; a property that holds an arrow or a function expression is the def of that expression
+            let holder = match declaration.kind() {
+                Kind::PropertyDeclaration | Kind::PropertyAssignment => {
+                    initializer_of(declaration).map(unwrap_expression)
+                }
+                _ => Some(declaration),
+            };
+            let Some(index) = holder
+                .filter(|node| {
+                    node.body().is_some()
+                        && matches!(
+                            node.kind(),
+                            Kind::MethodDeclaration
+                                | Kind::GetAccessor
+                                | Kind::SetAccessor
+                                | Kind::ArrowFunction
+                                | Kind::FunctionExpression
+                        )
+                })
+                .and_then(|node| file_defs.def_of.get(&node).copied())
+            else {
+                continue;
+            };
+            let id = self.def_id(Func::def(file, index));
+            if !defs.contains(&id) {
+                defs.push(id);
+            }
+            if declaration.kind() == Kind::PropertyDeclaration && !ast::is_static(declaration) {
+                fields.push(id);
+            }
+        }
+        match defs.as_slice() {
+            [only] if fields.contains(only) => MemberOf::Field(*only),
+            [only] => MemberOf::Def(*only),
+            [] if library => MemberOf::External,
+            _ => MemberOf::Signature,
         }
     }
 
@@ -799,16 +1087,65 @@ fn origin_of_declaration(declaration: P<Node>) -> FunctionOrigin {
     }
 }
 
-/// Whether `initializer` is a call, under parentheses, assertions and `await`: what a call returns.
-fn is_a_call_result(initializer: P<Node>) -> bool {
+/// The call that `initializer` is, under parentheses, assertions and `await`: what a call returns.
+fn call_result(initializer: P<Node>) -> Option<P<Node>> {
     let mut node = unwrap_expression(initializer);
     while node.kind() == Kind::AwaitExpression {
-        let Some(inner) = expression_of(node) else {
-            return false;
-        };
-        node = unwrap_expression(inner);
+        node = unwrap_expression(expression_of(node)?);
     }
-    node.kind() == Kind::CallExpression
+    (node.kind() == Kind::CallExpression).then_some(node)
+}
+
+/// Whether `initializer` is a call, under parentheses, assertions and `await`.
+fn is_a_call_result(initializer: P<Node>) -> bool {
+    call_result(initializer).is_some()
+}
+
+/// The variable a name is declared by, and the path from the variable's value to the name (D56): `""` for a plain name, `[i]` for the `i`th element of an
+/// array pattern (holes counted), `.k` for the property `k` of an object pattern. A pattern inside a pattern, a rest element and anything that is not a
+/// variable (a parameter, a property) give `None`.
+fn variable_and_path(declaration: P<Node>, text: &str) -> Option<(P<Node>, String)> {
+    if declaration.kind() == Kind::VariableDeclaration {
+        return declaration
+            .name()
+            .is_some_and(ast::is_identifier)
+            .then(|| (declaration, String::new()));
+    }
+    if Binding::cast(declaration)?.is_rest() {
+        return None;
+    }
+    let pattern = declaration.parent()?;
+    let path = match pattern.kind() {
+        Kind::ArrayBindingPattern => {
+            let index = elements_of(pattern)
+                .iter()
+                .position(|element| *element == declaration)?;
+            format!("[{index}]")
+        }
+        Kind::ObjectBindingPattern => {
+            let key = declaration.property_name().or(declaration.name())?;
+            format!(".{}", spelled(text, key)?)
+        }
+        _ => return None,
+    };
+    let variable = pattern.parent()?;
+    (variable.kind() == Kind::VariableDeclaration).then_some((variable, path))
+}
+
+/// A call as written, for the name of a function it made (D56): its callee's spelling and `()`. Type arguments are not part of it.
+fn spell_call(call: P<Node>, text: &str) -> Option<String> {
+    let callee = CallOrNew::cast(call)?.callee()?;
+    Some(format!("{}()", spell_callee(callee, text)?))
+}
+
+/// A callee as written: a call is spelled as a call (`create<S>()(init)` is `create()()`), anything else is its text with the whitespace taken out.
+fn spell_callee(callee: P<Node>, text: &str) -> Option<String> {
+    let callee = unwrap_expression(callee);
+    if callee.kind() == Kind::CallExpression {
+        return spell_call(callee, text);
+    }
+    let written = own_span(text, callee).slice(text)?;
+    Some(written.chars().filter(|c| !c.is_whitespace()).collect())
 }
 
 /// A declaration with no body that stands for whatever implements it (D43): a method signature (in a type literal, an interface or `declare global`), a `get` or
@@ -997,4 +1334,16 @@ fn is_union_callee(checker: &mut Checker, callee: P<Node>) -> bool {
             })
             .count()
             > 1
+}
+
+/// Whether `node` or any node above it, up to and including the file, is a declaration with type parameters.
+fn under_type_parameters(node: P<Node>) -> bool {
+    let mut at = Some(node);
+    while let Some(here) = at {
+        if Generic::cast(here).is_some_and(|generic| !generic.type_parameters().is_empty()) {
+            return true;
+        }
+        at = here.parent();
+    }
+    false
 }

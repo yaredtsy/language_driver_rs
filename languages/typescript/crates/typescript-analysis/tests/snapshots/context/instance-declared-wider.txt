@@ -1,0 +1,16 @@
+== main
+-- off
+main
+  JsonWriter
+edges:
+main | JsonWriter | construct JsonWriter no init
+main | w.write | unresolved function_typed_value
+-- on
+main
+  JsonWriter
+  JsonWriter.write
+    encode
+edges:
+JsonWriter.write | encode | call encode
+main | JsonWriter | construct JsonWriter no init
+main | w.write | call JsonWriter.write

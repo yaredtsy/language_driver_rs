@@ -1,0 +1,21 @@
+== main
+-- off
+main
+  a [Passed]
+  b [Passed]
+  a
+edges:
+main | a | pass a
+main | b | pass b
+main | h | call a
+-- on
+main
+  a [Passed]
+  b [Passed]
+  a
+  b
+edges:
+main | a | pass a
+main | b | pass b
+main | h | call a
+main | h | call b

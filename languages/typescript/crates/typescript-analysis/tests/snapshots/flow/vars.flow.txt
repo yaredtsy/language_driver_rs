@@ -1,0 +1,274 @@
+== run
+params:
+  #0 rest capable
+vars:
+  values@2 param#0 capable
+sites: none
+anons: 0
+handed: none
+== a
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== b
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== alias
+params: none
+vars:
+  h@10 capable = def a uses(escapes)
+sites:
+  call ? (var h@10)
+anons: 0
+handed:
+  a def a
+  h var h@10
+== either
+params: none
+vars:
+  h@15 capable = oneof(def a | def b)
+sites:
+  call var h@15 ()
+anons: 0
+handed:
+  a def a
+  b def b
+== twice
+params: none
+vars:
+  h@20 capable = def a; def b
+sites:
+  call var h@20 ()
+  call var h@20 ()
+anons: 0
+handed:
+  a def a
+  b def b
+== logical
+params: none
+vars:
+  h@27 capable = def a; def b; def a
+sites:
+  call var h@27 ()
+anons: 0
+handed: none
+== never
+params: none
+vars:
+  h@35 capable
+sites:
+  call ? (anon#0)
+  call var h@35 () in anon#0
+anons: 1
+handed: none
+== forms
+params: none
+vars:
+  f@40 capable open
+  e@41 capable open uses(escapes)
+  first@42 capable open
+  length@44 = member(var FILE:items@4, length)
+sites:
+  call var f@40 ()
+  call ? ()
+  call ? (var e@41)
+  call var first@42 ()
+  call ? (var length@44)
+anons: 0
+handed:
+  e var e@41
+  length var length@44
+== written
+params: none
+vars:
+  g@49 capable open = def a
+sites:
+  call var g@49 ()
+anons: 0
+handed:
+  a def a
+  g var g@49
+== unmodelled
+params: none
+vars:
+  g@58 capable open = def a
+sites:
+  call var g@58 ()
+anons: 0
+handed:
+  a def a
+  b def b
+unmodelled: 1
+== cycle
+params: none
+vars:
+  g@64 capable = def a; var h@65 uses(names: var h@65)
+  h@65 capable = var g@64 uses(names: var g@64)
+sites:
+  call var h@65 ()
+anons: 0
+handed:
+  a def a
+  g var g@64
+  h var h@65
+== data
+params: none
+vars:
+  n@71 = data
+  s@72 = data
+sites:
+  call ? (var n@71, var s@72)
+anons: 0
+handed:
+  n var n@71
+  s var s@72
+== params
+params:
+  #0 assigned capable
+  #1
+vars:
+  cb@76 param#0 capable = oneof(param#0 | def a) uses(escapes)
+  n@76 param#1 = data
+sites:
+  call param#0 ()
+anons: 0
+handed:
+  a def a
+== outer
+params:
+  #0 capable
+vars:
+  cb@82 param#0 capable uses(names: var h@83)
+  h@83 capable = def a; def b; param#0
+  arrow@89 capable = def outer.<locals>.arrow uses(escapes)
+  f@91 capable open
+sites:
+  call ? (def outer.<locals>.inner, def outer.<locals>.arrow)
+  call member(var FILE:items@4, forEach) on var FILE:items@4 (anon#0)
+  call var f@91 () in anon#0
+anons: 1
+handed:
+  a def a
+  inner def outer.<locals>.inner
+  arrow def outer.<locals>.arrow
+== outer.<locals>.inner
+params: none
+vars: none
+sites:
+  call var outer:h@83 ()
+  call var outer:cb@82 ()
+anons: 0
+handed:
+  b def b
+needs: outer:cb@82, outer:h@83
+== outer.<locals>.arrow
+params: none
+vars: none
+sites: none
+anons: 0
+handed:
+  cb var outer:cb@82
+needs: outer:cb@82
+== shadow
+params: none
+vars:
+  h@95 capable = def a
+  h@97 capable = def b
+sites:
+  call var h@97 ()
+  call var h@95 ()
+anons: 0
+handed:
+  a def a
+  b def b
+== moduleRead
+params: none
+vars: none
+sites:
+  call ? (var FILE:handler@7)
+anons: 0
+handed:
+  handler var FILE:handler@7
+== N
+params: none
+vars:
+  h@108 capable = def a
+sites: none
+anons: 0
+handed:
+  a def a
+== N
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== N.use
+params: none
+vars: none
+sites:
+  call ? ()
+anons: 0
+handed: none
+== destructuredDefault
+params:
+  #0 capable
+vars:
+  arr@112 param#0 capable uses(escapes)
+  x@113 capable open = def a
+sites:
+  call var x@113 ()
+anons: 0
+handed:
+  a def a
+  b def b
+  b def b
+== nest
+params:
+  #0 capable
+vars:
+  cb@120 param#0 capable
+sites:
+  call ? (def nest.<locals>.middle)
+anons: 0
+handed:
+  middle def nest.<locals>.middle
+== nest.<locals>.inner
+params: none
+vars: none
+sites:
+  call var nest:cb@120 ()
+anons: 0
+handed: none
+needs: nest:cb@120
+== nest.<locals>.middle
+params: none
+vars: none
+sites:
+  call def nest.<locals>.inner ()
+anons: 0
+handed: none
+needs: nest:cb@120
+== unmodelledData
+params: none
+vars:
+  s@127 = data
+sites: none
+anons: 0
+handed: none
+== FILE
+params: none
+vars:
+  flag@3
+  items@4 capable open uses(escapes, names: var forms:length@44, receiver, called: forEach)
+  handler@7 capable = oneof(def a | def b) uses(escapes)
+sites: none
+anons: 0
+handed:
+  a def a
+  b def b

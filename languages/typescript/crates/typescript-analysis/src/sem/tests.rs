@@ -23,6 +23,20 @@ fn taking_a_second_checker_handle_is_a_panic_and_not_a_wait() {
     let _second = sem.checker();
 }
 
+/// The refusal that is real in every build: `try_checker` answers `None` while a handle is out and counts it; after the drop it answers a handle again.
+#[test]
+fn a_second_checker_handle_is_refused_and_counted() {
+    let sem = Sem::open(&three_files(), Path::new("src/main.ts")).unwrap();
+    assert_eq!(sem.checker_busy(), 0);
+    let first = sem.try_checker();
+    assert!(first.is_some());
+    assert!(sem.try_checker().is_none());
+    assert_eq!(sem.checker_busy(), 1);
+    drop(first);
+    assert!(sem.try_checker().is_some());
+    assert_eq!(sem.checker_busy(), 1);
+}
+
 #[test]
 fn a_checker_handle_can_be_taken_again_once_it_is_dropped() {
     let sem = Sem::open(&three_files(), Path::new("src/main.ts")).unwrap();
@@ -559,6 +573,11 @@ fn resolved_sites(sem: &Sem, file: &str, qualname: &str) -> Vec<(String, Vec<Str
                     Resolved::External { package, name, .. } => {
                         format!("external {package} {name}")
                     }
+                    Resolved::LibraryMade {
+                        package,
+                        maker,
+                        path,
+                    } => format!("library-made {package} {maker}{path}"),
                     Resolved::Unknown(why) => format!("unknown {}", why.counter()),
                 })
                 .collect();
@@ -841,7 +860,7 @@ fn seen(tracker: &Tracker) -> Vec<String> {
 /// created later is noticed), and so is a folder the config's `include` lists (a file created in it).
 #[test]
 fn the_seen_paths_after_a_call_graph_are_the_seen_paths_after_open() {
-    use crate::{Entry, Options, Project, call_graph};
+    use crate::{Entry, Options, Precision, Project, call_graph};
     use analyzer_core::solve::Cancel;
 
     let root = crate::scratch::scratch("seen-paths");
@@ -865,7 +884,8 @@ fn the_seen_paths_after_a_call_graph_are_the_seen_paths_after_open() {
         qualname: "main",
         occurrence: 0,
     };
-    let options = Options::new(MarkerStyle::docstring("ID"));
+    let mut options = Options::new(MarkerStyle::docstring("ID"));
+    options.precision = Precision::Default;
     call_graph(&project, "src/main.ts", &entry, &options, &Cancel::new()).expect("main is there");
     assert_eq!(seen(&tracker), after_open);
 
@@ -1116,4 +1136,86 @@ fn measure_the_seen_files_under_node_modules() {
         under.len(),
         started.elapsed()
     );
+}
+
+/// TC5 step 1: what `Sem::member_of_class` and `Sem::bases` answer on the fixtures of the `instance-*` rows (`09-tc5` §9 row 4). Each test opens its project once.
+mod instances {
+    use super::*;
+    use crate::flow::{DefId, MemberOf};
+
+    fn open(fixture: &str) -> Sem {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/context")
+            .join(fixture);
+        Sem::open(&root, Path::new("src/main.ts")).unwrap()
+    }
+
+    fn def(sem: &Sem, qualname: &str) -> DefId {
+        sem.def_id(
+            sem.entry("src/main.ts", qualname, 0, STYLE)
+                .unwrap_or_else(|| panic!("no def {qualname}")),
+        )
+    }
+
+    fn member(sem: &Sem, class: &str, name: &str) -> MemberOf {
+        sem.member_of_class(def(sem, class), name, STYLE)
+    }
+
+    fn bases(sem: &Sem, class: &str) -> Vec<DefId> {
+        sem.bases(def(sem, class), STYLE).to_vec()
+    }
+
+    #[test]
+    fn a_member_is_the_nearest_def_up_the_base_classes() {
+        let sem = open("instance-base-class");
+        let (json, writer) = (def(&sem, "JsonWriter"), def(&sem, "Writer"));
+        assert_eq!(
+            member(&sem, "JsonWriter", "write"),
+            MemberOf::Def(def(&sem, "JsonWriter.write"))
+        );
+        assert_eq!(
+            member(&sem, "CsvWriter", "write"),
+            MemberOf::Def(def(&sem, "Writer.write"))
+        );
+        assert_eq!(member(&sem, "Writer", "nope"), MemberOf::Nothing);
+        assert_eq!(bases(&sem, "JsonWriter"), [json, writer]);
+        assert_eq!(bases(&sem, "Writer"), [writer]);
+    }
+
+    #[test]
+    fn implements_is_not_a_base() {
+        let sem = open("instance-interface");
+        assert_eq!(
+            member(&sem, "JsonWriter", "write"),
+            MemberOf::Def(def(&sem, "JsonWriter.write"))
+        );
+        assert_eq!(bases(&sem, "JsonWriter"), [def(&sem, "JsonWriter")]);
+    }
+
+    #[test]
+    fn an_abstract_method_is_a_signature_and_an_inherited_one_is_a_def() {
+        let sem = open("instance-this-dispatch");
+        assert_eq!(
+            member(&sem, "Upload", "step"),
+            MemberOf::Def(def(&sem, "Upload.step"))
+        );
+        assert_eq!(
+            member(&sem, "Upload", "run"),
+            MemberOf::Def(def(&sem, "Job.run"))
+        );
+        assert_eq!(member(&sem, "Job", "step"), MemberOf::Signature);
+    }
+
+    #[test]
+    fn a_method_with_no_body_is_a_signature() {
+        let sem = open("instance-signature-only");
+        assert_eq!(member(&sem, "Ambient", "write"), MemberOf::Signature);
+    }
+
+    #[test]
+    fn a_member_of_a_library_base_is_external_and_the_chain_stops_there() {
+        let sem = open("instance-external-base");
+        assert_eq!(member(&sem, "Bag", "clear"), MemberOf::External);
+        assert_eq!(bases(&sem, "Bag"), [def(&sem, "Bag")]);
+    }
 }

@@ -125,6 +125,12 @@ impl Session {
         )
     }
 
+    /// The options the session was opened with. Only `testing` asks for it.
+    #[cfg(feature = "__testing")]
+    pub(crate) fn options(&self) -> &Options {
+        &self.options
+    }
+
     /// The loaded project, or `None` while the session has no program (see [`Refreshed::lost`]).
     pub fn project(&self) -> Option<&Project> {
         self.project.as_ref()
@@ -139,6 +145,7 @@ mod tests {
     use typescript_syntax::MarkerStyle;
 
     use super::*;
+    use crate::calls::Precision;
     use crate::scratch::{scratch, write};
     use crate::sem::{BUILDS, after_the_next_bind};
 
@@ -161,12 +168,9 @@ mod tests {
     }
 
     fn open(root: &Path) -> Session {
-        Session::open(
-            root,
-            Path::new("src/main.ts"),
-            Options::new(MarkerStyle::docstring("ID")),
-        )
-        .unwrap()
+        let mut options = Options::new(MarkerStyle::docstring("ID"));
+        options.precision = Precision::Default;
+        Session::open(root, Path::new("src/main.ts"), options).unwrap()
     }
 
     /// What `main` calls, as `callee`'s own callee: `first` or `second`, read from the graph.

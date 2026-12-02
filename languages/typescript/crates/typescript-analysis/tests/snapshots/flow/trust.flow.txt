@@ -1,0 +1,406 @@
+== lib
+params:
+  #0 capable
+vars:
+  o@1 param#0 capable
+sites: none
+anons: 0
+handed: none
+== O
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== leaves
+params:
+  #0 capable
+vars:
+  o@3 param#0 capable uses(receiver, called: a)
+sites:
+  call member(param#0, a) on param#0 ()
+anons: 0
+handed: none
+== writes
+params:
+  #0 capable
+vars:
+  o@4 param#0 capable uses(escapes)
+sites: none
+anons: 1
+handed: none
+== reads
+params:
+  #0 capable
+vars:
+  x@5 param#0 capable uses(receiver, called: a)
+sites:
+  call member(param#0, a) on param#0 ()
+anons: 0
+handed: none
+== writesThrough
+params:
+  #0 capable
+  #1 capable
+  #2 capable
+vars:
+  x@15 param#0 capable uses(escapes)
+  y@15 param#1 capable uses(escapes)
+  z@15 param#2 capable uses(escapes)
+sites: none
+anons: 2
+handed: none
+== passes
+params:
+  #0 capable
+  #1 capable
+  #2 capable
+vars:
+  x@20 param#0 capable uses(passed: leaves#0)
+  y@20 param#1 capable uses(escapes)
+  z@20 param#2 capable uses(escapes)
+sites:
+  call def leaves (param#0)
+  call ? (param#1)
+  call def leaves (...?)
+anons: 0
+handed:
+  x param#0
+  y param#1
+  z param#2
+== stores
+params:
+  #0 capable
+  #1 capable
+  #2 capable
+  #3 capable
+vars:
+  x@25 param#0 capable uses(escapes)
+  y@25 param#1 capable uses(escapes)
+  z@25 param#2 capable uses(escapes)
+  w@25 param#3 capable uses(escapes)
+  o@26 capable = {f: param#0}
+  arr@27 capable = ?
+  holder@28 capable = {} uses(escapes)
+sites: none
+anons: 0
+handed:
+  x param#0
+  y param#1
+  z param#2
+  w param#3
+== names
+params:
+  #0 capable
+  #1 capable
+vars:
+  x@32 param#0 capable uses(names: var o@33 var later@35)
+  y@32 param#1 capable uses(names: var a@34 var b@34)
+  o@33 capable = param#0 uses(receiver, called: a)
+  a@34 capable = member(param#1, a)
+  b@34 capable = member(param#1, b)
+  later@35 capable = param#0
+sites:
+  call member(var o@33, a) on var o@33 ()
+anons: 0
+handed:
+  x param#0
+  x param#0
+== spreads
+params:
+  #0 capable
+vars:
+  x@39 param#0 capable
+  copy@39 capable = {...param#0}
+sites: none
+anons: 0
+handed: none
+== pattern
+params:
+  #0 pattern capable names: var a@40 var b@40
+vars:
+  a@40 capable = member(param#0, a)
+  b@40 capable = member(param#0, b)
+sites:
+  call var a@40 ()
+anons: 0
+handed: none
+== outer
+params:
+  #0 capable
+vars:
+  x@41 param#0 capable uses(escapes)
+  inner@41 capable = def outer.<locals>.inner
+sites: none
+anons: 0
+handed: none
+== outer.<locals>.inner
+params: none
+vars: none
+sites: none
+anons: 1
+handed: none
+== Comp
+params:
+  #0 capable
+vars:
+  props@42 param#0 capable uses(receiver, called: a)
+sites:
+  call member(member(param#0, o), a) on member(param#0, o) ()
+anons: 0
+handed: none
+== jsx
+params:
+  #0 capable
+  #1 capable
+vars:
+  x@43 param#0 capable uses(passed: Comp#0)
+  y@43 param#1 capable uses(escapes)
+sites:
+  jsx def Comp ({o: param#0})
+anons: 0
+handed:
+  x param#0
+  y param#1
+== shared.a
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== own.a
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== P
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== leaves2
+params:
+  #0 capable
+vars:
+  o@47 param#0 capable uses(receiver, called: c)
+sites:
+  call member(param#0, c) on param#0 ()
+anons: 0
+handed: none
+== deep
+params:
+  #0 capable
+  #1 capable
+  #2 capable
+  #3 capable
+vars:
+  x@48 param#0 capable uses(names: var b@49)
+  y@48 param#1 capable uses(passed: leaves2#0)
+  z@48 param#2 capable uses(escapes)
+  w@48 param#3 capable
+  b@49 capable = member(param#0, b) uses(escapes)
+  n@52 = member(param#3, n)
+sites:
+  call def leaves2 (member(param#1, b))
+anons: 1
+handed:
+  x.b member(param#0, b)
+  y.b member(param#1, b)
+  w.n member(param#3, n)
+  z.b member(param#2, b)
+== down
+params:
+  #0 capable
+  #1
+vars:
+  o@55 param#0 capable uses(passed: down#0, receiver, called: a)
+  n@55 param#1
+sites:
+  call def down (param#0, data)
+  call member(param#0, a) on param#0 ()
+anons: 0
+handed:
+  o param#0
+== ping
+params:
+  #0 capable
+vars:
+  o@56 param#0 capable uses(passed: pong#0)
+sites:
+  call def pong (param#0)
+anons: 0
+handed:
+  o param#0
+== pong
+params:
+  #0 capable
+vars:
+  o@57 param#0 capable uses(escapes, passed: ping#0)
+sites:
+  call def ping (param#0)
+  call ? (param#0)
+anons: 0
+handed:
+  o param#0
+  o param#0
+== restOf
+params:
+  #0 rest capable
+vars:
+  os@58 param#0 capable
+sites: none
+anons: 0
+handed: none
+== pat
+params:
+  #0 pattern capable names: var a@59
+vars:
+  a@59 capable = member(param#0, a)
+sites:
+  call var a@59 ()
+anons: 0
+handed: none
+== patWrites
+params:
+  #0 pattern capable names: var b@60
+vars:
+  b@60 capable = member(param#0, b) uses(escapes)
+sites: none
+anons: 1
+handed: none
+== callers
+params:
+  #0 capable
+  #1 capable
+  #2 capable
+  #3 capable
+  #4 capable
+vars:
+  v@61 param#0 capable uses(passed: down#0)
+  w@61 param#1 capable uses(passed: ping#0)
+  x@61 param#2 capable uses(passed: restOf#0)
+  y@61 param#3 capable uses(passed: pat#0)
+  z@61 param#4 capable uses(passed: patWrites#0)
+sites:
+  call def down (param#0, data)
+  call def ping (param#1)
+  call def restOf (param#2)
+  call def pat (param#3)
+  call def patWrites (param#4)
+anons: 0
+handed:
+  v param#0
+  w param#1
+  x param#2
+  y param#3
+  z param#4
+== sharedHolder.a
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== ownHolder.a
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== readsShared
+params: none
+vars: none
+sites:
+  call member(var FILE:sharedHolder@68, a) on var FILE:sharedHolder@68 ()
+  call member(var FILE:ownHolder@69, a) on var FILE:ownHolder@69 ()
+  call member(var FILE:sharedHolder@68, a) on var FILE:sharedHolder@68 ()
+anons: 0
+handed: none
+== counter.n.k
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== counter.reset
+params: none
+vars: none
+this: uses(escapes)
+sites: none
+anons: 1
+handed: none
+== counter.read
+params: none
+vars: none
+this: uses(escapes)
+sites: none
+anons: 0
+handed:
+  this.n def counter.n.k written
+== counter.call
+params: none
+vars: none
+this: uses(receiver, called: k)
+sites:
+  call oneof(def counter.n.k | member(member(this counter.call, n), k)) on member(this counter.call, n) ()
+anons: 0
+handed: none
+== plain
+params: none
+vars: none
+this: uses(escapes)
+sites: none
+anons: 1
+handed: none
+== arrowInside
+params: none
+vars:
+  f@78 capable = def arrowInside.<locals>.f
+this: uses(escapes)
+sites:
+  call def arrowInside.<locals>.f ()
+anons: 0
+handed: none
+== arrowInside.<locals>.f
+params: none
+vars: none
+sites: none
+anons: 1
+handed: none
+== nestedFunction
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== nestedFunction.<locals>.g
+params: none
+vars: none
+this: uses(escapes)
+sites: none
+anons: 0
+handed: none
+== K
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== K.m
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== FILE
+params: none
+vars:
+  shared@44 capable = {a: def shared.a} uses(exported)
+  own@45 capable = {a: def own.a}
+  sharedHolder@68 capable = {a: def sharedHolder.a} uses(receiver, called: a, exported)
+  ownHolder@69 capable = {a: def ownHolder.a} uses(receiver, called: a)
+  counter@71 capable = {n: {k: def counter.n.k}, reset: def counter.reset, read: def counter.read, call: def counter.call}
+sites: none
+anons: 0
+handed: none

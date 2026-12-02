@@ -5,7 +5,10 @@ use tsrs_checker::{Checker, Type};
 use super::collect::unwrap_expression;
 use super::hierarchy::{callable_declarations, is_variable_like};
 use super::resolve::is_signature_without_a_body;
-use super::view::{NameToken, expression_of, initializer_of, properties_of};
+use super::view::{
+    Binary, Binding, Conditional, ElementAccess, NameToken, expression_of, initializer_of,
+    properties_of,
+};
 use super::*;
 
 /// A def's node that is a **named function expression handed over where it is written**: `xs.map(function step() {})`, `register(function step() {})`.
@@ -47,17 +50,22 @@ fn handed_position(value: P<Node>, creating: bool) -> bool {
             | Kind::TypeAssertionExpression
             | Kind::NonNullExpression => at = parent,
             Kind::ConditionalExpression => {
-                if parent.as_conditional_expression().condition == at {
+                let Some(conditional) = Conditional::expect(parent) else {
+                    return false;
+                };
+                if conditional.condition() == at {
                     return false;
                 }
                 at = parent;
             }
             Kind::BinaryExpression => {
-                let binary = parent.as_binary_expression();
+                let Some(binary) = Binary::expect(parent) else {
+                    return false;
+                };
                 if binary.right() != at {
                     return false;
                 }
-                match binary.operator_token.kind() {
+                match binary.operator() {
                     Kind::EqualsToken => {
                         return !matches!(
                             binary.left().kind(),
@@ -175,7 +183,13 @@ impl Sem {
             }
         }
         let _scope = self.region.enter();
-        let mut checker = self.checker();
+        let Some(mut checker) = self.checker() else {
+            return HandOvers {
+                handed: Vec::new(),
+                uncovered: Vec::new(),
+                signatures_passed: 0,
+            };
+        };
         // the variables an object pattern on the left of `=` assigns a def, or a rest object that holds one, to (`({ load, ...others } = api)`)
         let mut assigned = Assigned::default();
         let mut patterns: Vec<Span> = Vec::new();
@@ -209,7 +223,10 @@ impl Sem {
             }
         }
         for &access in &body.elems {
-            let key = access.as_element_access_expression().argument_expression;
+            let Some(access) = ElementAccess::expect(access) else {
+                continue;
+            };
+            let key = access.argument();
             if ast::is_string_literal_like(key)
                 && !self.functions_named(&mut checker, key, style).0.is_empty()
             {
@@ -255,11 +272,7 @@ impl Sem {
             for declaration in symbol.declarations().to_vec() {
                 if declaration.kind() == Kind::BindingElement {
                     // `...others`: the rest object holds the members the pattern did not name; any that is a def goes with it, and no edge says so
-                    if declaration
-                        .as_binding_element()
-                        .dot_dot_dot_token()
-                        .is_some()
-                    {
+                    if Binding::expect(declaration).is_some_and(Binding::is_rest) {
                         let ty = checker.get_type_of_symbol(symbol);
                         if self.holds_defs(&mut checker, ty, style) {
                             uncovered.push(Uncovered::RestElement);
@@ -447,7 +460,7 @@ impl Sem {
 
     /// The project functions with a body that `node` (a name, an access, a shorthand property) names, and how many project classes: the symbol's
     /// declarations, mapped as a call maps them (`callable_declarations`), kept if they are defs of the project.
-    fn functions_named<'p>(
+    pub(super) fn functions_named<'p>(
         &'p self,
         checker: &mut Checker,
         node: P<Node>,
@@ -472,6 +485,58 @@ impl Sem {
             classes += class_count;
         }
         (functions, classes)
+    }
+
+    /// The project classes a name stands for when its symbol is a class itself, not a variable that holds one (TC4 step 7). The symbol is found as
+    /// `functions_named` finds it; each of its **own** declarations that is a class declaration or a class expression of the project and a def of kind class
+    /// is one. It does not go through `callable_declarations`: a variable's initializer must not count (`let C = class X {}` is a variable, read as one).
+    pub(super) fn classes_named<'p>(
+        &'p self,
+        checker: &mut Checker,
+        node: P<Node>,
+        style: MarkerStyle<'_>,
+    ) -> Vec<Func<'p>> {
+        let symbol = if node.kind() == Kind::ShorthandPropertyAssignment {
+            checker.get_shorthand_assignment_value_symbol(Some(node))
+        } else {
+            checker.get_symbol_at_location_exported(node)
+        };
+        let Some(mut symbol) = symbol else {
+            return Vec::new();
+        };
+        if symbol.flags().intersects(SymbolFlags::Alias) {
+            symbol = checker.get_aliased_symbol(symbol);
+        }
+        let mut classes = Vec::new();
+        for &declaration in symbol.declarations() {
+            if !matches!(
+                declaration.kind(),
+                Kind::ClassDeclaration | Kind::ClassExpression
+            ) {
+                continue;
+            }
+            let Some(file_node) = ast::get_source_file_of_node(declaration) else {
+                continue;
+            };
+            let file = File {
+                node: file_node,
+                _sem: PhantomData,
+                _one_thread: PhantomData,
+            };
+            if !self.is_project_code(file) {
+                continue;
+            }
+            let Some(defs) = self.file_defs(file, style) else {
+                continue;
+            };
+            let Some(&def) = defs.def_of.get(&declaration) else {
+                continue;
+            };
+            if defs.outline.defs[def].kind == DefKind::Class {
+                classes.push(Func::def(file, def));
+            }
+        }
+        classes
     }
 
     /// What one declaration is, as something a call would enter: the project functions with a body, and the number of project classes.
@@ -570,7 +635,7 @@ fn bound_symbol(checker: &mut Checker, element: P<Node>) -> Option<P<Symbol>> {
     let initializer = loop {
         let pattern = at.parent()?;
         if pattern.kind() != Kind::ObjectBindingPattern
-            || at.as_binding_element().dot_dot_dot_token().is_some()
+            || Binding::expect(at).is_none_or(Binding::is_rest)
         {
             return None;
         }
@@ -610,7 +675,7 @@ fn for_of_member(checker: &mut Checker, element: P<Node>) -> Option<P<Symbol>> {
     let root = loop {
         let pattern = at.parent()?;
         if pattern.kind() != Kind::ObjectBindingPattern
-            || at.as_binding_element().dot_dot_dot_token().is_some()
+            || Binding::expect(at).is_none_or(Binding::is_rest)
         {
             return None;
         }

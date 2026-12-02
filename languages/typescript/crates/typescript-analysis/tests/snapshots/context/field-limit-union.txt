@@ -1,0 +1,27 @@
+== main
+-- off
+main
+  go
+    W.write
+      first
+    V.write
+  make
+edges:
+W.write | first | call first
+go | w.write | call V.write
+go | w.write | call W.write
+main | go | call go
+main | make | call make
+-- on
+main
+  go
+    W.write
+      first
+    V.write
+  make
+edges:
+W.write | first | call first
+go | w.write | call V.write
+go | w.write | call W.write
+main | go | call go
+main | make | call make

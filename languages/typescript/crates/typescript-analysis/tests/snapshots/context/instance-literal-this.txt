@@ -1,0 +1,19 @@
+== main
+-- off
+main
+  main.<locals>.o.a
+    main.<locals>.o.b
+      save
+edges:
+main | o.a | call main.<locals>.o.a
+main.<locals>.o.a | this.b | call main.<locals>.o.b
+main.<locals>.o.b | save | call save
+-- on
+main
+  main.<locals>.o.a
+    main.<locals>.o.b
+      save
+edges:
+main | o.a | call main.<locals>.o.a @259059a2
+main.<locals>.o.a @259059a2 | this.b | call main.<locals>.o.b
+main.<locals>.o.b | save | call save

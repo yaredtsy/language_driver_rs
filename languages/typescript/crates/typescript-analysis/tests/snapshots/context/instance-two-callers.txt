@@ -1,0 +1,38 @@
+== main
+-- off
+main
+  read_json
+    JsonWriter
+    emit
+      Writer.write
+  read_csv
+    CsvWriter
+    emit
+      Writer.write
+edges:
+emit | w.write | call Writer.write
+main | read_json | call read_json
+main | read_csv | call read_csv
+read_csv | CsvWriter | construct CsvWriter no init
+read_csv | emit | call emit
+read_json | JsonWriter | construct JsonWriter no init
+read_json | emit | call emit
+-- on
+main
+  read_json
+    JsonWriter
+    emit
+      JsonWriter.write
+  read_csv
+    CsvWriter
+    emit
+      CsvWriter.write
+edges:
+emit @0382dcfc | w.write | call CsvWriter.write
+emit @f1b932f8 | w.write | call JsonWriter.write
+main | read_json | call read_json
+main | read_csv | call read_csv
+read_csv | CsvWriter | construct CsvWriter no init
+read_csv | emit | call emit @0382dcfc
+read_json | JsonWriter | construct JsonWriter no init
+read_json | emit | call emit @f1b932f8

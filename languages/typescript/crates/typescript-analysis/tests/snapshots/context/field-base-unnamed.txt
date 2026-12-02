@@ -1,0 +1,19 @@
+== main
+-- off
+main
+  run
+    WithLog.<locals>.log
+  C
+edges:
+main | run | call run
+main | C | construct C no init
+run | c.log | call WithLog.<locals>.log
+-- on
+main
+  run
+    WithLog.<locals>.log
+  C
+edges:
+main | run | call run @5a8d9327
+main | C | construct C no init
+run @5a8d9327 | c.log | call WithLog.<locals>.log

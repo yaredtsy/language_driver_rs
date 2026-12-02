@@ -7,8 +7,8 @@ mod common;
 
 use std::path::Path;
 
-use common::{STYLE, call_graph, cases, open_project};
-use typescript_analysis::{Cancel, Entry, Options, Project};
+use common::{call_graph, cases, open_project};
+use typescript_analysis::{Cancel, Entry, Project};
 
 const KEYS: [&str; 4] = [
     "function_typed_value_from_parameter",
@@ -28,7 +28,7 @@ fn counts(entry: &str) -> ([u64; 4], u64) {
             qualname: entry,
             occurrence: 0,
         },
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .unwrap_or_else(|| panic!("no def `{entry}`"));
@@ -78,7 +78,7 @@ fn the_four_add_up_to_the_total_for_every_policy_entry_and_scenario() {
                 qualname: &case.entry,
                 occurrence: 0,
             },
-            &Options::new(STYLE),
+            &common::engine_options(),
             &Cancel::new(),
         )
         .unwrap_or_else(|| panic!("{}: no def", case.name));

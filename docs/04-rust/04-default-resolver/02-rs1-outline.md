@@ -10,7 +10,8 @@ RS1
 ├── 5. ranges
 ├── 6. the crate, file by file
 ├── 7. tests
-└── 8. steps
+├── 8. steps
+└── 9. step 7: an `impl` block is a def (D74)
 ```
 
 ## 1. The public function
@@ -46,7 +47,7 @@ input; the driver reads it from `Cargo.toml` and falls back to `LATEST`. `Outlin
 | `macro_rules! m` | yes | `Other("macro")` | `m!` |
 | a function declared in an `extern "C" { }` block | yes | `Function` | `f`. It has no body: a leaf |
 | a function, struct, impl… inside a function body | yes | as above | `outer::{fn}::inner` |
-| an `impl` block itself | **no** | | no name; a naming context for its items |
+| an `impl` block itself | **yes, from step 7** (D74, §9); no until then | `Other("impl")` | `impl S`, `impl T for S`. It is the `parent` of its items and adds nothing to their names |
 | `const _: () = { … };` | **no**, and it adds nothing to the names inside | | the Rust form of D15's "an anonymous container adds nothing" |
 | a closure, an `async` block | no | | rule 3: its calls belong to the enclosing def |
 | enum variants, struct fields | no for now | | `Enum::Variant(a)` is a construction of the enum (RS4) |
@@ -205,7 +206,73 @@ reference-counted values), it is rule 4, and it keeps an engine bump inside one 
 | 4 | items in function bodies, in `const _`, in closures and blocks | snapshots |
 | 5 | occurrence; `syntax_error`; the cut test; the repo's-own-source test | all of §7 |
 | 6 | `rust-cli outline <file> [--label L] [--edition 2015\|2018\|2021\|2024]` (default `Edition::LATEST`: the CLI reads no `Cargo.toml`) | prints the outline of a file of this repo. ✅ 8d38b5b |
+| 7 | an `impl` block is a def (§9) | §9.4 |
 
 Q-RS1 is answered (D29): step 3 builds §3 and §3.1 as written. Nothing is tagged until RS2.
+
+## 9. Step 7: an `impl` block is a def (D74)
+
+Decided by the owner on 2026-12-01, after `rust-v0.1.0`. Not built. The tag after it is `rust-v0.2.0`, and the names of §9.1 freeze there.
+
+**Why.** An impl was a naming context only, so the `parent` of a method was the module, and an editor's tree listed every method flat under
+the file: in 26 of 150 files read (V-NOC), methods of the same bare name (`new`, `fmt`) stood side by side with nothing to tell whose
+they were. With the impl as a def the tree follows the source, and a doc can be attached to an impl. Methods are **not** moved under the
+struct: the struct may be in another file, and a method's bytes are not inside the struct's range.
+
+```
+orders.rs
+├── Order                    Struct
+├── impl Order               Other("impl")
+│   ├── new                  Method   Order::new
+│   └── parse                Method   Order::parse
+└── impl Display for Order   Other("impl")
+    └── fmt                  Method   <Order as Display>::fmt
+```
+
+### 9.1 The impl's own def
+
+| Field | Value |
+|---|---|
+| `kind` | `DefKind::Other("impl")`. No new core kind |
+| `name` | `impl <Self>` or `impl <Trait> for <Self>`, the two texts exactly as `ImplHead` already holds them (I1 to I9: last segment, arguments kept, lifetimes dropped, §3.1). No angle brackets are added: `impl [T]`, `impl dyn Tr`, `impl Tr for &S` |
+| `qualname` | what is around it, as for any def, then the name: `m::impl S`, `outer::{fn}::impl S` |
+| `parent` | the def around the impl (a module, a function, a const, none) |
+| `range` | the engine's `impl` node: its doc comments and attributes to its `}` |
+| `name_range` | the self type, as written |
+| `params` | empty |
+| `marker` | its own outer doc comments, by RS2's rules; `plan_marker` writes one with no new rule |
+
+- The word `impl` and the space are what keep the name from meeting another def's. If the impl were called `S`, an impl written above
+  `struct S` would take occurrence 0 and the struct would become occurrence 1: keys already stored would point at the impl.
+- `unsafe`, `default`, `const`, `!`, the impl's own generics and its `where` clause are not in the name, as they are not in the prefix.
+- Two impls that spell the same header are twins (D15): `impl S` with occurrence 0 and 1. A marker tells them apart for good.
+- An impl with no items (`impl Child for A {}`) is a def with no children.
+- An impl whose header cannot be read is not a def, and neither are its items: I10, unchanged.
+
+### 9.2 Its items
+
+- `parent` is the impl. **Nothing else of an item changes**: not its qualname, name, occurrence, range or marker.
+- So the **naming parent** and `parent` are two things now. An item's qualname is built from the nearest enclosing def that is **not an
+  impl**, then the impl's prefix, then its name. `impl S { fn m() {} }` is `S::m`, never `impl S::m`. The `{fn}` test (B1) also asks the
+  naming parent.
+- B7 holds: what stands in a `const _` in an impl (not legal Rust, but it parses) keeps its name; only its `parent` is the impl.
+
+### 9.3 What must not move
+
+- Every qualname, occurrence, range and marker of `rust-v0.1.0` (rule 10). The outline with the impl defs taken out is the old outline,
+  except for `parent`.
+- Every tree, graph and wire of `rust-analysis`: an impl is never an entry (`can_be_entry` already answers `false` for it) and never a
+  call target. `Project`'s list of defs by qualname gains the impls.
+- `rust-cli outline` gains the impl rows, and the items under them are indented one step more.
+
+### 9.4 Proof
+
+| Test | What it holds |
+|---|---|
+| **names do not move** | over every fixture and this repo's own sources: the outline without impl defs equals the frozen one in (qualname, occurrence, kind, range, marker). The frozen side is written from the code **before** the change |
+| fixture `impl_defs.rs` | one impl per row of §9.1: inherent, trait, generic self, generic trait, module prefix, non-path self (`[T]`, `dyn Tr`, `&S`), blanket, empty, `unsafe`, `where`, in a module, in a function, in a method, twins, an impl **above** its struct (the struct keeps occurrence 0) |
+| fixture `marker_impl.rs` | a marker on an impl is read; the impl's marker is not its methods', and a method's is not the impl's |
+| `marker_round_trip`, the rustfmt test, the cut test | they run over every def of every fixture, so they cover impls with no change |
+| `rust-analysis` | the whole suite green with no snapshot of a tree, graph or wire changed; one test that an impl asked as an entry gives `None` |
 
 Next: [`03-rs2-markers.md`](03-rs2-markers.md)

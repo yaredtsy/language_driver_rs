@@ -17,10 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use common::STYLE;
-use typescript_analysis::{
-    Budget, Cancel, EdgeTo, Entry, Graph, OpenError, Options, Session, Sources,
-};
+use typescript_analysis::{Budget, Cancel, EdgeTo, Entry, Graph, OpenError, Session, Sources};
 
 /// One folder per test.
 const CASES: [&str; 16] = [
@@ -87,7 +84,7 @@ fn small(case: &str) -> PathBuf {
 }
 
 fn open(root: &Path) -> Session {
-    Session::open(root, Path::new("src/main.ts"), Options::new(STYLE)).unwrap()
+    Session::open(root, Path::new("src/main.ts"), common::engine_options()).unwrap()
 }
 
 fn graph(session: &Session) -> Option<Graph> {
@@ -539,7 +536,7 @@ fn real_session() -> (Session, String, String) {
     let session = Session::open(
         Path::new(&var("TS_REFRESH_ROOT")),
         Path::new(&file),
-        Options::new(STYLE),
+        common::engine_options(),
     )
     .unwrap_or_else(|error| panic!("the project does not open: {error:?}"));
     (session, file, entry)

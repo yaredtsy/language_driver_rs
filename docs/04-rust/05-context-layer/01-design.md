@@ -12,7 +12,8 @@ the context layer
 ├── 8. closures: one decision to make  (Q-RC1)
 ├── 9. not built: possible implementations  (D36)
 ├── 10. which file changes in which phase
-└── 11. how it is tested
+├── 11. how it is tested
+└── 12. the engine's MIR (an option RC0 decides), and a value nobody passed (D60)  (added 2026-11-24)
 ```
 
 **Not scheduled** (D3; the roadmap's "measure first"). This is the design layer 1 is built to receive. Each phase has a file of its own;
@@ -271,5 +272,166 @@ that names the lost road says which part), not to list impls.
 | scenarios at `Level::Precise`, **per scenario** | the shared definition of done; needs the testkit change of [`../02-architecture.md`](../02-architecture.md) §9 |
 | a real project before and after: contexts, walks, time, and each `open_*` counter | whether the phase was worth it; written in `ENGINE.md` |
 | the frozen `open_*` counts of every policy and context entry (`rust-analysis/tests/snapshots/trees/open_counts.txt`, from RS4 step 9b) | layer 1 never changes how open a site is by accident. A phase that closes sites **on purpose** edits that file in its own commit, and the review reads each changed line |
+
+## 12. The engine's MIR, and a value nobody passed
+
+Added 2026-11-24, after reading [blaze](https://github.com/indexable-inc/blaze): a Rust build tool whose first version was built on
+rust-analyzer, and which runs its own whole-program analyses (which impl a `dyn` call reaches, what a function's effects are) over
+function bodies. I read its design notes (`docs/v2/plan/design/`: `devirt.md`, `effect-summary.md`, `polymorph.md`,
+`refined-values.md`, `frontend.md`); I ran none of it, and its numbers are its own claims. Two of its ideas looked as if they fit this
+layer. The first (§12.1) is a spike in RC0 with a number that decides. The second was put to the owner as Q-RC4 and **declined** the
+same day; §12.2 now holds the owner's rule instead (D60).
+
+What it confirms, so that nobody reads it again for these: its summaries are keyed by a function **plus its type arguments**, as §3;
+it shares one summary between type arguments the body cannot tell apart, as RC1 §5's relevant parameters; and a set that grew past a
+cap becomes "unknown" rather than a part of the truth, as rule 6.
+
+### 12.1 The body: our own events, or the engine's MIR (S-RC4)
+
+RC3 §2 has `sem` lower a body to a list of `Event`s, with `Branch`, `Loop` and `Exit` for control flow. That means one lowering rule,
+written and tested by us, for each construct: `if`, `match` with guards, `if let`, `let else`, `?`, `while let`, `for`, a `break` with
+a label or a value. `Exit` already shows the strain: "this path does not reach what follows" is not true of `break 'outer`, which
+does reach what follows the outer loop.
+
+The engine has done that lowering. Its **MIR** (mid-level intermediate representation) is the body as a graph: *basic blocks*, each a
+straight run of simple statements that ends in one jump, branch or call. rust-analyzer builds it for its const evaluator and borrow
+checker; blaze runs every one of its body analyses on it.
+
+> **🦀 Rust note: what MIR looks like.** `let w: Box<dyn Writer> = if fast { Box::new(Json) } else { Box::new(Csv) }; w.write();`
+> becomes, roughly:
+>
+> ```
+> bb0:  switch(fast) → bb1, bb2
+> bb1:  _2 = Box::new(Json)  → bb3            _2: Box<Json>
+> bb2:  _3 = Box::new(Csv)   → bb4            _3: Box<Csv>
+> bb3:  _1 = _2 as Box<dyn Writer> (Unsize)   → bb5        ← a birth, written out as a cast
+> bb4:  _1 = _3 as Box<dyn Writer> (Unsize)   → bb5
+> bb5:  Writer::write(&*_1)  → bb6            ← the call; `&*_1` borrows what the box points at, not the box
+> ```
+>
+> There is no `if` left, only blocks and arrows. An analysis over such a graph is always the same loop, whatever the source looked
+> like: keep a state per block, and when a block's end state changes, visit the blocks it points to again, until nothing changes. A
+> loop in the source is just an arrow that points backwards, so it needs no rule of its own. This is the standard *worklist* algorithm,
+> and it is what the borrow checker itself runs.
+
+| | Our events (RC3 §2 as written) | The engine's MIR |
+|---|---|---|
+| control flow | one rule per construct, ours | already a graph |
+| loops | RC3 §3's "until the state at the head stops changing", per `Loop` | the worklist; nothing special |
+| births | `expr_adjustments` on each expression (S-RC3's table, row by row) | explicit casts, each with its operand and target type |
+| "a `&mut` to the box" against "a borrow to reach the object" (RC3 §6's **[check]**) | to be told apart from the adjustments | told apart by the borrowed place: the second has a `Deref` in it |
+| fields (RC5) | `Expr::Record`, `Expr::Field`, `AssignField`, patterns: each lowered by us | a place with a `Field` step, on either side of an assignment; patterns are already taken apart |
+| the context's type arguments | `close(t, env.types)`, ours | `monomorphized_mir_body` puts them in |
+| the sites | the same list as layer 1's, by construction | **must be joined** to layer 1's list through each call's source span. If that join is not exact, MIR cannot be used |
+| a body with a type error | lowered anyway; what resolves is followed | **no MIR at all** (`ENGINE.md`): the whole body keeps layer 1's answers. With proc macros off such bodies exist |
+| the engine surface it leans on | `Semantics`, the surface layer 1 already uses | `hir::mir`, public under a `FIXME: Properly encapsulate`: more likely to move at a bump |
+
+Rule 4 holds in both: `sem` hands `walk.rs` an owned form with no engine type, and `walk.rs` can be unit-tested on forms built by
+hand. With MIR that form is a small graph instead of a tree of events:
+
+```rust
+// sem/flow.rs, if S-RC4 chooses MIR. Block 0 is the entry.
+pub(crate) struct Flow<'p> { pub blocks: Box<[Block<'p>]> }
+pub(crate) struct Block<'p> { pub steps: Box<[Step<'p>]>, pub next: Box<[u32]> }     // `next`: the blocks this one can jump to
+pub(crate) enum Step<'p> {
+    Site(u32),                                   // an index into sem.sites(f), as today
+    Assign { to: PlaceRef, value: Expr<'p> },    // a local, or a field path of one (RC5)
+    Lose { local: LocalId },                     // a `&mut` to the local itself left our sight
+}
+```
+
+**It depends on a choice not made yet.** TypeScript's plan keeps **one value per variable**, the join of everything assigned to it,
+and no state per path ([`03-typescript/12-context-layer/01`](../../03-typescript/12-context-layer/01-where-we-start.md)). If Rust
+takes that rule when this folder is read against TypeScript's (RC0's step 0), the order of statements stops mattering, and the first
+two rows of the table are no longer a gain: what is left for MIR is the births, the `&mut` test and the fields. So S-RC4 is answered
+after step 0, not before.
+
+My recommendation: run S-RC4 and let its first number decide. MIR is worth its risks only if nearly every body that holds an erased
+local lowers on the three projects **and** the join to layer 1's sites is exact. Otherwise RC3 §2 stands as written, and this section
+has still paid for itself with the answer to RC3 §6's check.
+
+### 12.2 A value nobody passed: the default written in the code (D60; Q-RC5)
+
+**Decided by the owner on 2026-11-24 (D60), and it replaces what this section proposed earlier the same day.**
+
+Three `Unknown`s of this design share one cause, that no walked caller handed the value over:
+
+| Case | Where the design gives up |
+|---|---|
+| the receiver of an **entry**: `Pipe::run` asked for by itself, so `self` is the open key | RC6 §2: "the entry's own parameters: nobody told us" |
+| a struct inside a wrapper or a collection: `Arc<Pipe>`, `Vec<Pipe>`, `Mutex<Pipe>` | RC6 D, tier by tier |
+| a struct read from a static, sent through a channel, captured by a spawned task | RC6 §2, known limits |
+
+The first is the one that matters. V-NOC asks for a tree per def, so a `&self` method is the usual entry, and for it RC5 changes
+nothing: `self.sink.write()` still shows the trait's declaration.
+
+**The rule (D60): where nothing is known, use the default the code itself writes; never go looking at what other code passes or
+stores.** It is what Python does, read in its code on 2026-11-24:
+
+| | Python, as built | Where |
+|---|---|---|
+| a method asked as an entry | one new object of its class is made and `__init__` is walked on it **with no arguments**, hidden (its nodes are dropped, what it stored on `self` stays). The method then runs on that object | `interp/entry.rs`, `build_object` |
+| a parameter that got no argument | its **default value**; if it has none, its **annotation**, as an object of that type; else unknown | `interp/bind.rs`, `default_value`, `annotation_fallback` |
+| the callers of the function, or other code that writes the attribute | **never searched** | nothing in `interp/` does |
+
+The owner's words: "if there was no context, use the default available on init or type. I do not want to show which other calls, like
+jedi did: it checks which parameters are sent to that function and shows them. I disabled that feature. When I analyse a method in a
+class, I only run init and use the default."
+
+**What was proposed here, and why it is not built.** "A private field's set": a field without `pub` can be written only inside its
+struct's module, so the join of every value that module writes into it is complete, and an entry's `self.sink` could be answered from
+it. It is sound, and it is declined all the same, because of what it shows: under `Pipe::run` asked alone it lists every type **some
+other code** stored in `sink`. That is jedi's search turned from parameters to fields, and the answer to "what does this method call"
+would change when an unrelated function elsewhere in the module is edited. The same goes for its "one step further" (a private
+function's parameter as the join of its callers' arguments). Do not propose either again without a new reason.
+
+**What the rule means in Rust.** Two of Python's three rows carry over directly:
+
+- *A parameter nobody passed is its declared type.* Rust parameters have no default values, so this is all there is, and it is what
+  the open key already says: an erased parameter is `Unknown`, and its sites show the engine's answer, the trait's declaration (RC4 §3).
+  Nothing to build.
+- *Callers and other writers are never searched.* Nothing to build; a rule to keep. So the last two cases of the table above (a
+  struct inside a wrapper, a struct from a static or another thread) stay `Unknown` until RC6 follows the value there.
+
+The third does not carry over by itself, and is **Q-RC5**: Rust has no `__init__`. A type can have a `Default` impl, a `new`, several
+constructors, or none. Which one is "init, run with no arguments"?
+
+| Candidate, in the order I would try them | What `self` becomes for the entry | Note |
+|---|---|---|
+| 1. `impl Default for S` in project code | the return value of `<S as Default>::default`, walked under the open key | the language's own name for "the default value of this type". A derived `Default` gives each field its type's `default()`, which for a `Box<dyn T>` exists only if the project wrote one |
+| 2. an associated function `new` (no `self`, returns `Self`, `S`, or a `Result` / `Option` of it) | the return value of `S::new`, walked under the open key: a parameter is its declared type, so a field **set from a parameter** stays `Unknown` (the declaration), and a field `new` **fills itself** (`sink: Box::new(Json)`) is known | `new` is the Rust API Guidelines' name for the primary constructor (C-CTOR). Choosing by name is a convention, so it is counted (`entry_self_from_new`) |
+| 3. neither | the open key, as today: every field is its declared type | layer 1's answer. Never a join over the type's other constructors: with several there is no "the init", and joining them is the declined proposal again |
+
+One more default that Rust writes **on the type**: `struct Pipe<W: Writer = Json>`. For an entry in `impl<W: Writer> Pipe<W>`, the
+slot of `W` could start from `Json`, the default the author wrote, instead of `None`. Part (b) of Q-RC5.
+
+**How it sits with the rules.**
+
+- Rule 1: the init's value goes into the **entry's key** (the receiver's slot of `Key.erased`), as Python's built object is bound
+  before the root context's key is made. The entry's summary is still a function of its key. An entry whose type has no init keeps
+  the open key and its zero digest.
+- The init is asked for as a context of its own, through the same handle that gives any callee's return value (RC4 §4). It is not
+  drawn under the entry: Python's is hidden too.
+- Rules 5 and 6: init gives a complete value or `Unknown` per field, like any return value; an `Unknown` field shows the declaration.
+- It needs RC4 (return values) and RC5 (`Fields`). So it is a step at the end of RC5, not a phase.
+
+**An example.**
+
+```rust
+struct Pipe { sink: Box<dyn Writer>, log: Box<dyn Writer> }
+impl Pipe {
+    fn new(sink: Box<dyn Writer>) -> Pipe { Pipe { sink, log: Box::new(Json) } }
+    fn run(&self) { self.sink.write(); self.log.write() }
+}
+```
+
+| Request | Shows |
+|---|---|
+| entry `main`, which calls `Pipe::new(Box::new(Csv)).run()` | `run` → `<Csv as Writer>::write`, `<Json as Writer>::write`: followed through the key (RC5) |
+| entry `Pipe::run`, today and after RC5 | `run` → `Writer::write`, `Writer::write`: two declarations |
+| entry `Pipe::run`, with the rule (candidate 2) | `run` → `Writer::write` (the declaration: `sink` came from a parameter nobody passed), `<Json as Writer>::write` (`new` filled `log` itself) |
+
+RC0's S-RC5 measures how often an entry gains something: how many project types with an erased field have a `Default` or a `new`, and
+how many of those fields the init fills itself.
 
 Next: [`02-rc0-spikes.md`](02-rc0-spikes.md)

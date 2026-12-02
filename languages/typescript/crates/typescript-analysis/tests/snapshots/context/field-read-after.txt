@@ -1,0 +1,19 @@
+== main
+-- off
+main
+  W
+    real [Passed]
+edges:
+W.constructor | real | pass real
+W.constructor | (this as Writer).write | unresolved function_typed_value
+main | W | construct W init W.constructor
+-- on
+main
+  W
+    real [Passed]
+    real
+edges:
+W.constructor @29c21a05 | real | pass real
+W.constructor @29c21a05 | (this as Writer).write | call real
+W.constructor @29c21a05 | (this as Writer).write | unresolved function_typed_value
+main | W | construct W init W.constructor @29c21a05

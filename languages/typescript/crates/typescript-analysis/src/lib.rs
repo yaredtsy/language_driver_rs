@@ -1,12 +1,20 @@
 //! SLOW: project loading, call sites, call graph. The `sem` module is the only code that imports the checker.
 
 mod calls;
+mod caps;
 mod env;
+mod eval;
+mod flow;
 mod key;
+mod needs;
+mod nested;
+mod relevance;
 #[cfg(test)]
 mod scratch;
 mod sem;
 mod session;
+mod trust;
+mod value;
 mod walk;
 
 use std::fmt;
@@ -19,7 +27,8 @@ pub use analyzer_core::graph::{
 pub use analyzer_core::render::{Mark, Node, RenderOptions, render, to_text};
 pub use analyzer_core::solve::{Budget, Cancel, Limits};
 pub use analyzer_core::wire::{Frame, LineSpan, Sources, WireOptions, WireStyle, merge, wire};
-pub use calls::{Breakdown, Options, breakdown, call_graph};
+pub use calls::{Breakdown, Options, Precision, breakdown, call_graph};
+pub use key::CONTEXT_ID_VERSION;
 pub use session::{Refreshed, Session};
 pub use typescript_syntax::{DefKind, MarkerStyle, Placement, Span};
 
@@ -156,6 +165,11 @@ impl Project {
         self.sem.defs_named(file, qualname, marker)
     }
 }
+
+/// Not API: for this crate's tests (feature `__testing`).
+#[cfg(feature = "__testing")]
+#[doc(hidden)]
+pub mod testing;
 
 #[cfg(feature = "__proof")]
 #[doc(hidden)]

@@ -1,0 +1,27 @@
+== main
+-- off
+main
+  emit
+    Writer.write
+      base
+  JsonWriter
+edges:
+Writer.write | base | call base
+emit | w.write | call Writer.write
+main | emit | call emit
+main | JsonWriter | construct JsonWriter no init
+-- on
+main
+  emit
+    Writer.write
+      base
+    JsonWriter.write
+      json
+  JsonWriter
+edges:
+JsonWriter.write | json | call json
+Writer.write | base | call base
+emit @875acee2 | w.write | call JsonWriter.write
+emit @875acee2 | w.write | call Writer.write
+main | emit | call emit @875acee2
+main | JsonWriter | construct JsonWriter no init

@@ -1,0 +1,175 @@
+== getThing
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== save
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== other
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== open
+params:
+  #0 capable
+vars:
+  opts@4 param#0 capable uses(receiver, called: onDone)
+sites:
+  call member(param#0, onDone) on param#0 ()
+anons: 0
+handed: none
+== literals
+params:
+  #0 capable
+vars:
+  x@7 param#0 capable
+  k@8 = data
+  short@10 capable = {save: def save, other: def other, m: def literals.<locals>.short.m, ...param#0, ?} uses(passed: open#0)
+sites:
+  call def open ({onDone: def save})
+  call def open (var short@10)
+anons: 0
+handed:
+  save def save
+  save def save
+  other def other
+  save def save
+  short def literals.<locals>.short.m written
+== literals.<locals>.short.m
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== members
+params:
+  #0 capable
+vars:
+  o@13 param#0 capable uses(receiver, called: b)
+sites:
+  call member(member(param#0, a), b) on member(param#0, a) ()
+  call member(member(param#0, a), b) on member(param#0, a) ()
+  call member(member(param#0, a), b) on member(param#0, a) ()
+  call ? ()
+  call ? on ? ()
+anons: 0
+handed: none
+== Props
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none
+== patterns
+params:
+  #0 pattern capable names: var onClose@20 var deep@20 var opt@20 var rest@20
+vars:
+  onClose@20 capable = member(param#0, onClose)
+  deep@20 capable = member(member(param#0, nested), deep)
+  opt@20 capable = default(member(param#0, opt), def save)
+  rest@20 capable = omit(param#0; onClose, nested, opt) uses(passed: open#0)
+sites:
+  call var onClose@20 ()
+  call var deep@20 ()
+  call var opt@20 ()
+  call def open (var rest@20)
+anons: 0
+handed:
+  save def save
+  rest var rest@20
+== locals
+params:
+  #0 capable
+vars:
+  p@26 param#0 capable uses(names: var onClose@27 var opt@27)
+  onClose@27 capable = member(param#0, onClose)
+  opt@27 capable = default(member(param#0, opt), def other)
+  first@28 capable open
+sites:
+  call var onClose@27 ()
+  call var opt@27 ()
+  call var first@28 ()
+anons: 0
+handed:
+  other def other
+  save def save
+== Panel
+params:
+  #0 capable
+vars:
+  props@33 param#0 capable uses(receiver, called: onClose)
+sites:
+  call member(param#0, onClose) on param#0 ()
+anons: 0
+handed: none
+== elements
+params:
+  #0 capable
+vars:
+  extra@37 param#0 capable
+sites:
+  jsx def Panel ({onClose: def save, label: data})
+  jsx def Panel ({...param#0, label: data, children: ?})
+anons: 0
+handed:
+  save def save
+== children
+params: none
+vars: none
+sites:
+  jsx def Panel ({onClose: def save})
+  jsx def Panel ({onClose: def save, children: ?})
+  jsx def Panel ({onClose: def save})
+anons: 0
+handed:
+  save def save
+  save def save
+  save def save
+== restPattern
+params:
+  #0 rest pattern names: var first@57
+vars:
+  first@57 capable open
+sites:
+  call var first@57 ()
+anons: 0
+handed: none
+== arrayPattern
+params:
+  #0 pattern names: var first@58
+vars:
+  first@58 capable open
+sites:
+  call var first@58 ()
+anons: 0
+handed: none
+== dataPattern
+params:
+  #0 pattern capable names: var id@59
+vars:
+  id@59 = member(param#0, id)
+sites: none
+anons: 0
+handed:
+  id var id@59
+== restObject
+params:
+  #0 rest pattern names: var length@60
+vars:
+  length@60
+sites: none
+anons: 0
+handed: none
+== FILE
+params: none
+vars: none
+sites: none
+anons: 0
+handed: none

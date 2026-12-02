@@ -1,0 +1,30 @@
+== main
+-- off
+main
+  go
+    W.write
+      first
+  W
+    real [Passed]
+    make
+edges:
+W.constructor | real | pass real
+W.constructor | make | call make
+W.write | first | call first
+go | w.write | call W.write
+main | go | call go
+main | W | construct W init W.constructor
+-- on
+main
+  go
+    real
+  W
+    real [Passed]
+    make
+edges:
+W.constructor | real | pass real
+W.constructor | make | call make
+go @505ba47a | w.write | call real
+go @505ba47a | w.write | unresolved function_typed_value
+main | go | call go @505ba47a
+main | W | construct W init W.constructor

@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use typescript_analysis::{
-    Cancel, Entry, Graph, MarkerStyle, OpenError, Options, Placement, Project, RenderOptions,
-    Session, StableDef, WireOptions, WireStyle, breakdown, wire,
+    Cancel, Entry, Graph, MarkerStyle, OpenError, Placement, Project, RenderOptions, Session,
+    StableDef, WireOptions, WireStyle, breakdown, wire,
 };
 
 mod common;
@@ -36,7 +36,7 @@ fn graph_in(root: &Path, entry: &str) -> Graph {
         &project,
         "src/main.ts",
         &entry,
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .unwrap()
@@ -190,7 +190,13 @@ fn entry_in(root: &Path, file: &str, qualname: &str) -> Option<Graph> {
         qualname,
         occurrence: 0,
     };
-    call_graph(&project, file, &entry, &Options::new(STYLE), &Cancel::new())
+    call_graph(
+        &project,
+        file,
+        &entry,
+        &common::engine_options(),
+        &Cancel::new(),
+    )
 }
 
 #[test]
@@ -231,7 +237,12 @@ fn a_file_outside_the_root_does_not_open() {
 
 #[test]
 fn a_session_with_a_file_outside_the_root_gives_the_same_error() {
-    let error = Session::open(&app(), Path::new("../shared/lib.ts"), Options::new(STYLE)).err();
+    let error = Session::open(
+        &app(),
+        Path::new("../shared/lib.ts"),
+        common::engine_options(),
+    )
+    .err();
     assert_eq!(error, Some(OpenError::OutsideRoot));
     assert_eq!(
         OpenError::OutsideRoot.to_string(),

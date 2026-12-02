@@ -122,7 +122,7 @@ then measured, then cheaper, with a test that the edge sets are identical with a
 
 | | Rule |
 |---|---|
-| the entry | walked under the open key. A generic entry therefore shows declarations at its own open sites, exactly as layer 1: nobody told us its types. Its callees get whatever closed types it passes |
+| the entry | walked under the open key. A generic entry therefore shows declarations at its own open sites, exactly as layer 1: nobody told us its types, and its callers are never searched for them (D60). Its callees get whatever closed types it passes. Open, Q-RC5 (b): whether a slot starts from a **default the type writes** (`struct Pipe<W: Writer = Json>`) instead of `None` |
 | a method as the entry, in `impl Pipe<Json>` | the impl's own slots are closed by the impl's header, not by a caller; `sem` reads them from the impl's self type, so this entry is **not** open. **[check]** how the engine exposes an impl's fixed arguments |
 | `max_type_depth` | a closed type nested deeper than this is `None`. Stops `fn f<T>(x: T) { f(Some(x)) }`. Counted `key_type_widened` |
 | contexts per function | a **cost** limit: past it, further keys of that function are cut and marked `Incomplete` (design §7). Never "fall back to the open key" |
@@ -136,6 +136,14 @@ applies only if a memo is added later, after a measurement asks for one. It woul
 *below* a memoized context, the solver needs the callee's live `Key` (engine types), which a digest cannot give back. Rule: a memoized
 summary is used when every context below it that the request needs is memoized too; otherwise that body is walked again, which
 recomputes its callees' keys. Bodies are cheap; types are salsa's to remember. **[measure]** the hit rate before doing more.
+
+**If it is ever built: the body's own part of the key is its tokens, not its bytes** (noted 2026-11-24, from blaze's
+`design/token-keys.md`). Hash each token's kind and text and skip whitespace and plain comments; then `cargo fmt`, or a comment
+edited above the function, drops nothing. Two things are ours to add. First, a marker: `/// ID: …` is a doc line (D6), and writing one
+must not drop the def's summary, so doc comments are left out of the hash too (they cannot change a call). Second, positions: a
+summary's sites carry byte offsets, which a reformat moves while the tokens stay equal, so a kept summary would name each site by its
+token's number and turn it into an offset against today's text. The tokens are only the body's **own** part: what the body's names
+resolve to is the engine's, and a change there must still drop the summary.
 
 ## 8. Tests
 

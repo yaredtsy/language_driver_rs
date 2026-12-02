@@ -1,0 +1,23 @@
+== main
+-- off
+main
+  go
+    W.write
+      first
+  X
+edges:
+W.write | first | call first
+go | w.write | call W.write
+main | go | call go
+main | X | construct X no init
+-- on
+main
+  go
+    X.write
+      second
+  X
+edges:
+X.write | second | call second
+go @101e1e41 | w.write | call X.write
+main | go | call go @101e1e41
+main | X | construct X no init

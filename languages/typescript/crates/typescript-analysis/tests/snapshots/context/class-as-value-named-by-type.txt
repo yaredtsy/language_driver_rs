@@ -1,0 +1,29 @@
+== main
+-- off
+main
+  build
+  build
+edges:
+build | C | unresolved function_typed_value
+main | build | call build
+main | build | call build
+uncovered: class=2
+-- on
+main
+  build
+    JsonWriter
+      encode
+  build
+    Sub
+      JsonWriter
+        encode
+      other
+edges:
+JsonWriter.constructor | encode | call encode
+Sub.constructor @23172741 | super | construct JsonWriter init JsonWriter.constructor
+Sub.constructor @23172741 | other | call other
+build @24d64505 | C | construct JsonWriter init JsonWriter.constructor
+build @9a85e6c5 | C | construct Sub init Sub.constructor @23172741
+main | build | call build @24d64505
+main | build | call build @9a85e6c5
+uncovered: class=2

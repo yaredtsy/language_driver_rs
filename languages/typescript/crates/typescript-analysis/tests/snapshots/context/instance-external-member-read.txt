@@ -1,0 +1,17 @@
+== main
+-- off
+main
+  empty
+  Bag
+edges:
+empty | c.clear | unresolved function_typed_value
+main | empty | call empty
+main | Bag | construct Bag no init
+-- on
+main
+  empty
+  Bag
+edges:
+empty @00c25ad3 | c.clear | unresolved function_typed_value
+main | empty | call empty @00c25ad3
+main | Bag | construct Bag no init

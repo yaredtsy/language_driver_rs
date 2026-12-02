@@ -1,0 +1,23 @@
+== main
+-- off
+main
+  emit
+    Writer.write
+      base
+  CsvWriter
+edges:
+Writer.write | base | call base
+emit | w.write | call Writer.write
+main | emit | call emit
+main | CsvWriter | construct CsvWriter no init
+-- on
+main
+  emit
+    Writer.write
+      base
+  CsvWriter
+edges:
+Writer.write | base | call base
+emit @0382dcfc | w.write | call Writer.write
+main | emit | call emit @0382dcfc
+main | CsvWriter | construct CsvWriter no init

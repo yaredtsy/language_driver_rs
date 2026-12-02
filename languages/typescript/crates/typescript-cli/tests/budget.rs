@@ -2,7 +2,8 @@
 //! on the shared scenarios.
 //!
 //! The expected output of each case was written before the run. `tests/snapshots/no-budget/` is the output of this program at `4b975f3`, the commit
-//! before the flags: a request with no flag must still print exactly that.
+//! before the flags: a request with no budget flag must still print exactly that. Every run here passes `--engine-only` (the context layer is the default
+//! since TC5 step 8, D64): these tests pin the engine's trees and the budget, not the layer's.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -21,12 +22,12 @@ fn snapshot(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// `typescript-cli calls <scenario>/typescript main.ts --entry main <flags>`.
+/// `typescript-cli calls <scenario>/typescript main.ts --entry main --engine-only <flags>`.
 fn calls(scenario_name: &str, flags: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_typescript-cli"))
         .arg("calls")
         .arg(scenario(scenario_name))
-        .args(["main.ts", "--entry", "main"])
+        .args(["main.ts", "--entry", "main", "--engine-only"])
         .args(flags)
         .output()
         .unwrap()
@@ -157,10 +158,10 @@ fn one_frontier_context_is_a_cut_node_under_each_caller() {
     );
 }
 
-// --- no flag: what the program printed before the flags ---
+// --- no budget flag: what the program printed before the flags (with the engine's resolver alone: `calls` passes `--engine-only`) ---
 
 #[test]
-fn with_no_flag_every_output_is_what_it_was() {
+fn with_engine_only_every_output_is_what_it_was() {
     for (scenario_name, mode, flag) in [
         ("straight-line", "tree", None),
         ("straight-line", "wire", Some("--wire")),

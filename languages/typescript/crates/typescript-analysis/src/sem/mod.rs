@@ -37,6 +37,9 @@ use crate::OpenError;
 mod collect;
 #[cfg(test)]
 mod coverage;
+mod field;
+/// A def's body read once into plain data (`crate::flow`), for the context layer.
+mod flow;
 mod handed;
 mod hierarchy;
 mod project;
@@ -56,7 +59,7 @@ use project::{
     INFERRED, Owner, find_owner, inferred_config, place_between, relative_to, to_engine_path,
     under_root,
 };
-pub(crate) use resolve::{FunctionOrigin, Init, Resolved, Why};
+pub(crate) use resolve::{Fits, FunctionOrigin, Init, Resolved, Why};
 pub(crate) use stamps::Stamps;
 pub(crate) use uncovered::Uncovered;
 pub(crate) use view::{UNHANDLED_KEY, counted};
@@ -235,10 +238,14 @@ pub struct Sem {
     _not_shared: PhantomData<Cell<()>>,
     /// Whether a checker handle is out (`Sem::checker`).
     checker_held: Cell<bool>,
+    /// How many times a handle was asked for while one was out (`Sem::try_checker`): each was refused and answered "cannot say". Read by the request (`checker_busy`).
+    checker_busy: Cell<u64>,
     /// One outline per (file, marker label), made on first use. A `Sem` is not `Sync`, so a `RefCell` is enough.
     file_defs: RefCell<FileDefsCache>,
     /// What the walk of each def's body found, made on first use, by the def's node: its sites, the defs it stops at, the references by name.
     bodies: RefCell<HashMap<P<Node>, Arc<Body>>>,
+    /// The numbers the defs of this program are given, and the table of each def's body (`Sem::flow`).
+    flows: flow::Flows,
     // Fields drop in this order, after `Drop::drop` has freed the program: the loaders' regions, then the program's own.
     _loaders: Arc<ProgramRegions>,
     region: Region,
@@ -362,8 +369,10 @@ impl Sem {
             config_file,
             _not_shared: PhantomData,
             checker_held: Cell::new(false),
+            checker_busy: Cell::new(0),
             file_defs: RefCell::new(HashMap::new()),
             bodies: RefCell::new(HashMap::new()),
+            flows: flow::Flows::new(),
             _loaders: loaders,
             region,
         };
@@ -618,6 +627,7 @@ impl Sem {
             refs: collector.refs,
             destructured: collector.destructured,
             assigns: collector.assigns,
+            anons: collector.anons,
             unhandled,
         });
         self.bodies.borrow_mut().insert(node, Arc::clone(&made));
@@ -888,19 +898,35 @@ impl Drop for HeldChecker<'_> {
 }
 
 impl Sem {
-    /// The checker, for one question at a time: drop the result before asking for it again. A second handle while one is held is a `debug_assert!`
-    /// failure, where it would otherwise wait for ever.
-    pub(super) fn checker(&self) -> HeldChecker<'_> {
+    /// The checker, for one question at a time: drop the result before asking for it again. A second handle while one is held is refused (`try_checker`),
+    /// where taking it would wait for ever; here a refusal is also a `debug_assert!` failure, so the debug suite fails loudly. A release build answers `None`
+    /// and the caller says what it says when it cannot say.
+    pub(super) fn checker(&self) -> Option<HeldChecker<'_>> {
+        let held = self.try_checker();
         debug_assert!(
-            !self.checker_held.get(),
+            held.is_some(),
             "one checker handle at a time: a second would wait for the first for ever"
         );
+        held
+    }
+
+    /// The checker, or `None` when a handle is out (counted in `checker_busy`): a second handle would wait for the first for ever (H1).
+    pub(super) fn try_checker(&self) -> Option<HeldChecker<'_>> {
+        if self.checker_held.get() {
+            self.checker_busy.set(self.checker_busy.get() + 1);
+            return None;
+        }
         let handle = self.program.get_type_checker(&Context::default());
         self.checker_held.set(true);
-        HeldChecker {
+        Some(HeldChecker {
             handle,
             held: &self.checker_held,
-        }
+        })
+    }
+
+    /// How many handles were refused so far (`try_checker`): a request reads it at its start and at its end.
+    pub(crate) fn checker_busy(&self) -> u64 {
+        self.checker_busy.get()
     }
 }
 

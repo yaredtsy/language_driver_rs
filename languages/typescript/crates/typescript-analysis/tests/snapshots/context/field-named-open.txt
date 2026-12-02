@@ -1,0 +1,21 @@
+== main
+-- off
+main
+  go
+    W.write
+      first
+  make
+edges:
+W.write | first | call first
+go | w.write | call W.write
+main | go | call go
+main | make | call make
+-- on
+main
+  go
+    real
+  make
+edges:
+go @505ba47a | w.write | call real
+main | go | call go @505ba47a
+main | make | call make

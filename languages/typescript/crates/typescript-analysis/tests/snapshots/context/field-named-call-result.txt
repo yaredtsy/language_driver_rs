@@ -1,0 +1,17 @@
+== main
+-- off
+main
+  make
+  W.write
+    first
+edges:
+W.write | first | call first
+main | make | call make
+main | make().write | call W.write
+-- on
+main
+  make
+  real
+edges:
+main | make | call make
+main | make().write | call real

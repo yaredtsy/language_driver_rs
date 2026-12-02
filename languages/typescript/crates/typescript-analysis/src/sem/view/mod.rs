@@ -14,7 +14,7 @@
 //!   as `engine_kind_unhandled` (`counted`).
 #![allow(
     clippy::disallowed_methods,
-    reason = "this module is the one place the engine's panicking accessors are called: every call is behind a `cast` of the kinds the accessor handles"
+    reason = "this module is the one place the engine's panicking accessors and downcasts (`as_binary_expression`, …) are called: every call is behind a `cast` of the kinds it handles"
 )]
 
 use std::cell::Cell;
@@ -76,10 +76,11 @@ macro_rules! view {
 }
 
 view! {
-    /// A node that has an expression: the engine's `expression` handles each of these kinds, and answers `Some` for all of them.
+    /// A node that has an expression: the engine's `expression` handles each of these kinds. It answers `Some` for all of them but `JsxExpression`, which
+    /// holds none in `{}` (an empty attribute or child).
     HasExpression: PropertyAccessExpression | ElementAccessExpression | ParenthesizedExpression | CallExpression | NewExpression
         | ExpressionWithTypeArguments | ComputedPropertyName | NonNullExpression | TypeAssertionExpression | AsExpression
-        | SatisfiesExpression | AwaitExpression | SpreadAssignment | Decorator
+        | SatisfiesExpression | AwaitExpression | SpreadAssignment | Decorator | JsxExpression | JsxSpreadAttribute | SpreadElement
 }
 
 impl HasExpression {
@@ -116,7 +117,7 @@ impl CallOrNew {
 
 view! {
     /// A node that can hold an initializer (`= value`).
-    Initialized: VariableDeclaration | Parameter | BindingElement | PropertyDeclaration | PropertyAssignment | EnumMember
+    Initialized: VariableDeclaration | Parameter | BindingElement | PropertyDeclaration | PropertyAssignment | EnumMember | JsxAttribute
 }
 
 impl Initialized {
@@ -193,6 +194,165 @@ impl NameToken {
     }
 }
 
+view! {
+    /// `a + b`, `a = b`, `a && b`: two operands and an operator.
+    Binary: BinaryExpression
+}
+
+impl Binary {
+    pub(super) fn left(self) -> P<Node> {
+        self.0.as_binary_expression().left()
+    }
+
+    pub(super) fn right(self) -> P<Node> {
+        self.0.as_binary_expression().right()
+    }
+
+    /// The kind of the operator token (`EqualsToken`, `BarBarToken`, …).
+    pub(super) fn operator(self) -> Kind {
+        self.0.as_binary_expression().operator_token.kind()
+    }
+}
+
+view! {
+    /// `!a`, `-a`, `++a`: an operator before its operand.
+    PrefixUnary: PrefixUnaryExpression
+}
+
+impl PrefixUnary {
+    /// The kind of the operator token (`ExclamationToken`, `MinusToken`, `PlusPlusToken`, …).
+    pub(super) fn operator(self) -> Kind {
+        self.0.as_prefix_unary_expression().operator
+    }
+}
+
+view! {
+    /// `a[b]`: the expression inside the brackets.
+    ElementAccess: ElementAccessExpression
+}
+
+impl ElementAccess {
+    pub(super) fn argument(self) -> P<Node> {
+        self.0.as_element_access_expression().argument_expression
+    }
+}
+
+view! {
+    /// `` tag`text` ``: the tag, which is called.
+    TaggedTemplate: TaggedTemplateExpression
+}
+
+impl TaggedTemplate {
+    pub(super) fn tag(self) -> P<Node> {
+        self.0.as_tagged_template_expression().tag
+    }
+}
+
+view! {
+    /// `c ? a : b`: the condition.
+    Conditional: ConditionalExpression
+}
+
+impl Conditional {
+    pub(super) fn condition(self) -> P<Node> {
+        self.0.as_conditional_expression().condition
+    }
+
+    /// `a` of `c ? a : b`.
+    pub(super) fn when_true(self) -> P<Node> {
+        self.0.as_conditional_expression().when_true
+    }
+
+    /// `b` of `c ? a : b`.
+    pub(super) fn when_false(self) -> P<Node> {
+        self.0.as_conditional_expression().when_false
+    }
+}
+
+view! {
+    /// An element of a binding pattern: `a`, `a: b`, `...rest`.
+    Binding: BindingElement
+}
+
+impl Binding {
+    /// `...rest`.
+    pub(super) fn is_rest(self) -> bool {
+        self.0.as_binding_element().dot_dot_dot_token().is_some()
+    }
+}
+
+view! {
+    /// `T`, `Array<T>`, `NS.T` written as a type: the name it refers to.
+    TypeReference: TypeReference
+}
+
+impl TypeReference {
+    pub(super) fn type_name(self) -> P<Node> {
+        self.0.as_type_reference_node().type_name()
+    }
+}
+
+view! {
+    /// `static { … }` in a class: its block.
+    StaticBlock: ClassStaticBlockDeclaration
+}
+
+impl StaticBlock {
+    pub(super) fn body(self) -> P<Node> {
+        self.0.as_class_static_block_declaration().body
+    }
+}
+
+view! {
+    /// A function-like def: the engine's `parameters` reads `function_like_data().unwrap()`, so it is total on these kinds only.
+    FunctionLike: FunctionDeclaration | FunctionExpression | ArrowFunction | MethodDeclaration | GetAccessor | SetAccessor | Constructor
+}
+
+impl FunctionLike {
+    pub(super) fn parameters(self) -> &'static [P<Node>] {
+        self.0.parameters()
+    }
+}
+
+view! {
+    /// A declaration that can hold a call site and can have type parameters: the kinds `Node::type_parameter_list` handles without panicking (an interface or a
+    /// type alias holds no code, so no call site is under one).
+    Generic: ClassDeclaration | ClassExpression | FunctionDeclaration | FunctionExpression | ArrowFunction | MethodDeclaration | GetAccessor | SetAccessor
+        | Constructor
+}
+
+impl Generic {
+    /// `<T, U>` of the declaration: empty when it has none.
+    pub(super) fn type_parameters(self) -> &'static [P<Node>] {
+        self.0.type_parameters()
+    }
+}
+
+view! {
+    /// A parameter: `x`, `...rest`, `this: T`.
+    Parameter: Parameter
+}
+
+impl Parameter {
+    /// `...rest`.
+    pub(super) fn is_rest(self) -> bool {
+        self.0
+            .as_parameter_declaration()
+            .dot_dot_dot_token()
+            .is_some()
+    }
+
+    /// The declared name: an identifier, or a binding pattern.
+    pub(super) fn name(self) -> P<Node> {
+        self.0.as_parameter_declaration().name()
+    }
+
+    /// `= default`.
+    pub(super) fn initializer(self) -> Option<P<Node>> {
+        self.0.as_parameter_declaration().initializer()
+    }
+}
+
 /// The spelling of a name node, from its text as written in `file_text` (`typescript_syntax::spell_name`): a computed name is `[Symbol.iterator]` as written. It
 /// reads text only, so it cannot panic on any kind of name; `None` when the node's span is not inside the text.
 pub(super) fn spelled(file_text: &str, name: P<Node>) -> Option<String> {
@@ -239,10 +399,16 @@ pub(super) fn arguments_of(node: P<Node>) -> &'static [P<Node>] {
     CallOrNew::expect(node).map_or(&[], CallOrNew::arguments)
 }
 
+/// `node.parameters()` of a function-like node; none for any other. A def that is not function-like (a class, a variable, the file's code) has no parameters,
+/// and that is not a failure, so this is a `cast` and not an `expect`.
+pub(super) fn parameters_of(node: P<Node>) -> &'static [P<Node>] {
+    FunctionLike::cast(node).map_or(&[], FunctionLike::parameters)
+}
+
 /// `node.tag_name()` of a JSX element.
 pub(super) fn tag_name_of(node: P<Node>) -> Option<P<Node>> {
     JsxTag::expect(node).map(JsxTag::tag_name)
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

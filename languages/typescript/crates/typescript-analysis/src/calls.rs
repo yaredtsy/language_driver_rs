@@ -1,37 +1,101 @@
 //! The call graph: `TypeScript` is the language the core's flat solver walks, and `call_graph` is the one public function that runs it.
 //!
-//! One context per function (`Key = ()`, digest zeros): TypeScript is not context sensitive yet (`docs/03-typescript/08-later-context-sensitive.md`). The seam
-//! is kept: a target is `Target::Call(func, ())`, and `walk` is the only place that would take a key.
+//! One context per function **and key** (`Lang::Key`): the solver walks each `(function, key)` once. The key is the layer's when `Precision::Precise`
+//! (`walk::key_of`, the only place that makes one: each call into project code passes the key its arguments, and the variables a nested function captures,
+//! make, with the parameters that cannot reach a call left out) and the open key `KeyId::OPEN` (digest zeros) otherwise. With the layer on, it reads each walked
+//! body's table (`Lang::walk`) and asks `eval` about each callee that the engine could only call "a function-typed value"; where the key says which functions
+//! that is, the site draws a call to each (`walk::resolve_from_env`), and every other edge is the engine's.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use analyzer_core::edit::MarkerStyle;
-use analyzer_core::graph::{Basis, DefInfo, EdgeTo, Entry, Graph, StableDef};
+use analyzer_core::graph::{Basis, DefInfo, EdgeTo, Entry, Graph, Site, StableDef};
 use analyzer_core::outline::DefKind;
 use analyzer_core::solve::{Budget, Cancel, Lang, Limits, Solver, Start, Summary};
 
 use crate::Project;
-use crate::env::Env;
-use crate::key::Key;
+use crate::caps::Caps;
+use crate::env::{Env, VARIABLE_WRITE_UNMODELLED};
+use crate::eval::{World, anon_kinds, eval, for_key};
+use crate::flow::{DefId, Expr, FieldFunctions, Flow, MemberOf, Slot, VarId};
+use crate::key::{CanonVar, Key, KeyData, KeyId, Keys};
+use crate::needs::{Reads, needs_of_component};
+use crate::nested::{CaptureList, Nested, ObjectData};
+use crate::relevance::relevant;
 use crate::sem::{Func, FunctionOrigin, Handed, Sem, UNHANDLED_KEY, Uncovered, counted};
+#[cfg(feature = "__testing")]
+use crate::testing::Replaced;
+use crate::trust::{
+    MEMBER_CALL_ON_TRUSTED, MODULE_OBJECT_SHARED, THIS_WRITTEN_OUTSIDE_CLASS, Trust, body_counts,
+    trust_of_component,
+};
+use crate::value::VALUE_WIDENED_SET;
+use crate::value::{Captures, ObjectId, One, Value};
 use crate::walk;
+
+/// The key of the counter in `Stats.language` for a key that named a def or a variable the program does not know: it is the open key then (`intern_key`). It
+/// should never be counted; a number above 0 is a bug to look for.
+pub(crate) const KEY_NAMES_UNKNOWN_DEF: &str = "key_names_unknown_def";
+/// A slot of a key (a parameter, or a captured variable) whose value holds two or more objects, counted once for each, each time a key is made (`intern_key`).
+/// The objects counted are the reduced ones (`eval::for_key`): objects that differ only in data are one object by then and are not counted.
+/// Only objects at the top of the value are counted, not those inside another object: an upper bound for `08-tc4` §10 row 10, read at step 8.
+pub(crate) const KEY_SLOT_OBJECTS_TWO_OR_MORE: &str = "key_slot_objects_two_or_more";
 
 /// How to build a graph. The marker style is how a def's marker is read (`ID: …` in its JSDoc).
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Options {
+    /// The cost limits of the request: core's defaults and the cap on contexts per function ([`CONTEXTS_PER_FUNCTION`]). With `Precision::Default` a function has
+    /// one context, so the cap never cuts there.
     pub limits: Limits,
     pub marker: MarkerStyle<'static>,
+    /// Whether the context layer is on. `Precision::Precise` unless set (D64).
+    pub precision: Precision,
+}
+
+/// How much the analyzer may know about the values a function is given (`docs/03-typescript/12-context-layer/`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Precision {
+    /// The engine's resolver alone: what every release before the first tag with the layer gave (D64).
+    Default,
+    /// The context layer on, and what a caller gets when it names no precision (D64). It reads each walked body's table, splits contexts by the functions a call passes, and where an engine answer is a function-typed value the key resolves, draws a call to each function. A graph has no fewer edges than `Default`'s, bar the sites a callee that is only `undefined` empties.
+    #[default]
+    Precise,
+}
+
+impl Precision {
+    /// The layer this asks for: `None` is off (no table is read), a set is on with those bits, **even an empty one**.
+    pub(crate) fn layer(self) -> Option<Caps> {
+        match self {
+            Precision::Default => None,
+            Precision::Precise => Some(Caps::BUILT),
+        }
+    }
+}
+
+/// The cap on contexts per function (`docs/03-typescript/12-context-layer/03-design.md` §12): Python's `contexts_per_func`.
+pub(crate) const CONTEXTS_PER_FUNCTION: u32 = 64;
+
+/// The cost limits of a request: core's defaults, and the cap on contexts per function.
+pub(crate) fn limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_contexts_per_function = Some(CONTEXTS_PER_FUNCTION);
+    limits
 }
 
 impl Options {
-    /// The default cost limits, and `marker` for reading markers.
+    /// The default cost limits with the cap on contexts per function (it never cuts under `Precision::Default`, where a function has one context), the
+    /// default precision (`Precision::Precise`, D64), and `marker` for reading markers.
     pub fn new(marker: MarkerStyle<'static>) -> Self {
         Options {
-            limits: Limits::default(),
+            limits: limits(),
             marker,
+            precision: Precision::default(),
         }
     }
 }
@@ -43,13 +107,45 @@ pub(crate) struct TypeScript<'p> {
     /// Counters that are not the reason of an edge (`walk::INHERITED_*`), filled as bodies are walked, once each, and put in `Stats.language` by
     /// `call_graph`.
     notes: RefCell<BTreeMap<&'static str, u64>>,
+    /// The defs whose body `Lang::walk` has started in this request (`TypeScript` is made per request). With the layer on one def is walked once for each of
+    /// its keys; what the body *has* is counted by the first walk only (`note_body`).
+    defs_walked: RefCell<HashSet<DefId>>,
+    /// Whether the walk running now is its def's first. True outside any walk, so what a request meets outside one (`start_of`, `call_graph`) counts.
+    first_walk: Cell<bool>,
     /// The defs the walked bodies hand over, by identity, and whether each was written inside an expression (`Sem::handed_over`). Compared with the
     /// graph's edges by `call_graph`, once they are known.
     handed: RefCell<HashMap<StableDef, bool>>,
     /// The ids of the defs described that have a marker another def of their file owns (D34). Described more than once, so a set; `finish` counts the ones the
     /// graph holds.
     demoted: RefCell<HashSet<StableDef>>,
+    /// The sites a walk of this request left with no edge because the callee holds only `undefined` (`walk::resolve_from_env`), for the tests' "never
+    /// fewer edges" (`08-tc4` §0, step 0b).
+    emptied: RefCell<Vec<(Func<'p>, Site)>>,
+    /// The sites a walk of this request replaced the engine's answer at (`walk::replaced`, TC5 step 3): the def, the site, the engine's defs, and the defs
+    /// that stand for them; for the tests' "never fewer edges".
+    replaced: RefCell<Vec<ReplacedSite<'p>>>,
+    /// Every key of this request (`key.rs`); `digest` reads it, and the walk interns into it (`intern_key`).
+    keys: RefCell<Keys>,
+    /// Every list of captured variables of this request (`nested.rs`): a `One::Closure` is a number into it.
+    nested: RefCell<Nested>,
+    /// The env of each file's own code that a variable of it was asked of (`World::module_value`): made once per request, under the open key, and solved once.
+    /// Looked up, never iterated (rule 9). An `Rc`, so the map's borrow is released before the env is evaluated.
+    modules: RefCell<HashMap<DefId, Rc<Env>>>,
+    /// Whether the context layer runs, and with which bits (`Precision::layer`). `None`: no table is read and no `Env` is built.
+    layer: Option<Caps>,
+    /// `Sem::checker_busy` when this request began: the handles refused since are this request's (`finish` counts them as `checker_refused`).
+    checker_busy_at_start: u64,
+    /// Every `(func, key)` `Lang::walk` was asked for, in order: `calls/keyed.rs` walks each again alone.
+    #[cfg(test)]
+    walked: Vec<(Func<'p>, KeyId)>,
+    /// What `measure_contexts` (`calls/keyed.rs`) asks of a solve: whether `key_of` masks the parameters a callee never reads, and every key data it made.
+    #[cfg(test)]
+    measure: RefCell<keyed::Measure>,
 }
+
+/// A site a walk replaced the engine's answer at: the def, the site, the engine's defs, the defs that stand for them, and whether the engine's def is a class
+/// field's initializer, or a method a field stands over (`TypeScript::note_replaced`).
+type ReplacedSite<'p> = (Func<'p>, Site, Vec<Func<'p>>, Vec<Func<'p>>, bool);
 
 impl<'p> TypeScript<'p> {
     pub(crate) fn new(sem: &'p Sem, style: MarkerStyle<'p>) -> Self {
@@ -57,15 +153,167 @@ impl<'p> TypeScript<'p> {
             sem,
             style,
             notes: RefCell::new(BTreeMap::new()),
+            defs_walked: RefCell::new(HashSet::new()),
+            first_walk: Cell::new(true),
             handed: RefCell::new(HashMap::new()),
             demoted: RefCell::new(HashSet::new()),
+            emptied: RefCell::new(Vec::new()),
+            replaced: RefCell::new(Vec::new()),
+            keys: RefCell::new(Keys::new()),
+            nested: RefCell::new(Nested::new()),
+            modules: RefCell::new(HashMap::new()),
+            layer: None,
+            checker_busy_at_start: sem.checker_busy(),
+            #[cfg(test)]
+            walked: Vec::new(),
+            #[cfg(test)]
+            measure: RefCell::default(),
         }
     }
 
-    /// Count what a walked body hands over or calls that no edge covers (`Uncovered`), once per occurrence. A count and nothing else: no edge, no node.
+    /// Whether the context layer runs with all of `caps`.
+    pub(crate) fn knows(&self, caps: Caps) -> bool {
+        self.layer.is_some_and(|layer| layer.contains(caps))
+    }
+
+    /// The number of the key that holds `data`, interned in this request's `Keys`. A def in it is named by the id the graph gives it. A key that names a def
+    /// or a variable this program does not know is the open key, and `key_names_unknown_def` is counted: an analysis step never fails (`CLAUDE.md` rule 8).
+    ///
+    /// A key keeps only what can reach a call (`for_key`, TC4 step 4c): every object in a slot or a captured value is reduced first, before anything reads
+    /// `data`, so `KEY_SLOT_OBJECTS_TWO_OR_MORE` counts reduced objects and the digest is of the reduced key.
+    pub(crate) fn intern_key(&self, mut data: KeyData) -> KeyId {
+        let world: &dyn World = self;
+        for value in data.params.iter_mut() {
+            *value = for_key(world, &anon_kinds(world, value));
+        }
+        data.this = for_key(world, &anon_kinds(world, &data.this));
+        for (_, value) in data.captured.iter_mut() {
+            *value = for_key(world, &anon_kinds(world, value));
+        }
+        if !self.names_are_known(&data) {
+            self.note_walk(KEY_NAMES_UNKNOWN_DEF);
+            return KeyId::OPEN;
+        }
+        let two_or_more = |value: &Value| {
+            value
+                .known()
+                .iter()
+                .filter(|one| matches!(one, One::Object(_)))
+                .count()
+                >= 2
+        };
+        for value in data
+            .params
+            .iter()
+            .chain(data.captured.iter().map(|(_, value)| value))
+        {
+            if two_or_more(value) {
+                self.note_walk(KEY_SLOT_OBJECTS_TWO_OR_MORE);
+            }
+        }
+        // `names_are_known` has said every def is known, so the placeholder is never written into a digest
+        let unknown = || StableDef::Path {
+            module: String::new(),
+            qname: String::new(),
+            nth: 0,
+        };
+        let stable = |def: DefId| {
+            self.sem
+                .func(def)
+                .map_or_else(unknown, |func| self.sem.describe(func, self.style).id)
+        };
+        let stable_var = |var: VarId| {
+            // the `this` of a def (TC5 step 4b): no variable can be named `this`
+            if var.is_this() {
+                return CanonVar {
+                    def: stable(var.def),
+                    name: "this".into(),
+                    nth: 0,
+                };
+            }
+            let (name, nth) = self.sem.var_name(var, self.style).unwrap_or_default();
+            CanonVar {
+                def: stable(var.def),
+                name,
+                nth,
+            }
+        };
+        let list = |captures: Captures| World::captured(self, captures);
+        let objects = |id: ObjectId| World::object_data(self, id);
+        self.keys
+            .borrow_mut()
+            .intern(data, stable, stable_var, list, objects)
+    }
+
+    /// The JSON of the canonical form of `key`, the bytes its digest is made from, with the names `intern_key` gives (tests and measures only).
+    #[cfg(test)]
+    pub(crate) fn key_json(&self, key: KeyId) -> String {
+        let unknown = || StableDef::Path {
+            module: String::new(),
+            qname: String::new(),
+            nth: 0,
+        };
+        let stable = |def: DefId| {
+            self.sem
+                .func(def)
+                .map_or_else(unknown, |func| self.sem.describe(func, self.style).id)
+        };
+        let stable_var = |var: VarId| {
+            // the `this` of a def (TC5 step 4b): no variable can be named `this`
+            if var.is_this() {
+                return CanonVar {
+                    def: stable(var.def),
+                    name: "this".into(),
+                    nth: 0,
+                };
+            }
+            let (name, nth) = self.sem.var_name(var, self.style).unwrap_or_default();
+            CanonVar {
+                def: stable(var.def),
+                name,
+                nth,
+            }
+        };
+        let list = |captures: Captures| World::captured(self, captures);
+        let objects = |id: ObjectId| World::object_data(self, id);
+        self.keys
+            .borrow()
+            .json_of(key, stable, stable_var, list, objects)
+    }
+
+    /// Whether every def `data` names is one of this program: the defs of its values (a closure's own def, not the lists it holds, and not what an object holds:
+    /// they were made from this program's values, and walking them again on every key would copy each list), and the def of each variable it captured.
+    fn names_are_known(&self, data: &KeyData) -> bool {
+        let known = |def: DefId| self.sem.func(def).is_some();
+        let value_is_known = |value: &Value| {
+            value.known().iter().all(|one| match one {
+                One::Fn(def)
+                | One::Anon(def, _)
+                | One::Closure(def, _)
+                | One::Class(def)
+                | One::Instance(def) => known(*def),
+                One::AnonArrow | One::AnonFunction | One::Undefined | One::Object(_) => true,
+            })
+        };
+        data.params.iter().all(value_is_known)
+            && value_is_known(&data.this)
+            && data
+                .captured
+                .iter()
+                .all(|(var, value)| known(var.def) && value_is_known(value))
+    }
+
+    /// The same, with the context layer as `layer` says.
+    pub(crate) fn with_layer(mut self, layer: Option<Caps>) -> Self {
+        self.layer = layer;
+        self
+    }
+
+    /// Count what a walked body hands over or calls that no edge covers (`Uncovered`), once per occurrence. A count and nothing else: no edge, no node. A fact
+    /// of the body, so a body note (`note_body`).
     pub(crate) fn note_uncovered(&self, uncovered: &[Uncovered]) {
         for kind in uncovered {
-            self.note(kind.counter());
+            self.note_body(kind.counter());
         }
     }
 
@@ -80,16 +328,222 @@ impl<'p> TypeScript<'p> {
         }
     }
 
-    /// Count one more of `key`.
-    pub(crate) fn note(&self, key: &'static str) {
-        self.note_n(key, 1);
+    /// Remember that the walk of `f` left `site` with no edge because its callee holds only `undefined` (`walk::resolve_from_env`).
+    pub(crate) fn note_emptied(&self, f: Func<'p>, site: Site) {
+        self.emptied.borrow_mut().push((f, site));
     }
 
-    /// `n` more of `key`; nothing when `n` is 0, so the key is in `Stats.language` only when there is something to say.
-    pub(crate) fn note_n(&self, key: &'static str, n: u64) {
+    /// Remember that the walk of `f` replaced the engine's defs `engine` at `site` by `by` (`walk::replaced`, `walk::field_replaced`); `field` when a class field's
+    /// initializer, or a method a field stands over, is what the object does not hold (D75).
+    pub(crate) fn note_replaced(
+        &self,
+        f: Func<'p>,
+        site: Site,
+        engine: &[Func<'p>],
+        by: &[Func<'p>],
+        field: bool,
+    ) {
+        self.replaced
+            .borrow_mut()
+            .push((f, site, engine.to_vec(), by.to_vec(), field));
+    }
+
+    /// The sites `note_emptied` was told, each def as the id the graph's edges carry, sorted and without repeats (one def walked in two contexts can empty
+    /// the same site twice).
+    #[cfg(feature = "__testing")]
+    pub(crate) fn emptied_sites(&self) -> Vec<(StableDef, Site)> {
+        let mut sites: Vec<(StableDef, Site)> = self
+            .emptied
+            .borrow()
+            .iter()
+            .map(|(f, site)| (self.sem.describe(*f, self.style).id, *site))
+            .collect();
+        sites.sort();
+        sites.dedup();
+        sites
+    }
+
+    /// The sites `note_replaced` was told, each def as the id the graph's edges carry, each list sorted, the whole sorted and without repeats (one def walked
+    /// in two contexts replaces the same site twice).
+    #[cfg(feature = "__testing")]
+    pub(crate) fn replaced_sites(&self) -> Vec<Replaced> {
+        let id = |func: &Func<'p>| self.sem.describe(*func, self.style).id;
+        let ids = |funcs: &[Func<'p>]| {
+            let mut ids: Vec<StableDef> = funcs.iter().map(id).collect();
+            ids.sort();
+            ids.dedup();
+            ids
+        };
+        let mut sites: Vec<Replaced> = self
+            .replaced
+            .borrow()
+            .iter()
+            .map(|(f, site, engine, by, field)| Replaced {
+                func: id(f),
+                site: *site,
+                engine: ids(engine),
+                by: ids(by),
+                field: *field,
+            })
+            .collect();
+        sites.sort_by(|a, b| {
+            (&a.func, a.site, &a.engine, &a.by, a.field)
+                .cmp(&(&b.func, b.site, &b.engine, &b.by, b.field))
+        });
+        sites.dedup();
+        sites
+    }
+
+    /// Count one more of `key`, a fact of **what the body has**: the same in every context of the def, so it is counted by the def's first walk in this request
+    /// and dropped in a later one (`06-tc2` §6, step 6). Outside any walk it counts.
+    pub(crate) fn note_body(&self, key: &'static str) {
+        self.note_body_n(key, 1);
+    }
+
+    /// `n` more of `key`, as `note_body`; nothing when `n` is 0, so the key is in `Stats.language` only when there is something to say.
+    pub(crate) fn note_body_n(&self, key: &'static str, n: u64) {
+        if self.first_walk.get() {
+            self.note_walk_n(key, n);
+        }
+    }
+
+    /// Count one more of `key`, a fact of **what this context did** (the tripwire, `callee_undefined`, the split of `function_typed_value`): one for each
+    /// walk, since each walk of a def is its own context and draws its own edges.
+    pub(crate) fn note_walk(&self, key: &'static str) {
+        self.note_walk_n(key, 1);
+    }
+
+    /// `n` more of `key`, as `note_walk`; nothing when `n` is 0.
+    pub(crate) fn note_walk_n(&self, key: &'static str, n: u64) {
         if n > 0 {
             *self.notes.borrow_mut().entry(key).or_default() += n;
         }
+    }
+}
+
+impl World for TypeScript<'_> {
+    fn flow(&self, def: DefId) -> Option<Arc<Flow>> {
+        self.sem.flow(def, self.style)
+    }
+
+    fn widened(&self) {
+        self.note_walk(VALUE_WIDENED_SET);
+    }
+
+    fn knows(&self, caps: Caps) -> bool {
+        TypeScript::knows(self, caps)
+    }
+
+    fn note(&self, key: &'static str) {
+        self.note_walk(key);
+    }
+
+    fn needs(&self, def: DefId) -> Arc<[VarId]> {
+        // kept by the `Sem`, with the tables it is made from, so a request asks only what no request has
+        let reads = Reads::of(self);
+        if let Some(found) = self.sem.needs_memo(def, reads) {
+            return found;
+        }
+        let component = needs_of_component(self, def);
+        self.sem.remember_needs(component, reads);
+        self.sem
+            .needs_memo(def, reads)
+            .expect("the component holds the def asked")
+    }
+
+    fn needs_known(&self, def: DefId) -> Option<Arc<[VarId]>> {
+        self.sem.needs_memo(def, Reads::of(self))
+    }
+
+    fn relevant(&self, def: DefId) -> Arc<[bool]> {
+        // kept by the `Sem` beside `needs`: a fact of the code, worked out once per program
+        let reads = Reads::of(self);
+        if let Some(found) = self.sem.relevance_memo(def, reads) {
+            return found;
+        }
+        let found: Arc<[bool]> = Arc::from(relevant(self, def));
+        self.sem.remember_relevance(def, reads, Arc::clone(&found));
+        found
+    }
+
+    fn trust(&self, var: VarId) -> Trust {
+        // kept by the `Sem` beside `needs`: a fact of the code, worked out once per program, a component at a time
+        if let Some(found) = self.sem.trust_memo(var) {
+            return found;
+        }
+        self.sem.remember_trust(trust_of_component(self, var));
+        self.sem
+            .trust_memo(var)
+            .expect("the component holds the variable asked")
+    }
+
+    fn trust_known(&self, var: VarId) -> Option<Trust> {
+        self.sem.trust_memo(var)
+    }
+
+    fn capture(&self, mut list: Vec<(VarId, Value)>) -> (Option<Captures>, u32) {
+        for (_, value) in list.iter_mut() {
+            *value = anon_kinds(self, value);
+        }
+        self.nested.borrow_mut().intern(list)
+    }
+
+    fn captured(&self, captures: Captures) -> CaptureList {
+        self.nested.borrow().get(captures).into()
+    }
+
+    fn object(
+        &self,
+        mut members: Vec<(Box<str>, Value)>,
+        complete: bool,
+    ) -> (Option<ObjectId>, u32) {
+        for (_, value) in members.iter_mut() {
+            *value = anon_kinds(self, value);
+        }
+        self.nested.borrow_mut().intern_object(members, complete)
+    }
+
+    fn object_data(&self, id: ObjectId) -> ObjectData {
+        self.nested.borrow().object(id).clone()
+    }
+
+    fn module_value(&self, var: VarId) -> Value {
+        let made = self.modules.borrow().get(&var.def).map(Rc::clone);
+        let env = match made {
+            Some(env) => env,
+            None => {
+                let Some(flow) = World::flow(self, var.def) else {
+                    return Value::unknown();
+                };
+                let env = Rc::new(Env::new(flow, var.def, KeyData::default()));
+                self.modules.borrow_mut().insert(var.def, Rc::clone(&env));
+                env
+            }
+        };
+        eval(self, &env, &Expr::Var(var))
+    }
+
+    fn member(&self, class: DefId, name: &str) -> MemberOf {
+        self.sem.member_of_class(class, name, self.style)
+    }
+
+    fn bases(&self, class: DefId) -> Arc<[DefId]> {
+        self.sem.bases(class, self.style)
+    }
+
+    fn field_functions(&self, class: DefId, name: &str) -> Option<Arc<FieldFunctions>> {
+        self.sem.field_functions(class, name, self.style)
+    }
+
+    fn static_class_at(
+        &self,
+        def: DefId,
+        site_index: usize,
+        slot: Slot,
+        value: &Expr,
+    ) -> Option<DefId> {
+        self.sem
+            .static_class_at(def, site_index, slot, value, self.style)
     }
 }
 
@@ -107,12 +561,40 @@ impl<'p> Lang for TypeScript<'p> {
         info
     }
 
-    fn digest(&self, _key: &Self::Key) -> [u8; 16] {
-        [0; 16]
+    fn digest(&self, key: &Self::Key) -> [u8; 16] {
+        self.keys.borrow().digest(*key)
     }
 
-    fn walk(&mut self, f: Self::Func, _key: &Self::Key, cancel: &Cancel) -> Summary<Self> {
-        walk::body(self, f, &Env, cancel)
+    fn walk(&mut self, f: Self::Func, key: &Self::Key, cancel: &Cancel) -> Summary<Self> {
+        #[cfg(test)]
+        self.walked.push((f, *key));
+        // the layer on: this body's table, read once per program and kept (`Sem::flow`); off, nothing is read at all
+        let def = self.sem.def_id(f);
+        // this walk is the def's first in the request, or a later one under another key: body notes count in the first only
+        let first = self.defs_walked.borrow_mut().insert(def);
+        self.first_walk.set(first);
+        let env = self.layer.and_then(|_| World::flow(self, def)).map(|flow| {
+            // what reading the table met of a kind the views do not handle, said at every walk as `walk::body` says the body's own
+            self.note_body_n(UNHANDLED_KEY, flow.unhandled);
+            if self.knows(Caps::LOCALS) {
+                self.note_body_n(VARIABLE_WRITE_UNMODELLED, flow.unmodelled);
+            }
+            // the three counts the owner needs before Q-TC9 and N5 (`08-tc4` §10, step 3c)
+            if self.knows(Caps::OBJECTS) {
+                let counts = body_counts(self, def, &flow);
+                self.note_body_n(MEMBER_CALL_ON_TRUSTED, counts.member_call_on_trusted);
+                self.note_body_n(
+                    THIS_WRITTEN_OUTSIDE_CLASS,
+                    counts.this_written_outside_class,
+                );
+                self.note_body_n(MODULE_OBJECT_SHARED, counts.module_object_shared);
+            }
+            Env::new(flow, def, self.keys.borrow().data(*key).clone())
+        });
+        let summary = walk::body(self, f, env.as_ref(), cancel);
+        // outside a walk again
+        self.first_walk.set(true);
+        summary
     }
 }
 
@@ -139,6 +621,36 @@ pub(crate) fn graph_within(
     budget: &Budget,
     cancel: &Cancel,
 ) -> Option<Graph> {
+    graph_solved(project, file, entry, opts, budget, cancel).map(|(graph, _)| graph)
+}
+
+/// `graph_within`, and what the walk knew that the graph does not say (`TypeScript::emptied_sites`, `replaced_sites`), for `typescript_analysis::testing`.
+#[cfg(feature = "__testing")]
+pub(crate) fn graph_and_walk(
+    project: &Project,
+    file: &str,
+    entry: &Entry<'_>,
+    opts: &Options,
+    budget: &Budget,
+    cancel: &Cancel,
+) -> Option<(Graph, crate::testing::Walked)> {
+    let (graph, solver) = graph_solved(project, file, entry, opts, budget, cancel)?;
+    let walked = crate::testing::Walked {
+        emptied: solver.lang().emptied_sites(),
+        replaced: solver.lang().replaced_sites(),
+    };
+    Some((graph, walked))
+}
+
+/// The graph under `entry`, and the solver that made it (its language holds what the walk noted).
+fn graph_solved<'p>(
+    project: &'p Project,
+    file: &str,
+    entry: &Entry<'_>,
+    opts: &Options,
+    budget: &Budget,
+    cancel: &Cancel,
+) -> Option<(Graph, Solver<TypeScript<'p>>)> {
     let sem = &project.sem;
     let func = match *entry {
         Entry::Def {
@@ -149,7 +661,7 @@ pub(crate) fn graph_within(
         Entry::File => sem.file_entry(file)?,
         _ => return None,
     };
-    let lang = TypeScript::new(sem, opts.marker);
+    let lang = TypeScript::new(sem, opts.marker).with_layer(opts.precision.layer());
     // what the walk of a body says it counted is in `lang`'s notes; what the request itself met (a class entry's construction) is said here
     let ((solver, mut graph), unhandled) = counted(|| {
         let start = start_of(&lang, func);
@@ -157,9 +669,9 @@ pub(crate) fn graph_within(
         let graph = solver.graph_within(&[start], budget, cancel);
         (solver, graph)
     });
-    solver.lang().note_n(UNHANDLED_KEY, unhandled);
+    solver.lang().note_body_n(UNHANDLED_KEY, unhandled);
     finish(&mut graph, solver.lang());
-    Some(graph)
+    Some((graph, solver))
 }
 
 /// Where a request for `func` starts. A class is a construction, as at a `new C()` site (D25): its tree is its constructor's calls, not the class def's body,
@@ -169,7 +681,7 @@ pub(crate) fn start_of<'p>(lang: &TypeScript<'p>, func: Func<'p>) -> Start<TypeS
         let (class, init) = walk::construction(lang, func, false);
         Start::Construct { class, init }
     } else {
-        Start::Call(func, ())
+        Start::Call(func, KeyId::OPEN)
     }
 }
 
@@ -188,7 +700,27 @@ fn finish(graph: &mut Graph, lang: &TypeScript<'_>) {
     }
     count_handed_over(graph, lang);
     count_duplicate_markers(graph, lang);
+    // the two checks that were debug-only, real in every build: a handle refused (the site answered "cannot say") and two keys with one digest
+    let refused = lang.sem.checker_busy() - lang.checker_busy_at_start;
+    if refused > 0 {
+        graph
+            .stats
+            .language
+            .insert(CHECKER_REFUSED.to_owned(), refused);
+    }
+    let collisions = lang.keys.borrow().collisions();
+    if collisions > 0 {
+        graph
+            .stats
+            .language
+            .insert(KEY_DIGEST_COLLISION.to_owned(), collisions);
+    }
 }
+
+/// `Stats.language`: the checker handles a request asked for while one was out, each refused (`Sem::try_checker`).
+const CHECKER_REFUSED: &str = "checker_refused";
+/// `Stats.language`: the keys of a request that were given a digest an earlier key had (`Keys::seen_before`).
+const KEY_DIGEST_COLLISION: &str = "key_digest_collision";
 
 /// The defs of the graph named by where they are because another def of their file owns their marker (D34), once each. Only when there is one, so a graph
 /// with none is what it was.
@@ -266,6 +798,9 @@ pub struct Breakdown {
     /// `function_typed_value` by where the function comes from, the leftmost name of the callee (`from_parameter`, `from_call_result`, `from_this`,
     /// `from_other`, from `Stats.language`): the values sum to `reasons["function_typed_value"]`. Only the origins above 0.
     pub function_typed: BTreeMap<String, u64>,
+    /// Calls of a function a library made (`setOpen` from `useState`), drawn as an `External` named after the call that made it (D56, policy row `library-made`):
+    /// `Stats.language["library_made_function"]`, said only when above 0. Not unresolved, and no longer in `function_typed` either.
+    pub library_made: u64,
     /// Defs a walked body hands over that no edge of the graph reaches, written inside an expression (`run({ onSuccess() {} })`, a property arrow of a
     /// literal passed on) and referenced by name (`onClick={handleClose}`). Counted once per def. Neither is an unresolved edge: the def is known and
     /// is not in the tree, because nothing calls it.
@@ -335,6 +870,7 @@ pub fn breakdown(graph: &Graph) -> Breakdown {
     let language = |key: &str| graph.stats.language.get(key).copied().unwrap_or(0);
     summary.handed_written = language(walk::WRITTEN_NOT_CALLED);
     summary.handed_named = language(walk::NAMED_NOT_CALLED);
+    summary.library_made = language(walk::LIBRARY_MADE);
     summary.outside_root = language(walk::OUTSIDE_ROOT);
     summary.duplicate_marker = language(walk::DUPLICATE_MARKER);
     summary.signature_passed = language(walk::SIGNATURE_PASSED);
@@ -400,6 +936,13 @@ impl fmt::Display for Breakdown {
                     writeln!(f, "    {}: {count}", origin.label())?;
                 }
             }
+        }
+        if self.library_made > 0 {
+            writeln!(
+                f,
+                "  library-made functions (named after the call that made them): {}",
+                self.library_made
+            )?;
         }
         if !self.notes.is_empty() {
             writeln!(f, "  constructions with no constructor entered, by why:")?;
@@ -509,6 +1052,101 @@ mod tests {
         placement: analyzer_core::edit::Placement::Docstring,
     };
 
+    /// A key that names a def of no program this one knows is the open key, counted, and a key of known defs is interned as before (`intern_key` never fails).
+    #[test]
+    fn a_key_that_names_an_unknown_def_is_the_open_key() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/keys");
+        let sem = Sem::open(&root, Path::new("src/main.ts")).unwrap();
+        let lang = TypeScript::new(&sem, STYLE);
+        let known = sem.def_id(sem.entry("src/main.ts", "run", 0, STYLE).unwrap());
+        // a def number of another program
+        let unknown = DefId::new(u32::MAX, 0, Some(0));
+        let key = |def: DefId| KeyData {
+            params: vec![Value::of([One::Fn(def)], false)].into(),
+            ..KeyData::default()
+        };
+        let good = lang.intern_key(key(known));
+        assert_ne!(good, KeyId::OPEN);
+        assert!(lang.notes.borrow().get(KEY_NAMES_UNKNOWN_DEF).is_none());
+        assert_eq!(lang.intern_key(key(unknown)), KeyId::OPEN);
+        assert_eq!(lang.notes.borrow().get(KEY_NAMES_UNKNOWN_DEF), Some(&1));
+        // the same inside a captured variable
+        let var = VarId {
+            def: unknown,
+            at: 0,
+        };
+        let captured = KeyData {
+            captured: vec![(var, Value::data())].into(),
+            ..KeyData::default()
+        };
+        assert_eq!(lang.intern_key(captured), KeyId::OPEN);
+        assert_eq!(lang.notes.borrow().get(KEY_NAMES_UNKNOWN_DEF), Some(&2));
+    }
+
+    /// D64: a caller that names no precision gets the layer. Nothing else pins which variant is the default.
+    #[test]
+    fn the_default_precision_is_the_layer() {
+        assert_eq!(Precision::default(), Precision::Precise);
+        assert_eq!(Options::new(STYLE).precision, Precision::Precise);
+    }
+
+    #[test]
+    fn the_switch_maps_to_the_layer() {
+        assert_eq!(Precision::Default.layer(), None);
+        assert_eq!(Precision::Precise.layer(), Some(Caps::BUILT));
+        assert_eq!(
+            Caps::BUILT,
+            Caps::PARAMS
+                | Caps::LOCALS
+                | Caps::CAPTURES
+                | Caps::MODULES
+                | Caps::RELEVANCE
+                | Caps::OBJECTS
+                | Caps::INSTANCES
+        );
+    }
+
+    /// Body notes count in a def's first walk and in no later one (`note_body`); a context's own notes in every walk; and outside a walk everything counts,
+    /// also after a walk that was not the def's first (`call_graph` and `start_of` note there).
+    #[test]
+    fn a_body_note_is_dropped_in_a_later_walk_of_the_def_and_counts_again_outside_any_walk() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/two-keys");
+        let sem = Sem::open(&root, Path::new("src/main.ts")).unwrap();
+        let run = sem.entry("src/main.ts", "run", 0, STYLE).unwrap();
+        let mut lang = TypeScript::new(&sem, STYLE);
+        let said = |lang: &TypeScript<'_>, key: &str| lang.notes.borrow().get(key).copied();
+        Lang::walk(&mut lang, run, &KeyId::OPEN, &Cancel::new());
+        assert_eq!(said(&lang, "uncovered_bind"), Some(1), "the first walk");
+        // the same def again: its own `bind` is not counted twice
+        Lang::walk(&mut lang, run, &KeyId::OPEN, &Cancel::new());
+        assert_eq!(said(&lang, "uncovered_bind"), Some(1), "a later walk");
+        // outside a walk: the flag is back, so a body note counts, and a context's note always does
+        lang.note_body("probe_body");
+        lang.note_walk("probe_walk");
+        assert_eq!(said(&lang, "probe_body"), Some(1), "outside a walk");
+        assert_eq!(said(&lang, "probe_walk"), Some(1));
+    }
+
+    #[test]
+    fn the_layer_reads_a_table_only_when_it_is_on() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/handed-over");
+        let walked = |layer: Option<Caps>| {
+            let sem = Sem::open(&root, Path::new("src/main.ts")).unwrap();
+            let f = sem
+                .entry("src/main.ts", "constArrowCalled", 0, STYLE)
+                .unwrap();
+            let mut lang = TypeScript::new(&sem, STYLE).with_layer(layer);
+            Lang::walk(&mut lang, f, &KeyId::OPEN, &Cancel::new());
+            // `def_id` gives a file a number; it does not read a table
+            sem.has_flow(sem.def_id(f))
+        };
+        assert!(!walked(None), "the layer off reads no table");
+        assert!(
+            walked(Some(Caps::empty())),
+            "the layer on, even with no bit, reads it"
+        );
+    }
+
     #[test]
     fn a_passed_edge_is_not_counted_as_a_call_and_the_breakdown_says_it_is_passed() {
         use analyzer_core::graph::{Basis, Context, ContextId, DefInfo, Edge, Root};
@@ -573,7 +1211,8 @@ mod tests {
             qualname: "callers",
             occurrence: 0,
         };
-        let opts = Options::new(STYLE);
+        let mut opts = Options::new(STYLE);
+        opts.precision = Precision::Default;
         let mut graph = call_graph(&project, "src/main.ts", &entry, &opts, &Cancel::new()).unwrap();
         assert!(!graph.stats.language.contains_key("def_written_not_called"));
         let lang = TypeScript::new(&project.sem, STYLE);
@@ -610,14 +1249,9 @@ mod tests {
             qualname: "callers",
             occurrence: 0,
         };
-        let graph = call_graph(
-            &project,
-            "src/main.ts",
-            &entry,
-            &Options::new(STYLE),
-            &Cancel::new(),
-        )
-        .unwrap();
+        let mut options = Options::new(STYLE);
+        options.precision = Precision::Default;
+        let graph = call_graph(&project, "src/main.ts", &entry, &options, &Cancel::new()).unwrap();
         check_invariants(&graph);
         assert_eq!(graph.edges.len(), 1);
         assert_eq!(
@@ -734,7 +1368,7 @@ mod tests {
             .entry("src/decorators.ts", "Decorated", 0, STYLE)
             .unwrap();
         let mut solver = Solver::new(TypeScript::new(sem, STYLE), Limits::default());
-        let graph = solver.graph(&[(class, ())], &Cancel::new());
+        let graph = solver.graph(&[(class, KeyId::OPEN)], &Cancel::new());
         let text = std::fs::read_to_string(root.join("src/decorators.ts")).unwrap();
         let name = |id: &StableDef| graph.def(id).unwrap().qname.clone();
         let from_the_class: Vec<String> = graph
@@ -822,6 +1456,117 @@ mod tests {
                 }
                 other => eprintln!("{what} {other:?}"),
             }
+        }
+    }
+
+    /// The gate of TC1 step 2, on a real project, not a check (`docs/03-typescript/12-context-layer/05-tc1-the-body-as-data.md` §8). Same variables as
+    /// `measure_handed_over` (no entry), and `TS_MEASURE_PART`, one per process so that its peak memory can be read from `/usr/bin/time -l`:
+    /// `sweep` (the depth-1 graph of every project def in one request), `flows` (that request, then the table of every def, checked against `call_sites`),
+    /// `cold` (a fresh project, only the tables). `cargo test --release -p typescript-analysis --lib measure_flow -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement on a real project, driven by TS_MEASURE_ROOT, TS_MEASURE_FILE and TS_MEASURE_PART"]
+    fn measure_flow() {
+        use std::time::Instant;
+
+        let (Ok(root), Ok(file), Ok(part)) = (
+            std::env::var("TS_MEASURE_ROOT"),
+            std::env::var("TS_MEASURE_FILE"),
+            std::env::var("TS_MEASURE_PART"),
+        ) else {
+            eprintln!(
+                "set TS_MEASURE_ROOT, TS_MEASURE_FILE and TS_MEASURE_PART (sweep, flows or cold)"
+            );
+            return;
+        };
+        let project = Project::open(Path::new(&root), Path::new(&file)).unwrap();
+        let sem = &project.sem;
+        let defs = sem.project_defs(STYLE);
+
+        // the tables of every def, each checked against the sites `call_sites` lists
+        let tables = || -> (usize, usize, usize, usize, usize) {
+            let (mut sites, mut arguments, mut anons, mut handed, mut handed_defs) =
+                (0, 0, 0, 0, 0);
+            for &func in &defs {
+                let Some(flow) = sem.flow(sem.def_id(func), STYLE) else {
+                    assert!(sem.call_sites(func, STYLE).is_none());
+                    continue;
+                };
+                let spans: Vec<_> = flow.sites.iter().map(|site| site.span).collect();
+                assert_eq!(Some(spans), sem.call_sites(func, STYLE));
+                sites += flow.sites.len();
+                arguments += flow
+                    .sites
+                    .iter()
+                    .map(|site| site.args.as_ref().map_or(0, |args| args.len()))
+                    .sum::<usize>();
+                anons += flow.anons.len();
+                // the table sees what D22 sees: the defs of `handed_over` are the defs of the table, and no other entry holds one
+                fn holds_a_def(expr: &crate::flow::Expr) -> bool {
+                    match expr {
+                        crate::flow::Expr::Def(_) => true,
+                        crate::flow::Expr::OneOf(members) => members.iter().any(holds_a_def),
+                        _ => false,
+                    }
+                }
+                let key =
+                    |at: Option<crate::Span>, id: crate::flow::DefId| (at, id.file(), id.index());
+                let mut wanted: Vec<_> = sem
+                    .handed_over(func, STYLE)
+                    .handed
+                    .iter()
+                    .map(|found| key(found.at, sem.def_id(found.func)))
+                    .collect();
+                let mut found: Vec<_> = flow
+                    .handed
+                    .iter()
+                    .filter_map(|entry| match entry.value {
+                        crate::flow::Expr::Def(id) => Some(key(entry.at, id)),
+                        _ => None,
+                    })
+                    .collect();
+                wanted.sort();
+                found.sort();
+                assert_eq!(found, wanted);
+                for entry in &flow.handed {
+                    assert!(
+                        wanted.iter().any(|&(at, ..)| at == entry.at) || !holds_a_def(&entry.value)
+                    );
+                }
+                handed += flow.handed.len();
+                handed_defs += found.len();
+            }
+            (sites, arguments, anons, handed, handed_defs)
+        };
+        let sweep = || {
+            let lang = TypeScript::new(sem, STYLE);
+            let entries: Vec<_> = defs.iter().map(|&f| start_of(&lang, f)).collect();
+            let mut solver = Solver::new(lang, Limits::new(u32::MAX, None));
+            let started = Instant::now();
+            let _graph = solver.graph_within(&entries, &Budget::new(Some(1), None), &Cancel::new());
+            started.elapsed()
+        };
+        match part.as_str() {
+            "sweep" => eprintln!("defs {}, graph {:?}", defs.len(), sweep()),
+            "flows" => {
+                let graph = sweep();
+                let started = Instant::now();
+                let (sites, arguments, anons, handed, handed_defs) = tables();
+                eprintln!(
+                    "defs {}, graph {graph:?}, flows {:?}, sites {sites}, arguments {arguments}, anonymous functions {anons}, hand-overs {handed}, of them defs {handed_defs}",
+                    defs.len(),
+                    started.elapsed()
+                );
+            }
+            "cold" => {
+                let started = Instant::now();
+                let (sites, arguments, anons, handed, handed_defs) = tables();
+                eprintln!(
+                    "defs {}, flows {:?}, sites {sites}, arguments {arguments}, anonymous functions {anons}, hand-overs {handed}, of them defs {handed_defs}",
+                    defs.len(),
+                    started.elapsed()
+                );
+            }
+            other => eprintln!("TS_MEASURE_PART is sweep, flows or cold, not {other}"),
         }
     }
 
@@ -945,3 +1690,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod keyed;

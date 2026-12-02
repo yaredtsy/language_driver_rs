@@ -1,0 +1,284 @@
+== main
+-- off
+main
+  each
+  encode [Passed]
+  relay
+    each
+  join [Passed]
+  encode [Passed]
+  open
+  encode [Passed]
+  Panel
+    Panel.<locals>.back [Passed]
+  join [Passed]
+  send
+  Json
+  pick
+    Csv
+  twice
+  encode [Passed]
+  each
+  join
+edges:
+Panel | back | pass Panel.<locals>.back
+Panel.<locals>.back | onClose | unresolved function_typed_value
+each | f | unresolved function_typed_value
+main | each | call each
+main | encode | pass encode
+main | relay | call relay
+main | join | pass join
+main | encode | pass encode
+main | h | unresolved function_typed_value
+main | open | call open
+main | encode | pass encode
+main | Panel | call Panel
+main | join | pass join
+main | send | call send
+main | Json | construct Json no init
+main | pick | call pick
+main | pick().write | unresolved function_typed_value
+main | twice | call twice
+main | twice(encode) | unresolved no_declaration
+main | encode | pass encode
+main | each | call each
+main | join | call join
+open | opts.onDone | unresolved function_typed_value
+pick | Csv | construct Csv no init
+relay | each | call each
+send | w.write | unresolved function_typed_value
+twice | f | unresolved function_typed_value
+twice | f | unresolved function_typed_value
+-- on
+main
+  each
+    encode
+  encode [Passed]
+  relay
+    each
+      join
+  join [Passed]
+  encode [Passed]
+  encode
+  open
+    encode
+  encode [Passed]
+  Panel
+    Panel.<locals>.back [Passed]
+      join
+  join [Passed]
+  send
+    Json.write
+      encode
+  Json
+  pick
+    Csv
+  twice
+    encode
+    encode
+  encode [Passed]
+  each
+  join
+edges:
+Json.write | encode | call encode
+Panel @9767d14a | back | pass Panel.<locals>.back @31fedcf3
+Panel.<locals>.back @31fedcf3 | onClose | call join
+each @718115a3 | f | call encode
+each @725b147a | f | call join
+each @e33b6f72 | f | unresolved anonymous_function_called
+main | each | call each @718115a3
+main | encode | pass encode
+main | relay | call relay @725b147a
+main | join | pass join
+main | encode | pass encode
+main | h | call encode
+main | open | call open @5e3e9f69
+main | encode | pass encode
+main | Panel | call Panel @9767d14a
+main | join | pass join
+main | send | call send @04d0c422
+main | Json | construct Json no init
+main | pick | call pick
+main | pick().write | unresolved function_typed_value
+main | twice | call twice @718115a3
+main | twice(encode) | unresolved no_declaration
+main | encode | pass encode
+main | each | call each @e33b6f72
+main | join | call join
+open @5e3e9f69 | opts.onDone | call encode
+pick | Csv | construct Csv no init
+relay @725b147a | each | call each @725b147a
+send @04d0c422 | w.write | call Json.write
+twice @718115a3 | f | call encode
+twice @718115a3 | f | call encode
+== lineA
+-- off
+lineA
+  each
+  encode [Passed]
+edges:
+each | f | unresolved function_typed_value
+lineA | each | call each
+lineA | encode | pass encode
+-- on
+lineA
+  each
+    encode
+  encode [Passed]
+edges:
+each @718115a3 | f | call encode
+lineA | each | call each @718115a3
+lineA | encode | pass encode
+== lineB
+-- off
+lineB
+  relay
+    each
+  join [Passed]
+edges:
+each | f | unresolved function_typed_value
+lineB | relay | call relay
+lineB | join | pass join
+relay | each | call each
+-- on
+lineB
+  relay
+    each
+      join
+  join [Passed]
+edges:
+each @725b147a | f | call join
+lineB | relay | call relay @725b147a
+lineB | join | pass join
+relay @725b147a | each | call each @725b147a
+== lineC
+-- off
+lineC
+  encode [Passed]
+edges:
+lineC | encode | pass encode
+lineC | h | unresolved function_typed_value
+-- on
+lineC
+  encode [Passed]
+  encode
+edges:
+lineC | encode | pass encode
+lineC | h | call encode
+== lineD
+-- off
+lineD
+  open
+  encode [Passed]
+edges:
+lineD | open | call open
+lineD | encode | pass encode
+open | opts.onDone | unresolved function_typed_value
+-- on
+lineD
+  open
+    encode
+  encode [Passed]
+edges:
+lineD | open | call open @5e3e9f69
+lineD | encode | pass encode
+open @5e3e9f69 | opts.onDone | call encode
+== lineE
+-- off
+lineE
+  Panel
+    Panel.<locals>.back [Passed]
+  join [Passed]
+edges:
+Panel | back | pass Panel.<locals>.back
+Panel.<locals>.back | onClose | unresolved function_typed_value
+lineE | Panel | call Panel
+lineE | join | pass join
+-- on
+lineE
+  Panel
+    Panel.<locals>.back [Passed]
+      join
+  join [Passed]
+edges:
+Panel @9767d14a | back | pass Panel.<locals>.back @31fedcf3
+Panel.<locals>.back @31fedcf3 | onClose | call join
+lineE | Panel | call Panel @9767d14a
+lineE | join | pass join
+== lineF
+-- off
+lineF
+  send
+  Json
+edges:
+lineF | send | call send
+lineF | Json | construct Json no init
+send | w.write | unresolved function_typed_value
+-- on
+lineF
+  send
+    Json.write
+      encode
+  Json
+edges:
+Json.write | encode | call encode
+lineF | send | call send @04d0c422
+lineF | Json | construct Json no init
+send @04d0c422 | w.write | call Json.write
+== lineG
+-- off
+lineG
+  pick
+    Csv
+edges:
+lineG | pick | call pick
+lineG | pick().write | unresolved function_typed_value
+pick | Csv | construct Csv no init
+-- on
+lineG
+  pick
+    Csv
+edges:
+lineG | pick | call pick
+lineG | pick().write | unresolved function_typed_value
+pick | Csv | construct Csv no init
+== lineH
+-- off
+lineH
+  twice
+  encode [Passed]
+edges:
+lineH | twice | call twice
+lineH | twice(encode) | unresolved no_declaration
+lineH | encode | pass encode
+twice | f | unresolved function_typed_value
+twice | f | unresolved function_typed_value
+-- on
+lineH
+  twice
+    encode
+    encode
+  encode [Passed]
+edges:
+lineH | twice | call twice @718115a3
+lineH | twice(encode) | unresolved no_declaration
+lineH | encode | pass encode
+twice @718115a3 | f | call encode
+twice @718115a3 | f | call encode
+== lineI
+-- off
+lineI
+  each
+  join
+edges:
+each | f | unresolved function_typed_value
+lineI | each | call each
+lineI | join | call join
+-- on
+lineI
+  each
+  join
+edges:
+each @e33b6f72 | f | unresolved anonymous_function_called
+lineI | each | call each @e33b6f72
+lineI | join | call join

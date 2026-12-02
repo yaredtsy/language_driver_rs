@@ -100,7 +100,9 @@ impl Sem {
             return false;
         };
         let _scope = self.region.enter();
-        let mut checker = self.checker();
+        let Some(mut checker) = self.checker() else {
+            return false;
+        };
         let Some(symbol) = checker.get_symbol_of_declaration_exported(node) else {
             return false;
         };

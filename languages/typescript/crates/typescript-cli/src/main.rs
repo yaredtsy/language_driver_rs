@@ -3,7 +3,7 @@
 //! - `outline <file> [--label <label>]`: the defs of one file.
 //! - `files <dir> <file>`: which config owns `file` under `dir`, and what the loaded program holds. The tool for "why is this call unresolved":
 //!   the answer is often that the file is not in the program the config describes.
-//! - `calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth N] [--max-contexts N] [--max-nodes N] [--graph | --wire [--merged] [--function-prefix P] [--class-prefix P]] [--timing]`:
+//! - `calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth N] [--max-contexts N] [--max-nodes N] [--graph | --wire [--merged] [--function-prefix P] [--class-prefix P]] [--timing] [--precise | --engine-only]`:
 //!   the call tree under a def, then the breakdown of the graph (edges by kind, unresolved edges by reason). `--depth` and `--max-contexts` are a
 //!   [`Budget`] (whole numbers, 0 and up): a def past it is listed and not walked, drawn `[Cut]`, and counted in the `cuts in the graph` line of the breakdown; `--depth 0` is the
 //!   entry alone, on the frontier. Asking again for a cut def as the entry continues from there. `--max-nodes N` (1 and up) is the renderer's limit on the
@@ -11,22 +11,25 @@
 //!   matches several defs they are listed and the exit code is 2, never the first one picked; `--id` names the one that carries that marker. With no
 //!   `--entry` the entry is the file's own code (the module, D32), and `--id` is a usage error: it picks among defs, and a file is one. `--wire` prints
 //!   the wire (D17) instead of the tree, as JSON alone on stdout, with the prefixes the caller gives for the ids of functions and classes.
+//!   The context layer is on (`Precision::Precise`, D64); `--engine-only` asks for the engine's resolver alone (`Precision::Default`), and `--precise` is accepted and changes nothing.
 
 use std::path::Path;
 use std::process::ExitCode;
 
 use analyzer_core::text::{Encoding, LineIndex};
 use typescript_analysis::{
-    Budget, Cancel, Entry, Graph, Mark, Node, Options, Project, RenderOptions, Session, Status,
-    WireOptions, WireStyle, breakdown, render, to_text, wire,
+    Budget, Cancel, Entry, Graph, Mark, Node, Options, Precision, Project, RenderOptions, Session,
+    Status, WireOptions, WireStyle, breakdown, render, to_text, wire,
 };
 use typescript_syntax::{Dialect, MarkerStyle, outline};
 
 const USAGE: &str = "usage: typescript-cli outline <file> [--label <label>]
        typescript-cli files <dir> <file>
-       typescript-cli calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth <n>] [--max-contexts <n>] [--max-nodes <n>] [--graph | --wire [--merged] [--function-prefix <p>] [--class-prefix <p>]] [--timing] [--label <label>]
+       typescript-cli calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth <n>] [--max-contexts <n>] [--max-nodes <n>] [--graph | --wire [--merged] [--function-prefix <p>] [--class-prefix <p>]] [--timing] [--precise | --engine-only] [--label <label>]
   --depth and --max-contexts are the solver's budget: a def past it is listed and not walked, drawn [Cut] and counted in the breakdown's `cuts in the graph` line.
-  --max-nodes is the renderer's limit on the tree or the wire (default 100000): the graph is complete, and a line says when the drawing was cut.";
+  --max-nodes is the renderer's limit on the tree or the wire (default 100000): the graph is complete, and a line says when the drawing was cut.
+  The context layer is on unless asked otherwise (Precision::Precise, D64). --precise is accepted and changes nothing.
+  --engine-only asks for the engine's resolver alone (Precision::Default): what every release before the first tag with the layer gave.";
 
 /// Remove `--name value` from `args` and return the value.
 fn take_value(args: &mut Vec<String>, name: &str) -> Option<String> {
@@ -73,6 +76,8 @@ fn main() -> ExitCode {
     let function_prefix = take_value(&mut args, "--function-prefix");
     let class_prefix = take_value(&mut args, "--class-prefix");
     let timing = take_flag(&mut args, "--timing");
+    let precise = take_flag(&mut args, "--precise");
+    let engine_only = take_flag(&mut args, "--engine-only");
     let (depth, max_contexts, max_nodes) = match (
         take_count(&mut args, "--depth", 0),
         take_count(&mut args, "--max-contexts", 0),
@@ -92,6 +97,10 @@ fn main() -> ExitCode {
     {
         ["outline", path] => print_outline(path, &label),
         ["files", dir, file] => print_files(Path::new(dir), Path::new(file)),
+        ["calls", _, _] if precise && engine_only => {
+            eprintln!("--precise and --engine-only ask for opposite things\n{USAGE}");
+            ExitCode::from(2)
+        }
         ["calls", dir, file]
             if (graph && wire)
                 || (!wire && (merged || function_prefix.is_some() || class_prefix.is_some())) =>
@@ -127,6 +136,7 @@ fn main() -> ExitCode {
                 }),
                 merged,
                 timing,
+                engine_only,
                 budget: Budget::new(depth, max_contexts),
                 max_nodes,
             },
@@ -149,6 +159,8 @@ struct Calls<'a> {
     wire: Option<WireStyle>,
     merged: bool,
     timing: bool,
+    /// `--engine-only`: the engine's resolver alone (`Precision::Default`). Without it the request uses `Options`' default precision (the layer on).
+    engine_only: bool,
     /// `Budget::default()` (no limit) when neither `--depth` nor `--max-contexts` was given.
     budget: Budget,
     /// The renderer's limit on the tree and the wire; `None` keeps `RenderOptions`' default.
@@ -161,7 +173,11 @@ fn print_calls(dir: &Path, file: &str, ask: &Calls<'_>) -> ExitCode {
     let label: &'static str = Box::leak(ask.label.clone().into_boxed_str());
     let style = MarkerStyle::docstring(label);
     // A session even for one request: it is the call that takes a budget, and with none its graph is `call_graph`'s.
-    let session = match Session::open(dir, Path::new(file), Options::new(style)) {
+    let mut options = Options::new(style);
+    if ask.engine_only {
+        options.precision = Precision::Default;
+    }
+    let session = match Session::open(dir, Path::new(file), options) {
         Ok(session) => session,
         Err(e) => {
             eprintln!("{file}: {e}");

@@ -3,10 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use analyzer_testkit::graph::check_invariants;
-use analyzer_testkit::scenarios::{Level, Subject, run};
+use analyzer_testkit::scenarios::{Level, Levels, Subject, run};
 use typescript_analysis::{
-    Basis, Cancel, Edge, EdgeTo, Entry, Frame, Graph, MarkerStyle, Options, Project, Reason,
-    RenderOptions, Root, StableDef, WireOptions, WireStyle, breakdown, render, to_text, wire,
+    Basis, Cancel, Edge, EdgeTo, Entry, Frame, Graph, MarkerStyle, Options, Precision, Project,
+    Reason, RenderOptions, Root, StableDef, WireOptions, WireStyle, breakdown, render, to_text,
+    wire,
 };
 
 mod common;
@@ -30,23 +31,34 @@ fn graph_of(root: &Path, file: &str, entry: &str) -> Graph {
         qualname: entry,
         occurrence: 0,
     };
-    call_graph(&project, file, &entry, &Options::new(STYLE), &Cancel::new())
-        .unwrap_or_else(|| panic!("no entry {entry:?} in {file}"))
+    call_graph(
+        &project,
+        file,
+        &entry,
+        &common::engine_options(),
+        &Cancel::new(),
+    )
+    .unwrap_or_else(|| panic!("no entry {entry:?} in {file}"))
 }
 
-fn scenario_graph(program: &Path) -> Option<Graph> {
+fn scenario_graph_at(program: &Path, precision: Precision) -> Option<Graph> {
     let project = Project::open(program, Path::new("main.ts")).ok()?;
     let entry = Entry::Def {
         qualname: "main",
         occurrence: 0,
     };
-    call_graph(
-        &project,
-        "main.ts",
-        &entry,
-        &Options::new(STYLE),
-        &Cancel::new(),
-    )
+    let mut options = Options::new(STYLE);
+    options.precision = precision;
+    call_graph(&project, "main.ts", &entry, &options, &Cancel::new())
+}
+
+fn scenario_graph(program: &Path) -> Option<Graph> {
+    scenario_graph_at(program, Precision::Default)
+}
+
+/// The layer on: the precise graph, as `callback-argument` and (from TC5 step 3) `two-callers` give it.
+fn scenario_graph_precise(program: &Path) -> Option<Graph> {
+    scenario_graph_at(program, Precision::Precise)
 }
 
 #[test]
@@ -56,9 +68,29 @@ fn the_shared_scenarios_in_typescript_give_their_trees() {
         scenarios: "../../../../scenarios",
         graph: scenario_graph,
     };
-    // every scenario has a TypeScript program: straight-line, recursion-direct, method-on-class, external-call, construct-marked-class and two-callers, which
-    // at `Level::Default` is the tree a default resolver gives (`Writer.write` under both callers; the precise tree is Python's)
-    assert_eq!(run(&subject, Level::Default), 6);
+    // every scenario has a TypeScript program: straight-line, recursion-direct, method-on-class, external-call, construct-marked-class, two-callers and
+    // callback-argument. At `Level::Default` two-callers is the tree a default resolver gives (`Writer.write` under both callers; the precise tree is
+    // Python's), and callback-argument leaves `each` a leaf both times (the call through `f` is `unresolved function_typed_value`, not drawn)
+    assert_eq!(run(&subject, Level::Default), 7);
+}
+
+#[test]
+fn the_shared_scenarios_with_the_layer_on_give_their_trees() {
+    let subject = Subject {
+        folder: "typescript",
+        scenarios: "../../../../scenarios",
+        graph: scenario_graph_precise,
+    };
+    // the layer on: precise for `callback-argument` from TC2 step 5e (the first `each` knows its `f` is `work` and draws it; the second holds an arrow, which
+    // draws nothing) and for `two-callers` from TC5 step 3 (the replacement: `JsonWriter.write` under one caller, `CsvWriter.write` under the other), and the
+    // default tree for the other five
+    assert_eq!(
+        run(
+            &subject,
+            Levels::PreciseFor(&["callback-argument", "two-callers"])
+        ),
+        7
+    );
 }
 
 /// The scenario folders that have a TypeScript program, by name.
@@ -101,7 +133,7 @@ fn each_scenario_gives_the_same_graph_the_same_tree_and_the_same_wire_every_time
     // rule 11: a graph built twice, each time from a project opened afresh, is equal. A map iterated to make output would differ between the two, because
     // every map seeds its own hasher
     let programs = scenario_programs();
-    assert_eq!(programs.len(), 6, "{programs:?}");
+    assert_eq!(programs.len(), 7, "{programs:?}");
     for (name, program) in programs {
         let first = scenario_graph(&program).unwrap_or_else(|| panic!("{name}: no graph"));
         let second = scenario_graph(&program).unwrap();
@@ -212,7 +244,7 @@ fn a_cancelled_request_marks_the_entry_instead_of_inventing_edges() {
         &project,
         "src/main.ts",
         &entry,
-        &Options::new(STYLE),
+        &common::engine_options(),
         &cancel,
     )
     .unwrap();
@@ -224,7 +256,7 @@ fn a_cancelled_request_marks_the_entry_instead_of_inventing_edges() {
 #[test]
 fn a_def_that_is_not_there_has_no_graph() {
     let project = Project::open(&fixture("resolve"), Path::new("src/main.ts")).unwrap();
-    let opts = Options::new(STYLE);
+    let opts = common::engine_options();
     let none = |file: &str, qualname: &str, occurrence: u16| {
         call_graph(
             &project,
@@ -1193,7 +1225,7 @@ fn decorator_a_class_entry_counts_no_decorator_because_the_module_draws_them() {
         &project,
         file,
         &Entry::File,
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .unwrap();
@@ -1245,7 +1277,13 @@ fn occurrence_picks_the_second_def_of_a_qualname() {
             qualname: "Box.value",
             occurrence,
         };
-        call_graph(&project, file, &entry, &Options::new(STYLE), &Cancel::new())
+        call_graph(
+            &project,
+            file,
+            &entry,
+            &common::engine_options(),
+            &Cancel::new(),
+        )
     };
     let trees: Vec<String> = [0, 1]
         .into_iter()

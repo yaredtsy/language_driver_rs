@@ -1,0 +1,79 @@
+== main
+-- off
+main
+  relay
+    each
+  handler [Passed]
+  relay
+    each
+  other [Passed]
+  direct
+    each
+    handler [Passed]
+edges:
+direct | each | call each
+direct | handler | pass handler
+each | f | unresolved function_typed_value
+main | relay | call relay
+main | handler | pass handler
+main | relay | call relay
+main | other | pass other
+main | direct | call direct
+relay | each | call each
+-- on
+main
+  relay
+    each
+      handler
+  handler [Passed]
+  relay
+    each
+      other
+  other [Passed]
+  direct
+    each
+      handler
+    handler [Passed]
+edges:
+direct | each | call each @3fa907f4
+direct | handler | pass handler
+each @3fa907f4 | f | call handler
+each @b6a599f6 | f | call other
+main | relay | call relay @3fa907f4
+main | handler | pass handler
+main | relay | call relay @b6a599f6
+main | other | pass other
+main | direct | call direct
+relay @3fa907f4 | each | call each @3fa907f4
+relay @b6a599f6 | each | call each @b6a599f6
+== relay
+-- off
+relay
+  each
+edges:
+each | f | unresolved function_typed_value
+relay | each | call each
+-- on
+relay
+  each
+edges:
+each | f | unresolved function_typed_value
+relay | each | call each
+== direct
+-- off
+direct
+  each
+  handler [Passed]
+edges:
+direct | each | call each
+direct | handler | pass handler
+each | f | unresolved function_typed_value
+-- on
+direct
+  each
+    handler
+  handler [Passed]
+edges:
+direct | each | call each @3fa907f4
+direct | handler | pass handler
+each @3fa907f4 | f | call handler

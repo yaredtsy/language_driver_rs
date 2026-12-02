@@ -8,8 +8,8 @@ mod common;
 
 use std::path::Path;
 
-use common::{STYLE, call_graph, edges_as_text};
-use typescript_analysis::{Cancel, Entry, Options, Project};
+use common::{call_graph, edges_as_text};
+use typescript_analysis::{Cancel, Entry, Project};
 
 fn edges(entry: &str) -> Vec<String> {
     let root = common::tests_dir().join("fixtures/computed-names/app");
@@ -21,7 +21,7 @@ fn edges(entry: &str) -> Vec<String> {
             qualname: entry,
             occurrence: 0,
         },
-        &Options::new(STYLE),
+        &common::engine_options(),
         &Cancel::new(),
     )
     .unwrap_or_else(|| panic!("no def `{entry}`"));

@@ -1,0 +1,21 @@
+== main
+-- off
+main
+  emit
+  W
+  real [Passed]
+edges:
+emit | w.write | unresolved function_typed_value
+main | emit | call emit
+main | W | construct W init W.constructor
+main | real | pass real
+-- on
+main
+  emit
+  W
+  real [Passed]
+edges:
+emit @505ba47a | w.write | unresolved function_typed_value
+main | emit | call emit @505ba47a
+main | W | construct W init W.constructor @4bea75d4
+main | real | pass real

@@ -1,0 +1,21 @@
+== main
+-- off
+main
+  W.write
+    first
+  W
+    real [Passed]
+edges:
+W.constructor | real | pass real
+W.write | first | call first
+main | new W().write | call W.write
+main | W | construct W init W.constructor
+-- on
+main
+  real
+  W
+    real [Passed]
+edges:
+W.constructor | real | pass real
+main | new W().write | call real
+main | W | construct W init W.constructor

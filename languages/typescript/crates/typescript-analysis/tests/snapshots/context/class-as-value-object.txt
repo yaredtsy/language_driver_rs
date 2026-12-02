@@ -1,0 +1,18 @@
+== main
+-- off
+main
+  make
+edges:
+main | make | call make
+make | o.W | unresolved function_typed_value
+uncovered: class=1
+-- on
+main
+  make
+    JsonWriter
+      encode
+edges:
+JsonWriter.constructor | encode | call encode
+main | make | call make @a5acd3bf
+make @a5acd3bf | o.W | construct JsonWriter init JsonWriter.constructor
+uncovered: class=1

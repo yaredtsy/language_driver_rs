@@ -1,0 +1,48 @@
+== main
+-- off
+main
+  open
+    fallback [Passed]
+  open
+    fallback [Passed]
+  save [Passed]
+edges:
+main | open | call open
+main | open | call open
+main | save | pass save
+open | fallback | pass fallback
+open | onDone | unresolved function_typed_value
+-- on
+main
+  open
+    fallback [Passed]
+    fallback
+  open
+    fallback [Passed]
+    save
+    fallback
+  save [Passed]
+edges:
+main | open | call open @dea50b55
+main | open | call open @1a0a65ee
+main | save | pass save
+open @1a0a65ee | fallback | pass fallback
+open @1a0a65ee | onDone | call fallback
+open @1a0a65ee | onDone | call save
+open @dea50b55 | fallback | pass fallback
+open @dea50b55 | onDone | call fallback
+== open
+-- off
+open
+  fallback [Passed]
+edges:
+open | fallback | pass fallback
+open | onDone | unresolved function_typed_value
+-- on
+open
+  fallback [Passed]
+  fallback
+edges:
+open | fallback | pass fallback
+open | onDone | call fallback
+open | onDone | unresolved function_typed_value

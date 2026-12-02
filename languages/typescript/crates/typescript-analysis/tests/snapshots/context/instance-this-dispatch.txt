@@ -1,0 +1,32 @@
+== main
+-- off
+main
+  Job.run
+  Upload
+  Job.run
+  Download
+edges:
+Job.run | this.step | unresolved function_typed_value
+main | new Upload().run | call Job.run
+main | Upload | construct Upload no init
+main | new Download().run | call Job.run
+main | Download | construct Download no init
+-- on
+main
+  Job.run
+    Upload.step
+      up
+  Upload
+  Job.run
+    Download.step
+      down
+  Download
+edges:
+Download.step | down | call down
+Job.run @a5929a07 | this.step | call Download.step
+Job.run @d5beeadb | this.step | call Upload.step
+Upload.step | up | call up
+main | new Upload().run | call Job.run @d5beeadb
+main | Upload | construct Upload no init
+main | new Download().run | call Job.run @a5929a07
+main | Download | construct Download no init

@@ -1,0 +1,15 @@
+== main
+-- off
+main
+  W.write
+    first
+edges:
+W.write | first | call first
+main | W.write | call W.write
+-- on
+main
+  W.write
+    first
+edges:
+W.write | first | call first
+main | W.write | call W.write

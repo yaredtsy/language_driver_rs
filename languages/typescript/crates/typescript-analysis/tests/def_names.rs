@@ -7,7 +7,7 @@ mod common;
 
 use common::call_graph;
 
-use typescript_analysis::{Cancel, Entry, MarkerStyle, Options, Placement, Project};
+use typescript_analysis::{Cancel, Entry, MarkerStyle, Placement, Project};
 use typescript_syntax::Dialect;
 
 const STYLE: MarkerStyle<'static> = MarkerStyle {
@@ -54,8 +54,13 @@ fn every_def_row_of_a_graph_names_a_def_of_its_files_outline() {
             qualname: entry,
             occurrence: 0,
         };
-        let Some(graph) = call_graph(&project, file, &entry, &Options::new(STYLE), &Cancel::new())
-        else {
+        let Some(graph) = call_graph(
+            &project,
+            file,
+            &entry,
+            &common::engine_options(),
+            &Cancel::new(),
+        ) else {
             continue;
         };
         for d in &graph.defs {
