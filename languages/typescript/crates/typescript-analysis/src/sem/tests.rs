@@ -23,6 +23,20 @@ fn taking_a_second_checker_handle_is_a_panic_and_not_a_wait() {
     let _second = sem.checker();
 }
 
+/// The refusal that is real in every build: `try_checker` answers `None` while a handle is out and counts it; after the drop it answers a handle again.
+#[test]
+fn a_second_checker_handle_is_refused_and_counted() {
+    let sem = Sem::open(&three_files(), Path::new("src/main.ts")).unwrap();
+    assert_eq!(sem.checker_busy(), 0);
+    let first = sem.try_checker();
+    assert!(first.is_some());
+    assert!(sem.try_checker().is_none());
+    assert_eq!(sem.checker_busy(), 1);
+    drop(first);
+    assert!(sem.try_checker().is_some());
+    assert_eq!(sem.checker_busy(), 1);
+}
+
 #[test]
 fn a_checker_handle_can_be_taken_again_once_it_is_dropped() {
     let sem = Sem::open(&three_files(), Path::new("src/main.ts")).unwrap();

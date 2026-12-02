@@ -75,7 +75,7 @@ impl Sem {
         let chain: Vec<DefId> = bases[..=furthest].iter().rev().copied().collect();
 
         let _scope = self.region.enter();
-        let mut checker = self.checker();
+        let mut checker = self.checker()?;
         let (mut last, mut all): (Vec<DefId>, Vec<DefId>) = (Vec::new(), Vec::new());
         // `last` may hold a function the layer did not follow
         let mut unfollowed = false;

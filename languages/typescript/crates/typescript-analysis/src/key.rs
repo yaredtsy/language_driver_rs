@@ -355,9 +355,11 @@ where
 pub(crate) struct Keys {
     table: IndexSet<KeyData>,
     digests: Vec<[u8; 16]>,
-    /// The digests made so far, to check in a debug build that no two keys share one (a set, so the check costs one lookup, not a pass over `digests`).
-    #[cfg(debug_assertions)]
+    /// The digests made so far, to see that no two keys share one (a set, so the check costs one lookup, not a pass over `digests`). Kept in every build.
     seen: std::collections::HashSet<[u8; 16]>,
+    /// How many keys of this request were given a digest another key already had (`seen_before`): `Graph::new` would merge their contexts. Zero unless the
+    /// canonical form lost a difference; the request counts it as `key_digest_collision`.
+    collisions: u64,
 }
 
 impl Keys {
@@ -373,9 +375,23 @@ impl Keys {
         Keys {
             table,
             digests: vec![[0; 16]],
-            #[cfg(debug_assertions)]
             seen: std::collections::HashSet::new(),
+            collisions: 0,
         }
+    }
+
+    /// Whether `made` is the digest of a key already interned; remembers it, and counts the repeat. It does not assert: a release build keeps going.
+    fn seen_before(&mut self, made: [u8; 16]) -> bool {
+        let repeat = !self.seen.insert(made);
+        if repeat {
+            self.collisions += 1;
+        }
+        repeat
+    }
+
+    /// How many keys shared a digest with an earlier one (`seen_before`).
+    pub(crate) fn collisions(&self) -> u64 {
+        self.collisions
     }
 
     /// The number of `data`, in its normal form: the one it already has, or the next one, whose digest is made here, once: core's `digest` of its
@@ -398,14 +414,11 @@ impl Keys {
                 objects: &objects,
             };
             let made = digest(&CanonKey::of(&self.table[index], &names));
-            #[cfg(debug_assertions)]
-            {
-                let fresh = self.seen.insert(made);
-                debug_assert!(
-                    fresh,
-                    "two keys of one request with one digest: the canonical form lost a difference, and Graph::new would merge their contexts"
-                );
-            }
+            let repeat = self.seen_before(made);
+            debug_assert!(
+                !repeat,
+                "two keys of one request with one digest: the canonical form lost a difference, and Graph::new would merge their contexts"
+            );
             self.digests.push(made);
         }
         KeyId(u32::try_from(index).expect(
@@ -954,6 +967,16 @@ mod tests {
         let key = bind(&params, &args, &[true], by_hand(&mut calls));
         assert_eq!(*key.params, [f(0), Value::unknown(), Value::unknown()]);
         assert_eq!(calls, 1);
+    }
+
+    /// A digest met twice is a repeat, counted and not asserted (the check is real in every build): the first time is not.
+    #[test]
+    fn a_digest_met_twice_is_counted() {
+        let mut keys = Keys::new();
+        assert!(!keys.seen_before(A));
+        assert_eq!(keys.collisions(), 0);
+        assert!(keys.seen_before(A));
+        assert_eq!(keys.collisions(), 1);
     }
 
     #[test]

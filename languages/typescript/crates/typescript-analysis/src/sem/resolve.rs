@@ -154,6 +154,8 @@ pub(crate) enum Why {
     AnonymousFunctionCalled,
     /// None of the above: no symbol, or a symbol with nothing to call.
     NoDeclaration,
+    /// The checker was asked for while a handle was out (`Sem::try_checker`): the site could not be asked about, so it keeps an edge (rule 8) and the request counts it.
+    CheckerBusy,
 }
 
 impl Why {
@@ -168,6 +170,7 @@ impl Why {
             Why::DecoratorResult => "decorator_result",
             Why::AnonymousFunctionCalled => "anonymous_function_called",
             Why::NoDeclaration => "no_declaration",
+            Why::CheckerBusy => "checker_busy",
         }
     }
 }
@@ -239,7 +242,7 @@ impl Sem {
             return None;
         }
         let _scope = self.region.enter();
-        let mut checker = self.checker();
+        let mut checker = self.checker()?;
         let mut symbol = checker.get_symbol_at_location_exported(callee)?;
         // through an import: the declaration it leads to
         if symbol.flags().intersects(SymbolFlags::Alias) {
@@ -301,7 +304,7 @@ impl Sem {
         let calls = self.body(func, style)?;
         let callee = calls.sites.get(site_index)?.expr;
         let _scope = self.region.enter();
-        let mut checker = self.checker();
+        let mut checker = self.checker()?;
         let Some(name) = leftmost_name(callee) else {
             return Some(FunctionOrigin::Other);
         };
@@ -346,7 +349,9 @@ impl Sem {
         };
         let _scope = self.region.enter();
         // one checker, so one handle at a time: it is dropped before this returns
-        let mut checker = self.checker();
+        let Some(mut checker) = self.checker() else {
+            return Fits::Unchecked;
+        };
         let callee = checker.get_type_at_location(site.expr);
         let Some(symbol) = checker.get_symbol_of_declaration_exported(target_node) else {
             return Fits::Unchecked;
@@ -378,7 +383,9 @@ impl Sem {
         facts.jsx = call.kind == SiteKind::Jsx;
         let _scope = self.region.enter();
         // one checker, so one handle at a time: it is dropped before this returns
-        let mut checker = self.checker();
+        let Some(mut checker) = self.checker() else {
+            return (vec![Resolved::Unknown(Why::CheckerBusy)], facts);
+        };
         let callee = call.expr;
         if let SiteKind::Accessor(access) = call.kind {
             return (
@@ -501,7 +508,9 @@ impl Sem {
         if candidates.is_empty() {
             return Vec::new();
         }
-        let mut checker = self.checker();
+        let Some(mut checker) = self.checker() else {
+            return Vec::new();
+        };
         candidates
             .iter()
             .filter(|candidate| {
@@ -813,7 +822,9 @@ impl Sem {
             return BaseStep::Unknown;
         };
         let _scope = self.region.enter();
-        let mut checker = self.checker();
+        let Some(mut checker) = self.checker() else {
+            return BaseStep::Unknown;
+        };
         let mut resolved: Vec<Resolved<'_>> = Vec::new();
         let mut declarations = declarations_of(&mut checker, base);
         if declarations.is_empty() {
@@ -895,7 +906,9 @@ impl Sem {
             return MemberOf::Nothing;
         };
         let _scope = self.region.enter();
-        let mut checker = self.checker();
+        let Some(mut checker) = self.checker() else {
+            return MemberOf::Nothing;
+        };
         let Some(symbol) = symbol_of_declaration(&mut checker, node) else {
             return MemberOf::Nothing;
         };

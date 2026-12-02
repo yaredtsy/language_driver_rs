@@ -133,6 +133,8 @@ pub(crate) struct TypeScript<'p> {
     modules: RefCell<HashMap<DefId, Rc<Env>>>,
     /// Whether the context layer runs, and with which bits (`Precision::layer`). `None`: no table is read and no `Env` is built.
     layer: Option<Caps>,
+    /// `Sem::checker_busy` when this request began: the handles refused since are this request's (`finish` counts them as `checker_refused`).
+    checker_busy_at_start: u64,
     /// Every `(func, key)` `Lang::walk` was asked for, in order: `calls/keyed.rs` walks each again alone.
     #[cfg(test)]
     walked: Vec<(Func<'p>, KeyId)>,
@@ -161,6 +163,7 @@ impl<'p> TypeScript<'p> {
             nested: RefCell::new(Nested::new()),
             modules: RefCell::new(HashMap::new()),
             layer: None,
+            checker_busy_at_start: sem.checker_busy(),
             #[cfg(test)]
             walked: Vec::new(),
             #[cfg(test)]
@@ -697,7 +700,27 @@ fn finish(graph: &mut Graph, lang: &TypeScript<'_>) {
     }
     count_handed_over(graph, lang);
     count_duplicate_markers(graph, lang);
+    // the two checks that were debug-only, real in every build: a handle refused (the site answered "cannot say") and two keys with one digest
+    let refused = lang.sem.checker_busy() - lang.checker_busy_at_start;
+    if refused > 0 {
+        graph
+            .stats
+            .language
+            .insert(CHECKER_REFUSED.to_owned(), refused);
+    }
+    let collisions = lang.keys.borrow().collisions();
+    if collisions > 0 {
+        graph
+            .stats
+            .language
+            .insert(KEY_DIGEST_COLLISION.to_owned(), collisions);
+    }
 }
+
+/// `Stats.language`: the checker handles a request asked for while one was out, each refused (`Sem::try_checker`).
+const CHECKER_REFUSED: &str = "checker_refused";
+/// `Stats.language`: the keys of a request that were given a digest an earlier key had (`Keys::seen_before`).
+const KEY_DIGEST_COLLISION: &str = "key_digest_collision";
 
 /// The defs of the graph named by where they are because another def of their file owns their marker (D34), once each. Only when there is one, so a graph
 /// with none is what it was.

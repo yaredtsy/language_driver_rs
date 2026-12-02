@@ -204,7 +204,7 @@ impl Sem {
         }
         let node = self.node_of(func, style)?;
         let _scope = self.region.enter();
-        let mut checker = self.checker();
+        let mut checker = self.checker()?;
         let (made, unhandled) = counted(|| {
             let mut reader = Reader {
                 sem: self,
@@ -2022,7 +2022,7 @@ impl Sem {
             }
         };
         let _scope = self.region.enter();
-        let mut checker = self.checker();
+        let mut checker = self.checker()?;
         let ty = checker.get_type_at_location(node);
         if !ty.flags().intersects(TypeFlags::Object) {
             return None;

@@ -183,7 +183,13 @@ impl Sem {
             }
         }
         let _scope = self.region.enter();
-        let mut checker = self.checker();
+        let Some(mut checker) = self.checker() else {
+            return HandOvers {
+                handed: Vec::new(),
+                uncovered: Vec::new(),
+                signatures_passed: 0,
+            };
+        };
         // the variables an object pattern on the left of `=` assigns a def, or a rest object that holds one, to (`({ load, ...others } = api)`)
         let mut assigned = Assigned::default();
         let mut patterns: Vec<Span> = Vec::new();
