@@ -1,8 +1,8 @@
-//! `typescript-cli calls … --precise`: the context layer on. On these scenarios the layer changes no edge, so the tree, the
-//! wire, the merged wire and stderr are byte for byte what the run without the flag prints.
+//! `typescript-cli calls … --precise`: the context layer on (the default since TC5 step 8, D64). On these scenarios the layer changes no edge, so the
+//! tree, the wire, the merged wire and stderr are byte for byte what the run with `--engine-only` prints.
 //!
 //! The layer does count what it read, in `stats.language` (for example `member_call_on_trusted`). So `--graph` is the same text
-//! once the `language: { … }` block of `stats` is taken out of both, and the precise block must hold every entry of the plain
+//! once the `language: { … }` block of `stats` is taken out of both, and the precise block must hold every entry of the `--engine-only`
 //! one with the same number: the layer adds counters of its own, it never changes or drops one the default resolver says.
 
 use std::path::PathBuf;
@@ -78,20 +78,23 @@ fn assert_keeps_entries(plain: &[String], precise: &[String], at: &str) {
     }
 }
 
+/// The run with `--precise` against the run with `--engine-only` (the plain run), on the scenarios where the layer changes no edge.
 #[test]
-fn precise_prints_what_no_flag_prints() {
+fn precise_prints_what_engine_only_prints() {
     let scenarios = [
         "construct-marked-class",
         "external-call",
         "recursion-direct",
         "straight-line",
         // `method-on-class`: from TC5 step 4a `Counter.bump` reads `this`, so its key holds the receiver's class (a digest; the same edges)
-        // `two-callers` is the scenario TC5 changes (an instance's own `write` is drawn inside `emit`), so the layer does not print what no flag prints there
+        // `two-callers` is the scenario TC5 changes (an instance's own `write` is drawn inside `emit`), so the layer does not print what `--engine-only` prints there
     ];
     let outputs: [&[&str]; 4] = [&[], &["--wire"], &["--wire", "--merged"], &["--graph"]];
     for name in scenarios {
         for flags in outputs {
-            let plain = calls(name, flags);
+            let mut engine_only = flags.to_vec();
+            engine_only.push("--engine-only");
+            let plain = calls(name, &engine_only);
             let mut with = flags.to_vec();
             with.push("--precise");
             let precise = calls(name, &with);
