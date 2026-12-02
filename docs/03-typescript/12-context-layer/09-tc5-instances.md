@@ -482,7 +482,7 @@ both. Accepted as built: a refused checker leaves its `None` in the memos of `fi
 each `None` is a safe answer); `callee_found` keeps the facts it had found. Not the layer's: a subclass that declares the field again with a
 value that is not a function (`write = make()`) draws the base's initializer, on as off.
 
-**Step 6d** (next prompt): the measure of the review's §8 item 3. If a depth-2 request on vscode costs a second or more extra, "no table for a
+**Step 6c closed (2026-12-02, `9f638cf`; `engine/12-tc5.md` "TC5 step 6c as built"). Step 6d moves after the tag (owner, 2026-12-02: "the measurement can wait"), with the cost work of the review's §8 items 4–6.** It was: the measure of the review's §8 item 3. If a depth-2 request on vscode costs a second or more extra, "no table for a
 def that is not walked" moves before the tag. Whether a def the budget cuts gets the open key, and whether the cost step goes before or after
 the tag, are the owner's.
 
