@@ -53,7 +53,7 @@ pub struct Options {
     /// one context, so the cap never cuts there.
     pub limits: Limits,
     pub marker: MarkerStyle<'static>,
-    /// Whether the context layer is on. `Precision::Default` unless set.
+    /// Whether the context layer is on. `Precision::Precise` unless set (D64).
     pub precision: Precision,
 }
 
@@ -61,10 +61,10 @@ pub struct Options {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Precision {
-    /// The engine's resolver alone: what every release so far gives.
-    #[default]
+    /// The engine's resolver alone: what every release before the first tag with the layer gave (D64).
     Default,
-    /// The context layer on. It reads each walked body's table, splits contexts by the functions a call passes, and where an engine answer is a function-typed value the key resolves, draws a call to each function. A graph has no fewer edges than `Default`'s, bar the sites a callee that is only `undefined` empties.
+    /// The context layer on, and what a caller gets when it names no precision (D64). It reads each walked body's table, splits contexts by the functions a call passes, and where an engine answer is a function-typed value the key resolves, draws a call to each function. A graph has no fewer edges than `Default`'s, bar the sites a callee that is only `undefined` empties.
+    #[default]
     Precise,
 }
 
@@ -89,13 +89,13 @@ pub(crate) fn limits() -> Limits {
 }
 
 impl Options {
-    /// The default cost limits with the cap on contexts per function (it never cuts under `Precision::Default`, where a function has one context), and
-    /// `Precision::Default`, and `marker` for reading markers.
+    /// The default cost limits with the cap on contexts per function (it never cuts under `Precision::Default`, where a function has one context), the
+    /// default precision (`Precision::Precise`, D64), and `marker` for reading markers.
     pub fn new(marker: MarkerStyle<'static>) -> Self {
         Options {
             limits: limits(),
             marker,
-            precision: Precision::Default,
+            precision: Precision::default(),
         }
     }
 }
@@ -1081,6 +1081,13 @@ mod tests {
         };
         assert_eq!(lang.intern_key(captured), KeyId::OPEN);
         assert_eq!(lang.notes.borrow().get(KEY_NAMES_UNKNOWN_DEF), Some(&2));
+    }
+
+    /// D64: a caller that names no precision gets the layer. Nothing else pins which variant is the default.
+    #[test]
+    fn the_default_precision_is_the_layer() {
+        assert_eq!(Precision::default(), Precision::Precise);
+        assert_eq!(Options::new(STYLE).precision, Precision::Precise);
     }
 
     #[test]

@@ -117,3 +117,17 @@ fn the_usage_names_precise() {
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("--precise"), "{}", stderr(&out));
 }
+
+/// The default is the layer (D64): no flag prints what `--precise` prints, and `--engine-only` prints something else. `two-callers` is the scenario where
+/// the layer draws an instance's own `write` inside `emit`, so the two precisions give different graphs there.
+#[test]
+fn with_no_flag_the_layer_is_on_and_engine_only_turns_it_off() {
+    let none = stdout(&calls("two-callers", &["--graph"]));
+    let precise = stdout(&calls("two-callers", &["--graph", "--precise"]));
+    let engine_only = stdout(&calls("two-callers", &["--graph", "--engine-only"]));
+    assert_eq!(none, precise, "no flag is --precise");
+    assert_ne!(
+        none, engine_only,
+        "--engine-only is the engine's resolver alone"
+    );
+}
