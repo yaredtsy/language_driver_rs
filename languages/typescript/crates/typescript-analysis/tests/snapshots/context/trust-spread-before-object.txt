@@ -1,0 +1,22 @@
+== main
+-- off
+main
+  f [Passed]
+  g
+    other [Passed]
+edges:
+g | other | pass other
+main | f | pass f
+main | g | call g
+main | o.onDone | unresolved function_typed_value
+-- on
+main
+  f [Passed]
+  g
+    other [Passed]
+  f
+edges:
+g | other | pass other
+main | f | pass f
+main | g | call g
+main | o.onDone | call f

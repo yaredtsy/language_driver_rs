@@ -506,6 +506,15 @@ fn relevance_changes_no_edge() {
             .unwrap_or_else(|| panic!("{fixture}: no entry `{entry}`"));
         let (_, without) = solve_from(&sem, start, Some(Caps::BUILT - Caps::RELEVANCE));
         let (_, with) = solve_from(&sem, start, Some(Caps::BUILT));
+        if fixture.ends_with("/field-arrow-captures") {
+            // review 3.4, removed in 6c-3: relevance reads no needs of a field's initializer, so the bit moves `cb()` here; the exception must still be needed
+            assert_ne!(
+                readable(&fixture, &with),
+                readable(&fixture, &without),
+                "{fixture} {entry}: the exception is no longer needed"
+            );
+            continue;
+        }
         assert_eq!(
             readable(&fixture, &with),
             readable(&fixture, &without),

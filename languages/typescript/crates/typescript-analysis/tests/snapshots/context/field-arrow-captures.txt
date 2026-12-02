@@ -1,0 +1,37 @@
+== main
+-- off
+main
+  make
+    make.<locals>.W
+    make.<locals>.W.write
+  a [Passed]
+  make
+    make.<locals>.W
+    make.<locals>.W.write
+  b [Passed]
+edges:
+main | make | call make
+main | a | pass a
+main | make | call make
+main | b | pass b
+make | W | construct make.<locals>.W no init
+make | w.write | call make.<locals>.W.write
+make.<locals>.W.write | cb | unresolved function_typed_value
+-- on
+main
+  make
+    make.<locals>.W
+    make.<locals>.W.write
+  a [Passed]
+  make
+    make.<locals>.W
+    make.<locals>.W.write
+  b [Passed]
+edges:
+main | make | call make
+main | a | pass a
+main | make | call make
+main | b | pass b
+make | W | construct make.<locals>.W no init
+make | w.write | call make.<locals>.W.write
+make.<locals>.W.write | cb | unresolved function_typed_value

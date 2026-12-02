@@ -1,0 +1,31 @@
+== main
+-- off
+main
+  f [Passed]
+  K.run [Passed]
+    g [Passed]
+  K.run
+    g [Passed]
+edges:
+K.run | g | pass g
+K.run | this.cb | unresolved function_typed_value
+main | f | pass f
+main | k.run | pass K.run
+main | o.run | call K.run
+-- on
+main
+  f [Passed]
+  K.run [Passed]
+    g [Passed]
+  K.run
+    g [Passed]
+    f
+edges:
+K.run | g | pass g
+K.run | this.cb | unresolved function_typed_value
+K.run @44daae86 | g | pass g
+K.run @44daae86 | this.cb | call f
+K.run @44daae86 | this.cb | unresolved function_typed_value
+main | f | pass f
+main | k.run | pass K.run
+main | o.run | call K.run @44daae86

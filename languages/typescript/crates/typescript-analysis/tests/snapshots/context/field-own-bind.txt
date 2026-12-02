@@ -1,0 +1,33 @@
+== main
+-- off
+main
+  go
+    W.write
+      first
+  W
+    real [Passed]
+    Registry.bind
+  Registry
+edges:
+W.constructor | real | pass real
+W.constructor | registry.bind | call Registry.bind
+W.write | first | call first
+go | w.write | call W.write
+main | go | call go
+main | W | construct W init W.constructor
+main | Registry | construct Registry no init
+-- on
+main
+  go
+    real
+  W
+    real [Passed]
+    Registry.bind
+  Registry
+edges:
+W.constructor @1fd61015 | real | pass real
+W.constructor @1fd61015 | registry.bind | call Registry.bind
+go @505ba47a | w.write | call real
+main | go | call go @505ba47a
+main | W | construct W init W.constructor @1fd61015
+main | Registry | construct Registry no init
