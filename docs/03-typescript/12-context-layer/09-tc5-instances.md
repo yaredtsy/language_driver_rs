@@ -472,6 +472,16 @@ with the table (`Reader::bound_function`: none, or one that is not a spread), si
 field's `given` keeps its own rule (the arguments inert, a bare `this` allowed). So `(real as …).bind(null, this.use())` still gives `real`
 to the field (`field-early-bind-argument` unchanged: `W.write` and `real`). The 3.4 fix became 6c-3 (`6896ce1`, another session) and §4 is 6c-4.
 
+**6c-2 and 6c-4 committed (`225fd69`, `21505d0`), read by the manager; 6c-3's stop answered (2026-12-02).** The 3.4 fix moves one row in
+`objects-off.txt` and `instances-off.txt` too (`field-arrow-captures`: `make` in two contexts, not one). Kept: those files are the layers of
+TC3 and TC4, whose relevance read a nested def's needs through `Expr::Def`; step 4c wrote `Expr::Field` under every bit, which took this
+from them unseen. Both tests' "never changed since" comments name 6c-3. The `Field` arm of `eval::reads_of_row` catches no mutation: probes
+(`const f = new W().write` before `const h = cb` in the same body, and the same with an arrow) give the right tree with and without it, since
+a closure's captures are read when it is called. It is kept, matched as `Def` is, until the one visitor of the review's §6 decides it for
+both. Accepted as built: a refused checker leaves its `None` in the memos of `field_functions` and `static_class_at` for the session (counted;
+each `None` is a safe answer); `callee_found` keeps the facts it had found. Not the layer's: a subclass that declares the field again with a
+value that is not a function (`write = make()`) draws the base's initializer, on as off.
+
 **Step 6d** (next prompt): the measure of the review's §8 item 3. If a depth-2 request on vscode costs a second or more extra, "no table for a
 def that is not walked" moves before the tag. Whether a def the budget cuts gets the open key, and whether the cost step goes before or after
 the tag, are the owner's.
