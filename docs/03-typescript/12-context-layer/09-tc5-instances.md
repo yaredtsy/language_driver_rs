@@ -498,6 +498,13 @@ the tag, are the owner's.
   none, byte for byte. Then the tag notes (the manager drafts, the owner tags): the default trees changed; `Precision::Default` / `--engine-only`
   gives the old ones; context ids now carry digests in more nodes.
 
+**8a committed (`b78fdeb`); 8b's stop answered (2026-12-02).** `Options` has no `Default`: `Options::new(marker)` set the precision, so 8b
+changes its body to `Precision::default()` (signature unchanged), accepted. The CLI's own tests under `typescript-cli/tests/` run the binary
+and named no precision: `budget.rs` pins the engine's trees and its budget, so its helper passes `--engine-only` (its no-flag test is renamed
+for what it now checks). Nothing asserted the default (the mutation passed 601): 8b adds a unit test that `Options::new` gives
+`Precision::Precise`, and a CLI test that no flag and `--precise` print the same graph for `scenarios/two-callers`. `--precise --engine-only`
+together is a usage error, accepted. Measured by the coder: `createProgram --graph` prints 124 MB with the layer, 78 MB with `--engine-only`.
+
 **`two-callers`, Python's answer.** §6's `[check]` "against Python's own answer" cannot be run here: Python has no scenario test, no
 built CLI, and a build of the vendored ruff and ty does not fit the disk. Read from Python's rules instead: `w = JsonWriter()` is an
 `Instance` with a `New` origin; `emit(w)` keys it `Opaque(JsonWriter)`; in `emit`, `w.write` is `member` step 3, `JsonWriter.write`
