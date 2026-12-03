@@ -40,6 +40,8 @@ pub(super) struct Flows {
     /// a `File` holds, so the file comes back from its number without a downcast of the engine's.)
     files: RefCell<IndexSet<P<SourceFile>>>,
     memo: RefCell<HashMap<DefId, Arc<Flow>>>,
+    /// How many tables `Sem::flow` has made and stored: a measure of cost (`Sem::tables_built`), never part of an answer.
+    built: Cell<u64>,
     /// What each def needs from the functions around it (`needs::needs_of_component`), kept with the tables it is made from: a fact of the program, not of a
     /// request, so a request that reaches a def another already asked about does not compute its component again. Kept per reading: what the layer reads
     /// (`needs::Reads`, the second of the key) changes what a table reads (`needs::each_expr`), so a request with a bit never sees what one without it kept.
@@ -67,6 +69,7 @@ impl Flows {
             program: PROGRAMS.fetch_add(1, Ordering::Relaxed),
             files: RefCell::new(IndexSet::new()),
             memo: RefCell::new(HashMap::new()),
+            built: Cell::new(0),
             needs: RefCell::new(HashMap::new()),
             relevance: RefCell::new(HashMap::new()),
             trust: RefCell::new(HashMap::new()),
@@ -130,6 +133,11 @@ impl Sem {
     /// Keep which variables' objects can be trusted (`trust::trust_of_component`), for every request of this program: plain data in, plain data out.
     pub(crate) fn remember_trust(&self, entries: Vec<(VarId, Trust)>) {
         self.flows.trust.borrow_mut().extend(entries);
+    }
+
+    /// How many tables `flow` has made since this program was opened (a memo hit makes none).
+    pub(crate) fn tables_built(&self) -> u64 {
+        self.flows.built.get()
     }
 
     /// For tests: whether `flow` has read `def`'s table in this program.
@@ -233,6 +241,7 @@ impl Sem {
             ..made
         });
         self.flows.memo.borrow_mut().insert(def, Arc::clone(&made));
+        self.flows.built.set(self.flows.built.get() + 1);
         Some(made)
     }
 }

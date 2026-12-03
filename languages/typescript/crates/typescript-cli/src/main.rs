@@ -197,6 +197,7 @@ fn print_calls(dir: &Path, file: &str, ask: &Calls<'_>) -> ExitCode {
         None => Entry::File,
     };
     let solving = std::time::Instant::now();
+    let tables_before = session.tables_built();
     let Some(graph) = session.graph(file, &entry, &ask.budget, &Cancel::new()) else {
         match ask.entry {
             Some(qualname) => eprintln!("{file}: no def `{qualname}`"),
@@ -204,6 +205,7 @@ fn print_calls(dir: &Path, file: &str, ask: &Calls<'_>) -> ExitCode {
         }
         return ExitCode::from(1);
     };
+    let tables = session.tables_built() - tables_before;
     let mut render_options = RenderOptions::default();
     if let Some(max_nodes) = ask.max_nodes {
         render_options.max_nodes = max_nodes;
@@ -218,9 +220,15 @@ fn print_calls(dir: &Path, file: &str, ask: &Calls<'_>) -> ExitCode {
     };
     if ask.timing {
         eprintln!(
-            "open {} ms, graph {} ms{}{}",
+            "open {} ms, graph {} ms{}{}{}",
             opened.as_millis(),
             solving.elapsed().as_millis(),
+            // the tables this request built, said only when it built some: with `--engine-only` none, so that line is as it was
+            if tables > 0 {
+                format!(", tables {tables}")
+            } else {
+                String::new()
+            },
             // each said only when there is one, so a request with no budget and a tree that fits prints what it did
             if graph.stats.frontier > 0 {
                 format!(", frontier {}", graph.stats.frontier)
