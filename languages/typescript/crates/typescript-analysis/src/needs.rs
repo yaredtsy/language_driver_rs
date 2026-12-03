@@ -63,12 +63,13 @@ struct Work {
 /// Only the new defs are returned. `def` itself is always solved: it is what the caller is asking for.
 fn component(world: &dyn World, def: DefId) -> (Component, Work) {
     let mut work = Work::default();
+    // a def at the top of its file captures nothing: said by the outline, before any table is made for it
+    if world.around(def).is_none() {
+        return (vec![(def, Box::new([]))], work);
+    }
     let Some(flow) = world.flow(def) else {
         return (vec![(def, Box::new([]))], work);
     };
-    if flow.around.is_none() {
-        return (vec![(def, Box::new([]))], work);
-    }
     // the defs reachable from `def` through `named`, `def` first, in the order found: a `Vec` and a position found by a map that is only looked up, never
     // iterated (rule 9)
     let mut defs: Vec<DefId> = vec![def];
@@ -188,11 +189,11 @@ fn named(world: &dyn World, table: &Flow) -> Vec<DefId> {
             Expr::Field(read) => Some(&read.init),
             _ => None,
         };
+        // nested first (the outline says), and only then a table: the table of a top-level def is never made for this
         if let Some(handle) = handle
             && !found.contains(handle)
-            && world
-                .flow(*handle)
-                .is_some_and(|flow| flow.around.is_some())
+            && world.around(*handle).is_some()
+            && world.flow(*handle).is_some()
         {
             found.push(*handle);
         }

@@ -426,6 +426,10 @@ impl World for TypeScript<'_> {
         self.sem.flow(def, self.style)
     }
 
+    fn around(&self, def: DefId) -> Option<DefId> {
+        self.sem.around_of(def, self.style)
+    }
+
     fn widened(&self) {
         self.note_walk(VALUE_WIDENED_SET);
     }
@@ -1081,6 +1085,37 @@ mod tests {
         };
         assert_eq!(lang.intern_key(captured), KeyId::OPEN);
         assert_eq!(lang.notes.borrow().get(KEY_NAMES_UNKNOWN_DEF), Some(&2));
+    }
+
+    /// Cost step C1-2: a callee names a def at the top of its file; to know it is not nested, its table is not needed, so with the layer on a request for
+    /// `main` at depth 1 builds the tables of `main` and `callee` (the walked ones) and never `top`'s.
+    #[test]
+    fn a_top_level_def_named_by_a_callee_gets_no_table() {
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cost-top-level-named");
+        let project = Project::open(&root, Path::new("src/main.ts")).unwrap();
+        let graph = graph_within(
+            &project,
+            "src/main.ts",
+            &Entry::Def {
+                qualname: "main",
+                occurrence: 0,
+            },
+            &Options::new(STYLE),
+            &Budget::new(Some(1), None),
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert!(!graph.edges.is_empty());
+        let id = |qualname: &str| {
+            let func = project
+                .sem
+                .entry("src/main.ts", qualname, 0, STYLE)
+                .unwrap();
+            project.sem.def_id(func)
+        };
+        assert!(project.sem.has_flow(id("callee")), "callee is walked");
+        assert!(!project.sem.has_flow(id("top")), "top's table was built");
     }
 
     /// D64: a caller that names no precision gets the layer. Nothing else pins which variant is the default.

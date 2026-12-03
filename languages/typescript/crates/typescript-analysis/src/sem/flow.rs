@@ -246,6 +246,38 @@ impl Sem {
     }
 }
 
+impl Sem {
+    /// The nearest def of the outline that holds `def`'s node (`Flow::around`), read from the outline and the tree alone: no table is built and no checker
+    /// is asked. `None` for a def at the top of its file, for the file's own code, and when the number is not this program's, the def has no outline or
+    /// its node was not found (`node_of`).
+    pub(crate) fn around_of(&self, def: DefId, style: MarkerStyle<'_>) -> Option<DefId> {
+        let func = self.func(def)?;
+        let defs = self.file_defs(func.file, style)?;
+        // as `flow` does: a number can only come from `def_id`, and this keeps a made-up one from reaching `node_of`'s indexing
+        if func
+            .outline_index()
+            .is_some_and(|index| index >= defs.nodes.len())
+        {
+            return None;
+        }
+        let node = self.node_of(func, style)?;
+        around_in(self, func.file, &defs, node)
+    }
+}
+
+/// The def of the outline whose node holds `node` (a def's own node), the nearest one: walk up from `node`; the first node in the file's `def_of` is it.
+/// `None` when the walk reaches the top without one. The rule of `Flow::around`, kept in one place so a table and `Sem::around_of` cannot drift.
+fn around_in<'p>(sem: &Sem, file: File<'p>, defs: &FileDefs, node: P<Node>) -> Option<DefId> {
+    let mut up = node.parent();
+    while let Some(above) = up {
+        if let Some(&index) = defs.def_of.get(&above) {
+            return Some(sem.def_id(Func::def(file, index)));
+        }
+        up = above.parent();
+    }
+    None
+}
+
 /// A declaration that has a row in `Flow::vars`, before its type and writes are looked at.
 struct Declaration {
     /// The name, an `Identifier`.
@@ -396,16 +428,10 @@ impl Reader<'_, '_> {
     }
 
     /// The def of the outline whose node holds this def's node, the nearest one: the first node above that is in the file's `def_of`. `None` when the first
-    /// thing found is the `SourceFile` (a def at the top of its file), and for the file's own code, which has nothing above it.
+    /// thing found is the `SourceFile` (a def at the top of its file), and for the file's own code, which has nothing above it. One copy of the rule:
+    /// `Sem::around_of`.
     fn around(&self) -> Option<DefId> {
-        let mut up = self.def.parent();
-        while let Some(node) = up {
-            if let Some(&index) = self.defs.def_of.get(&node) {
-                return Some(self.sem.def_id(Func::def(self.file, index)));
-            }
-            up = node.parent();
-        }
-        None
+        around_in(self.sem, self.file, self.defs, self.def)
     }
 
     /// The declarations of the def that have a row (`07-tc3` §2), found by one walk of its own node that does not enter a def of the outline (as `Collector`
