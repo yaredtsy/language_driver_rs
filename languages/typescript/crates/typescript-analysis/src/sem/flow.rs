@@ -7,6 +7,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use indexmap::IndexSet;
+use rustc_hash::FxHashMap;
 use tsrs_ast::modifierflags::ModifierFlags;
 use tsrs_ast::{Symbol, SymbolFlags};
 use tsrs_checker::{ObjectFlags, Type, TypeFlags};
@@ -30,7 +31,7 @@ use crate::trust::Trust;
 pub(super) type Held = Option<Arc<FieldFunctions>>;
 
 /// A fact of a def kept per bit: the def, and whether the layer that asked knows `Caps::OBJECTS`.
-type PerBit<T> = HashMap<(DefId, Reads), T>;
+type PerBit<T> = FxHashMap<(DefId, Reads), T>;
 
 /// The tables of one program, and the numbers they are written in.
 pub(super) struct Flows {
@@ -39,7 +40,7 @@ pub(super) struct Flows {
     /// The files that have a number: a file's number is its place here, given on first use. (The prompt of this step said `P<Node>`; a `P<SourceFile>` is what
     /// a `File` holds, so the file comes back from its number without a downcast of the engine's.)
     files: RefCell<IndexSet<P<SourceFile>>>,
-    memo: RefCell<HashMap<DefId, Arc<Flow>>>,
+    memo: RefCell<FxHashMap<DefId, Arc<Flow>>>,
     /// How many tables `Sem::flow` has made and stored: a measure of cost (`Sem::tables_built`), never part of an answer.
     built: Cell<u64>,
     /// What each def needs from the functions around it (`needs::needs_of_component`), kept with the tables it is made from: a fact of the program, not of a
@@ -49,15 +50,15 @@ pub(super) struct Flows {
     /// Which parameters of each def can reach a call (`relevance::relevant`), kept the same way.
     relevance: RefCell<PerBit<Arc<[bool]>>>,
     /// What the program says of each variable's object (`trust::trust_of_component`): trusted or not, and the methods called on it. Kept the same way as `relevance`: a fact of the code.
-    trust: RefCell<HashMap<VarId, Trust>>,
+    trust: RefCell<FxHashMap<VarId, Trust>>,
     /// A class and its project base classes (`Sem::bases`): a fact of the code.
-    pub(super) bases: RefCell<HashMap<DefId, Arc<[DefId]>>>,
+    pub(super) bases: RefCell<FxHashMap<DefId, Arc<[DefId]>>>,
     /// What a member name is on an instance of a class (`Sem::member_of_class`): a fact of the code.
-    pub(super) members: RefCell<HashMap<(DefId, Box<str>), MemberOf>>,
+    pub(super) members: RefCell<FxHashMap<(DefId, Box<str>), MemberOf>>,
     /// What a class field holds (`Sem::field_functions`): a fact of the code. `None` is kept too: the name is not such a field.
-    pub(super) fields: RefCell<HashMap<(DefId, Box<str>), Held>>,
+    pub(super) fields: RefCell<FxHashMap<(DefId, Box<str>), Held>>,
     /// The project class a site's receiver or argument is an instance of (`Sem::static_class_at`): asked where it is used, kept so the checker is asked once.
-    classes: RefCell<HashMap<(DefId, usize, Slot), Option<DefId>>>,
+    classes: RefCell<FxHashMap<(DefId, usize, Slot), Option<DefId>>>,
 }
 
 /// The next program's number. It never reaches an output: it only tells two programs' numbers apart.
@@ -68,15 +69,15 @@ impl Flows {
         Flows {
             program: PROGRAMS.fetch_add(1, Ordering::Relaxed),
             files: RefCell::new(IndexSet::new()),
-            memo: RefCell::new(HashMap::new()),
+            memo: RefCell::default(),
             built: Cell::new(0),
-            needs: RefCell::new(HashMap::new()),
-            relevance: RefCell::new(HashMap::new()),
-            trust: RefCell::new(HashMap::new()),
-            bases: RefCell::new(HashMap::new()),
-            members: RefCell::new(HashMap::new()),
-            fields: RefCell::new(HashMap::new()),
-            classes: RefCell::new(HashMap::new()),
+            needs: RefCell::default(),
+            relevance: RefCell::default(),
+            trust: RefCell::default(),
+            bases: RefCell::default(),
+            members: RefCell::default(),
+            fields: RefCell::default(),
+            classes: RefCell::default(),
         }
     }
 }
@@ -317,7 +318,7 @@ struct Reader<'a, 'p> {
     /// The parameter nodes of that declaration, in order, without a `this` parameter: `Flow::params` is one row for each, and `Expr::Param(i)` is a place in it.
     params: Vec<P<Node>>,
     /// The place of each anonymous function of the body, by its span.
-    anon_at: HashMap<Span, u32>,
+    anon_at: FxHashMap<Span, u32>,
     /// The symbols the file's module exports, and what each export alias names (`exported_symbols`), asked once and only for a row of the file's own code.
     exports: Option<HashSet<P<Symbol>>>,
 }

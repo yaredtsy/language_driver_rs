@@ -3,8 +3,10 @@
 //! Neutral, as `eval` is: it imports nothing from `sem` and asks only `World::flow`, so a test answers it with tables made by hand. Nothing reads the result
 //! yet; part 2 gives a nested def's value the variables it lists.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
+
+use rustc_hash::FxHashMap;
 
 use crate::caps::Caps;
 use crate::eval::World;
@@ -73,7 +75,8 @@ fn component(world: &dyn World, def: DefId) -> (Component, Work) {
     // the defs reachable from `def` through `named`, `def` first, in the order found: a `Vec` and a position found by a map that is only looked up, never
     // iterated (rule 9)
     let mut defs: Vec<DefId> = vec![def];
-    let mut place_of: HashMap<DefId, usize> = HashMap::from([(def, 0)]);
+    let mut place_of: FxHashMap<DefId, usize> = FxHashMap::default();
+    place_of.insert(def, 0);
     // for each def, the defs that name it: where a set that grew has to go
     let mut named_by: Vec<Vec<usize>> = vec![Vec::new()];
     let mut sets: Vec<BTreeSet<VarId>> = Vec::new();

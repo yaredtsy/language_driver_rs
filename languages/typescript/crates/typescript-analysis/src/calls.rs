@@ -7,7 +7,7 @@
 //! that is, the site draws a call to each (`walk::resolve_from_env`), and every other edge is the engine's.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,6 +16,7 @@ use analyzer_core::edit::MarkerStyle;
 use analyzer_core::graph::{Basis, DefInfo, EdgeTo, Entry, Graph, Site, StableDef};
 use analyzer_core::outline::DefKind;
 use analyzer_core::solve::{Budget, Cancel, Lang, Limits, Solver, Start, Summary};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::Project;
 use crate::caps::Caps;
@@ -112,7 +113,7 @@ pub(crate) struct TypeScript<'p> {
     notes: RefCell<BTreeMap<&'static str, u64>>,
     /// The defs whose body `Lang::walk` has started in this request (`TypeScript` is made per request). With the layer on one def is walked once for each of
     /// its keys; what the body *has* is counted by the first walk only (`note_body`).
-    defs_walked: RefCell<HashSet<DefId>>,
+    defs_walked: RefCell<FxHashSet<DefId>>,
     /// Whether the walk running now is its def's first. True outside any walk, so what a request meets outside one (`start_of`, `call_graph`) counts.
     first_walk: Cell<bool>,
     /// The defs the walked bodies hand over, by identity, and whether each was written inside an expression (`Sem::handed_over`). Compared with the
@@ -120,7 +121,7 @@ pub(crate) struct TypeScript<'p> {
     handed: RefCell<HashMap<StableDef, bool>>,
     /// The ids of the defs described that have a marker another def of their file owns (D34). Described more than once, so a set; `finish` counts the ones the
     /// graph holds.
-    demoted: RefCell<HashSet<StableDef>>,
+    demoted: RefCell<FxHashSet<StableDef>>,
     /// The sites a walk of this request left with no edge because the callee holds only `undefined` (`walk::resolve_from_env`), for the tests' "never
     /// fewer edges" (`08-tc4` §0, step 0b).
     emptied: RefCell<Vec<(Func<'p>, Site)>>,
@@ -133,14 +134,14 @@ pub(crate) struct TypeScript<'p> {
     nested: RefCell<Nested>,
     /// The env of each file's own code that a variable of it was asked of (`World::module_value`): made once per request, under the open key, and solved once.
     /// Looked up, never iterated (rule 9). An `Rc`, so the map's borrow is released before the env is evaluated.
-    modules: RefCell<HashMap<DefId, Rc<Env>>>,
+    modules: RefCell<FxHashMap<DefId, Rc<Env>>>,
     /// What the engine said of each site of each def (`TypeScript::callee_with_facts`), kept for the request when the layer runs: a fact of the program, asked
     /// again at every context of the same def. Looked up, never iterated (rule 9).
-    callees: RefCell<HashMap<(DefId, usize), Rc<Answer<'p>>>>,
+    callees: RefCell<FxHashMap<(DefId, usize), Rc<Answer<'p>>>>,
     /// Whether a function fits the type of a site's callee (`TypeScript::fits`), kept the same way.
-    fitted: RefCell<HashMap<(DefId, usize, DefId), Fits>>,
+    fitted: RefCell<FxHashMap<(DefId, usize, DefId), Fits>>,
     /// What each def hands over (`TypeScript::handed_over`), kept the same way.
-    handed_over: RefCell<HashMap<DefId, Rc<HandOvers<'p>>>>,
+    handed_over: RefCell<FxHashMap<DefId, Rc<HandOvers<'p>>>>,
     /// Whether the context layer runs, and with which bits (`Precision::layer`). `None`: no table is read and no `Env` is built.
     layer: Option<Caps>,
     /// `Sem::checker_busy` when this request began: the handles refused since are this request's (`finish` counts them as `checker_refused`).
@@ -166,18 +167,18 @@ impl<'p> TypeScript<'p> {
             sem,
             style,
             notes: RefCell::new(BTreeMap::new()),
-            defs_walked: RefCell::new(HashSet::new()),
+            defs_walked: RefCell::default(),
             first_walk: Cell::new(true),
             handed: RefCell::new(HashMap::new()),
-            demoted: RefCell::new(HashSet::new()),
+            demoted: RefCell::default(),
             emptied: RefCell::new(Vec::new()),
             replaced: RefCell::new(Vec::new()),
             keys: RefCell::new(Keys::new()),
             nested: RefCell::new(Nested::new()),
-            modules: RefCell::new(HashMap::new()),
-            callees: RefCell::new(HashMap::new()),
-            fitted: RefCell::new(HashMap::new()),
-            handed_over: RefCell::new(HashMap::new()),
+            modules: RefCell::default(),
+            callees: RefCell::default(),
+            fitted: RefCell::default(),
+            handed_over: RefCell::default(),
             layer: None,
             checker_busy_at_start: sem.checker_busy(),
             #[cfg(test)]
@@ -808,7 +809,7 @@ fn count_duplicate_markers(graph: &mut Graph, lang: &TypeScript<'_>) {
 /// The defs the walked bodies hand over that no edge of the graph reaches, with whether each was written inside an expression. Sorted, so what is
 /// listed from it is the same every time (rule 9).
 fn handed_not_called(graph: &Graph, lang: &TypeScript<'_>) -> Vec<(StableDef, bool)> {
-    let reached: HashSet<&StableDef> = graph
+    let reached: FxHashSet<&StableDef> = graph
         .edges
         .iter()
         .filter_map(|edge| match &edge.to {
@@ -1105,6 +1106,7 @@ impl fmt::Display for Breakdown {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::path::Path;
 
     use analyzer_core::graph::{Reason, Site, StableDef, Status};
