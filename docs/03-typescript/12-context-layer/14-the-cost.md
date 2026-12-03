@@ -86,6 +86,12 @@ C1-1 (the baseline), after C1-2, after C1-4. The manager runs V-NOC, the private
 callee names a top-level def, at `--depth 1`, does not build that def's table after C1-2 (and does before: shown on C1-1); a mutation that
 makes `TypeScript::around` read the table fails it.
 
+**C1 as built** (`562af4f`, `fdb36af`, `348685b`, `3bff0c1`; reviewed 2026-12-03; `languages/typescript/engine/13-cost.md`). As decided,
+with one map left on std: `TypeScript::handed` is iterated, then sorted, so the hasher stays. Nothing moved (605 passed; the graphs of
+the compiler and of V-NOC, the private project and vscode byte for byte). At depth 1, `createProgram` builds 280 tables instead of 465, in
+148–152 ms instead of about 187. At depth 2, V-NOC `Dashboard` takes 65–72 ms instead of 106–109, and the private `main` 160–166 instead
+of 209–225. The engine alone: 32, 35, 66.
+
 ## 4. C2: work done twice, part 2
 
 Designed after C1 (its counter, and a profile of `createProgram --depth 3` at C1's head). Its rows, from the review's §5:

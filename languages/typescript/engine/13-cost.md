@@ -1,0 +1,50 @@
+# The cost of the layer (the engine side)
+
+What the cost steps (`docs/03-typescript/12-context-layer/14-the-cost.md`) found and measured, step by step. Branch `ts-cost`.
+
+## C1 as built (`562af4f`, `fdb36af`, `348685b`, `3bff0c1`; reviewer 2026-12-03)
+
+- **C1-1** (`562af4f`): `Flows::built` counts the tables `Sem::flow` makes and stores (a memo miss; a hit makes none), for the program's life.
+  `Session::tables_built()` reads it (0 with no program). The CLI's `--timing` line says `, tables N` after `graph N ms`: the difference
+  across the one `session.graph` call, said only when N > 0, so `--engine-only` prints what it did. Not in `Stats`.
+- **C1-2** (`fdb36af`): `Sem::around_of(def, style)` is the one copy of the rule (`around_in`); `Reader::around` calls it. It has `Sem::flow`'s guard
+  on an outline index past the outline. `World::around` has a default body that reads the table (the hand-made test worlds); `TypeScript`
+  answers from the outline; `Quiet` passes it through. `needs::component` asks `around` before any table; `needs::named` asks `around`, then
+  the table. Tests: `around_of_agrees_with_the_table` (every def and the file's own code of `capture-self`, `field-arrow-captures`,
+  `capture-two-levels`); `a_top_level_def_named_by_a_callee_gets_no_table` (`tests/fixtures/cost-top-level-named`, `main` at depth 1:
+  `top`'s table not built). It failed on C1-1's code (the review's §1.3 holds), and fails when `TypeScript::around` is removed (the
+  only failure).
+- **C1-3** (`348685b`): three maps on `TypeScript`, filled only when the layer runs: `callees` (`(DefId, site)` →
+  `Rc<(Vec<Resolved>, SiteFacts)>`), `fitted` (`(DefId, site, DefId)` → `Fits`), `handed_over` (`DefId` → `Rc<HandOvers>`). `walk::resolve`,
+  `walk::members` and `walk::body_of` ask them. `Sem::flow`'s own `handed_over` is unchanged. An answer given while the checker was refused
+  would be kept for the request, as the memos of `field_functions` and `static_class_at` keep theirs for the session (6c-4). A refusal is
+  a re-entrancy bug that the debug `debug_assert!` already fails on.
+- **C1-4** (`3bff0c1`): `rustc-hash` 2.1.3 (already in the lockfile; one dependency edge added) for the layer's maps: `Flows` and
+  `Reader::anon_at`, `TypeScript`'s maps, `Keys::seen`, `needs::component`'s `place_of`, `relevance`'s `named`, `handed_not_called`'s set.
+  `TypeScript::handed` stays on std: it is iterated, then sorted (`handed_not_called`).
+- 605 passed, 13 ignored. Nothing moved: every snapshot, and the `--graph` output of every sample below, byte for byte against
+  `corpus/bin/cli-tc5-8`. The new CLI is `corpus/bin/cli-c1`.
+
+**The compiler's `createProgram`** (the coder, release, three fresh runs each; the C1-1 runs were on a loaded machine):
+
+| request | C1-1: graph ms, tables | C1-2 | C1-4 | `--engine-only`, C1-4 |
+|---|---|---|---|---|
+| whole | 1351–2135, 7,018 | 1550–1572, 6,999 | 1281–1429, 6,999 | 448–640 |
+| `--depth 1` | 172–448, 465 | 169–180, 280 | 148–152, 280 | 32 |
+| `--depth 3` | 720–1506, 4,188 | 734–884, 3,827 | 635–648, 3,827 | 98–103 |
+
+**The other samples** (reviewer, `cli-tc5-8` against `cli-c1`, `--graph --timing`, three fresh runs each; graphs identical):
+
+| request | `cli-tc5-8` ms | `cli-c1` ms, tables | `--engine-only` ms |
+|---|---|---|---|
+| V-NOC `Dashboard`, whole | 210–227 | 215–247 (one run 382), 602 | |
+| V-NOC `Dashboard`, `--depth 2` | 106–109 | 65–72, 157 | 35 |
+| private `main`, whole | 1,150–1,347 | 1,134–1,202, 6,550 | |
+| private `main`, `--depth 2` | 209–225 | 160–166, 321 | 66 |
+| vscode `TextModel`, whole | 32–33 | 35–41, 243 | |
+| vscode `TextModel`, `--depth 2` | 19–22 | 18–30, 73 | 13 |
+
+**What it says.** With a budget, C1-2 removes 40% of the tables at depth 1 on the compiler (465 → 280) and 9% at depth 3. A whole entry
+builds nearly the same tables (7,018 → 6,999). Likely because the defs a callee names are mostly walked there anyway; not checked. At a budget the layer still costs
+about 4.7x on `createProgram --depth 1` (150 ms against 32), 2x on V-NOC `--depth 2` and 2.5x on the private `--depth 2`. At depth 1 the
+compiler still builds 280 tables for one walked body. C2's profile says where that time goes.
