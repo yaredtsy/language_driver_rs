@@ -48,3 +48,29 @@ What the cost steps (`docs/03-typescript/12-context-layer/14-the-cost.md`) found
 builds nearly the same tables (7,018 → 6,999). Likely because the defs a callee names are mostly walked there anyway; not checked. At a budget the layer still costs
 about 4.7x on `createProgram --depth 1` (150 ms against 32), 2x on V-NOC `--depth 2` and 2.5x on the private `--depth 2`. At depth 1 the
 compiler still builds 280 tables for one walked body. C2's profile says where that time goes.
+
+## C1's profile: `createProgram --depth 3` (reviewer, 2026-12-03, `cli-c1`)
+
+`/usr/bin/sample` at 1 ms on two fresh runs of `cli-c1 calls … --entry createProgram --depth 3 --timing` (graph 754–782 ms under the sampler,
+3,827 tables, frontier 399), parsed into inclusive counts per function (`handoffs/ts-context-layer/profiles/c1-d3-a.txt`, `-b.txt`,
+`prof.py`, `edges.py`). Two runs of one request: a shape, not a measure.
+
+| under `calls::graph_within` (1,136 samples) | samples |
+|---|---|
+| `walk::key_of` | 846 (74%), of which `World::relevant` 768, `captured_of` 26, the callee's own table 23 |
+| `Sem::flow` (a table built), all callers | 758 (67%) |
+| … from `needs::named`, inside `relevance` → `needs` of a def the callee's table names | 408 |
+| … from `Lang::walk`: the walked bodies' own tables | 128 |
+| … from `trust::body_counts` (the three counts of TC4 step 3c) | 118 |
+| `Reader::read` (inside `Sem::flow`) | 550; `Reader::place` 198, the variables' types 61 |
+| `Sem::body` (inside `Sem::flow`; `accessor_declarations` 158) | 183 |
+| `trust::body_counts`, all of it | 129 (11%) |
+| `eval` (all of it), `this_of_target`, `object_data`, `callee_with_facts` | under 60, 0, 0, 7 |
+
+**What it says.** After C1-2 a table is still built for every **nested** def that a callee's table names, and through `needs::named` for
+every nested def those name, and so on. On `createProgram`, whose callees are mostly functions nested in it, `needs` of one callee reaches
+many of its siblings. That is the largest single cost of a budgeted request (408 of 1,136), and it is no work done twice: `needs` is
+defined over that reach. The rows planned for C2 (one evaluation per site, `this` only when relevant, no clone of an object, the table's
+own walks) weigh under 5% together here, as far as names survive inlining. `Reader::read`'s own walks may be inlined into its 121
+samples of `from_iter`; not checked. The three counts of `trust::body_counts` cost 11% on a request, for questions that are answered
+(D66, D68).

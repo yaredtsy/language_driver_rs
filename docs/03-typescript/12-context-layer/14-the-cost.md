@@ -92,7 +92,25 @@ the compiler and of V-NOC, the private project and vscode byte for byte). At dep
 148–152 ms instead of about 187. At depth 2, V-NOC `Dashboard` takes 65–72 ms instead of 106–109, and the private `main` 160–166 instead
 of 209–225. The engine alone: 32, 35, 66.
 
-## 4. C2: work done twice, part 2
+**C1's profile changes the order** (`engine/13-cost.md`, "C1's profile"). On `createProgram --depth 3`, C2's rows weigh under 5%
+together. The tables of nested defs that `needs` reaches from a callee weigh 36%, and the three counts of `trust::body_counts` 11%. So
+C2 waits (its rows stay below, to be built only if a later profile shows them). The next step is C4, designed first. One of two
+directions, to be chosen by the owner:
+
+- **C4-light: `needs` without the full table.** What a nested def needs is the outer variables it reads, and what the nested defs it names
+  need. That is a reading of names and symbols, with no site, no type of a variable and no hand-over. A light reading per def replaces
+  `world.flow` in `needs::component` and `needs::named`. No answer changes (the full table and the light one must give the same `needs` on
+  every fixture and sample). It helps whole requests too.
+- **C4-frontier: the open key for a call the budget will cut.** Core's solver knows, when it walks a body at depth `d`, that its callees
+  are at `d + 1`. When that is the budget, `key_of` is not needed: the callee is not walked, and D63 already continues a cut def from its
+  def. A core change (the solver tells the walk; Rust and Bend keep their tests green), and the frontier's nodes lose their digests: the
+  owner's yes. A hole to design first: a callee whose precise context another path already walks would get an edge to the open,
+  unwalked node instead.
+
+Beside either: the three counts of `trust::body_counts` (`member_call_on_trusted`, `this_written_outside_class`, `module_object_shared`)
+answered Q-TC9 and N5. Whether to keep them is the owner's (they are in `Stats`).
+
+## 4. C2: work done twice, part 2 (waits: C1's profile weighs it under 5%)
 
 Designed after C1 (its counter, and a profile of `createProgram --depth 3` at C1's head). Its rows, from the review's §5:
 
