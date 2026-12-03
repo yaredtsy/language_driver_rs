@@ -26,7 +26,10 @@ use crate::key::{CanonVar, Key, KeyData, KeyId, Keys};
 use crate::needs::{Reads, needs_of_component};
 use crate::nested::{CaptureList, Nested, ObjectData};
 use crate::relevance::relevant;
-use crate::sem::{Func, FunctionOrigin, Handed, Sem, UNHANDLED_KEY, Uncovered, counted};
+use crate::sem::{
+    Fits, Func, FunctionOrigin, HandOvers, Handed, Resolved, Sem, SiteFacts, UNHANDLED_KEY,
+    Uncovered, counted,
+};
 #[cfg(feature = "__testing")]
 use crate::testing::Replaced;
 use crate::trust::{
@@ -131,6 +134,13 @@ pub(crate) struct TypeScript<'p> {
     /// The env of each file's own code that a variable of it was asked of (`World::module_value`): made once per request, under the open key, and solved once.
     /// Looked up, never iterated (rule 9). An `Rc`, so the map's borrow is released before the env is evaluated.
     modules: RefCell<HashMap<DefId, Rc<Env>>>,
+    /// What the engine said of each site of each def (`TypeScript::callee_with_facts`), kept for the request when the layer runs: a fact of the program, asked
+    /// again at every context of the same def. Looked up, never iterated (rule 9).
+    callees: RefCell<HashMap<(DefId, usize), Rc<Answer<'p>>>>,
+    /// Whether a function fits the type of a site's callee (`TypeScript::fits`), kept the same way.
+    fitted: RefCell<HashMap<(DefId, usize, DefId), Fits>>,
+    /// What each def hands over (`TypeScript::handed_over`), kept the same way.
+    handed_over: RefCell<HashMap<DefId, Rc<HandOvers<'p>>>>,
     /// Whether the context layer runs, and with which bits (`Precision::layer`). `None`: no table is read and no `Env` is built.
     layer: Option<Caps>,
     /// `Sem::checker_busy` when this request began: the handles refused since are this request's (`finish` counts them as `checker_refused`).
@@ -142,6 +152,9 @@ pub(crate) struct TypeScript<'p> {
     #[cfg(test)]
     measure: RefCell<keyed::Measure>,
 }
+
+/// What the engine says a site calls, and the facts found with it (`Sem::callee_with_facts`).
+type Answer<'p> = (Vec<Resolved<'p>>, SiteFacts);
 
 /// A site a walk replaced the engine's answer at: the def, the site, the engine's defs, the defs that stand for them, and whether the engine's def is a class
 /// field's initializer, or a method a field stands over (`TypeScript::note_replaced`).
@@ -162,6 +175,9 @@ impl<'p> TypeScript<'p> {
             keys: RefCell::new(Keys::new()),
             nested: RefCell::new(Nested::new()),
             modules: RefCell::new(HashMap::new()),
+            callees: RefCell::new(HashMap::new()),
+            fitted: RefCell::new(HashMap::new()),
+            handed_over: RefCell::new(HashMap::new()),
             layer: None,
             checker_busy_at_start: sem.checker_busy(),
             #[cfg(test)]
@@ -169,6 +185,52 @@ impl<'p> TypeScript<'p> {
             #[cfg(test)]
             measure: RefCell::default(),
         }
+    }
+
+    /// What the engine says the site at `site_index` of `f` calls, and what else is known of the site (`Sem::callee_with_facts`). A fact of the program, asked
+    /// again at every context of the same def: kept for the request when the layer runs, and not kept with it off (a def is walked once there). Every counter
+    /// the walk notes from it is noted at each call, from the kept answer.
+    pub(crate) fn callee_with_facts(&self, f: Func<'p>, site_index: usize) -> Rc<Answer<'p>> {
+        if self.layer.is_none() {
+            return Rc::new(self.sem.callee_with_facts(f, site_index, self.style));
+        }
+        let key = (self.sem.def_id(f), site_index);
+        if let Some(kept) = self.callees.borrow().get(&key) {
+            return Rc::clone(kept);
+        }
+        let made = Rc::new(self.sem.callee_with_facts(f, site_index, self.style));
+        self.callees.borrow_mut().insert(key, Rc::clone(&made));
+        made
+    }
+
+    /// Whether `target` fits the type of the callee at `site_index` of `f` (`Sem::fits`). A fact of the program, asked again at every context of the same def:
+    /// kept for the request when the layer runs, and not kept with it off.
+    pub(crate) fn fits(&self, f: Func<'p>, site_index: usize, target: Func<'p>) -> Fits {
+        if self.layer.is_none() {
+            return self.sem.fits(f, site_index, target, self.style);
+        }
+        let key = (self.sem.def_id(f), site_index, self.sem.def_id(target));
+        if let Some(&kept) = self.fitted.borrow().get(&key) {
+            return kept;
+        }
+        let made = self.sem.fits(f, site_index, target, self.style);
+        self.fitted.borrow_mut().insert(key, made);
+        made
+    }
+
+    /// What `f`'s body hands over (`Sem::handed_over`). A fact of the program, asked again at every context of the same def: kept for the request when the
+    /// layer runs; with it off the answer is wrapped and not kept.
+    pub(crate) fn handed_over(&self, f: Func<'p>) -> Rc<HandOvers<'p>> {
+        if self.layer.is_none() {
+            return Rc::new(self.sem.handed_over(f, self.style));
+        }
+        let key = self.sem.def_id(f);
+        if let Some(kept) = self.handed_over.borrow().get(&key) {
+            return Rc::clone(kept);
+        }
+        let made = Rc::new(self.sem.handed_over(f, self.style));
+        self.handed_over.borrow_mut().insert(key, Rc::clone(&made));
+        made
     }
 
     /// Whether the context layer runs with all of `caps`.
