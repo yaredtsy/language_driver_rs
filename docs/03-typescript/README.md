@@ -13,6 +13,7 @@ typescript
 │     ├── rows R, D, H: the fixes from the 2026-11-16 review ── 10-review-fixes.md
 │     └── step 6: refresh and reload: following the disk (unsaved text: not now, D42) ── 11-step6-text-and-disk.md
 ├── the context layer (TC0–TC10) ── 12-context-layer/          the plan; nothing built
+├── wrapped functions (W0–W4) ───── 13-wrapped-functions/      functions written inside a call (Effect, forwardRef): the gap, the options; nothing built
 └── later: context-sensitive ────── 08-later-context-sensitive.md   the first direction, replaced by 12-context-layer/
 ```
 
