@@ -96,12 +96,12 @@ by hand. A snapshot that differs from the hand-written tree is discussed, not bl
 | Row | What it pins | Fixture (new, under `tests/fixtures/wrapped/`) |
 |---|---|---|
 | `anonymous` (amended) | "their calls belong to the enclosing def", **except** a function the outline names through a call: row `wrapped` | |
-| `wrapped` | the calls of a wrapped function are its own; it is drawn `[Passed]` under the def it is written in; at the top of a file, under the file's own code | `src/store.ts`: the file, `make`, `record` |
+| `wrapped` | the calls of a wrapped function are its own; it is drawn `[Passed]` under the def it is written in; at the top of a file, under the file's own code | `src/store.ts`: `setup`, `setup.<locals>.record` (the file entry: `tests/file_entry.rs`) |
 | `wrapped-nested` | a wrapped def inside a wrapped def inside a declared function: three levels of `[Passed]`; each def is an entry of its own | `src/nested.ts` |
 | `wrapped-by-name` | `register(make)`, `{ record, flush }` handed to a library, `return record`: a passed edge to the wrapped def at each name | `src/by_name.ts` |
 | `wrapped-call` | `record("x")`: the `External` library-made function, as before W1 (W2 will change this row) | `src/call.ts` |
 | `wrapped-jsx` | `<Fwd />` with `const Fwd = forwardRef(…)`: what it was before W1. **Corrected 2026-12-04** (run with `cli-c-close` on the fixture): with `forwardRef` from a package that is `External` `forwardRef()`, counted `library_made_function` (row `library-made`, D56), not `function_typed_value`. `Fwd` is `[Passed]` under the def it is written in | `src/fwd.tsx` |
-| `wrapped-project-wrapper` | `const GET = withAuth(async (req) => { audit(req); })` with `withAuth` written in the project and calling its parameter. With the layer on, the call inside `withAuth` reaches `GET` in the context where it was handed over (TC2's mechanism, now with a def where an anonymous arrow was) | `src/project_wrapper.ts` |
+| `wrapped-project-wrapper` (context) | `const GET = withAuth(async (req) => { audit(req); })` with `withAuth` written in the project and calling its parameter. With the layer on, the call inside `withAuth` reaches `GET` in the context where it was handed over (TC2's mechanism, now with a def where an anonymous arrow was). A context row: the policy table runs the engine alone | `fixtures/context/wrapped-project-wrapper` |
 | `wrapped-capture` (context) | `make` binds `client`, and `record` inside it calls `client.send()`: handed over with what it captures | `fixtures/context/wrapped-capture` |
 | `wrapped-class-property` | `handle = wrap(() => { … })` in a class: a Method def that nothing hands over, as an arrow field (D81, settled with the first run 2026-12-04): `new Panel()` draws the constructor and counts the initializer's own sites (`wrap()` = 1); `save()` is `Panel.handle`'s own | `src/in_class.ts` |
 
