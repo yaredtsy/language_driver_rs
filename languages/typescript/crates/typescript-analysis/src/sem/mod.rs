@@ -110,6 +110,17 @@ pub(crate) struct FileDefs {
     pub(crate) owns_marker: Vec<bool>,
 }
 
+impl FileDefs {
+    /// The def the outline made of a function written inside the call that the holder named at `name` holds (`Def::wrappers` not empty): `make` for
+    /// the name `make` in `const make = gen(function* () { … })`. The holder's name is the def's `name_range`.
+    pub(crate) fn wrapped_def_named_at(&self, name: Span) -> Option<usize> {
+        self.outline
+            .defs
+            .iter()
+            .position(|def| !def.wrappers.is_empty() && def.name_range == name)
+    }
+}
+
 /// The defs of one file made so far, one per marker style (a marker is read by its label, so another label is another outline). A file is read in
 /// one or two styles, so a short list compared in place is cheaper than a key that must be built for every lookup.
 struct Cached {

@@ -154,11 +154,13 @@ impl Sem {
         };
         let mut found: Vec<Handed<'p>> = Vec::new();
         let mut signatures_passed = 0;
-        // a named function expression handed over where it is written (`xs.map(function step() {})`): at its name
+        // a function handed over where it is written, at its name: a named function expression (`xs.map(function step() {})`, the flag), and a
+        // function written inside the call a name holds (`const record = Effect.fn("x")(function* () {})`: the outline gave it `wrappers`)
         if let Some(defs) = self.file_defs(func.file, style) {
             for &(def, handed) in &body.nested {
                 let held = Func::def(func.file, def);
-                if handed && self.is_function_with_body(held, style) {
+                let wrapped = !defs.outline.defs[def].wrappers.is_empty();
+                if (handed || wrapped) && self.is_function_with_body(held, style) {
                     found.push(Handed {
                         func: held,
                         written: true,
@@ -327,6 +329,17 @@ impl Sem {
                         }
                     }
                 }
+                // a name that holds a call with a function written in it (`const record = wrap(function* () {})`) hands over that function, at the name
+                if let Some(held) = self.wrapped_def_of_declaration(declaration, style) {
+                    let handed = Handed {
+                        func: held,
+                        written: false,
+                        at: Some(span),
+                    };
+                    if !found.contains(&handed) {
+                        found.push(handed);
+                    }
+                }
                 let (functions, classes) =
                     self.functions_of_declaration(&mut checker, declaration, style);
                 for held in functions {
@@ -350,6 +363,39 @@ impl Sem {
             uncovered,
             signatures_passed,
         }
+    }
+
+    /// The def the outline made of a function written inside the call that `declaration` holds (`Def::wrappers` not empty): `make` for the
+    /// declaration of `make` in `const make = gen(function* () { … })`. A `VariableDeclaration`, `PropertyDeclaration` or `PropertyAssignment` with a
+    /// name, in project code; the def is found by the span of that name, which is the def's `name_range`.
+    ///
+    /// Used on the hand-over path only (`handed_over`), and not inside `functions_of_declaration` on purpose: that function is also how the context
+    /// layer values a name (`flow.rs` `expr_of` → `functions_named`) and reads a field (`field.rs`), and `callable_declarations`, which the callee path
+    /// uses, is not changed either. A **call** of the name must not reach the def until W2 decides it (`09` §2.2, §2.3).
+    fn wrapped_def_of_declaration<'p>(
+        &'p self,
+        declaration: P<Node>,
+        style: MarkerStyle<'_>,
+    ) -> Option<Func<'p>> {
+        if !matches!(
+            declaration.kind(),
+            Kind::VariableDeclaration | Kind::PropertyDeclaration | Kind::PropertyAssignment
+        ) {
+            return None;
+        }
+        let name = declaration.name()?;
+        let file = File {
+            node: ast::get_source_file_of_node(declaration)?,
+            _sem: PhantomData,
+            _one_thread: PhantomData,
+        };
+        if !self.is_project_code(file) {
+            return None;
+        }
+        let defs = self.file_defs(file, style)?;
+        let def = defs.wrapped_def_named_at(own_span(file.node.text(), name))?;
+        let held = Func::def(file, def);
+        self.is_function_with_body(held, style).then_some(held)
     }
 
     /// Whether a member of `ty` is a project function with a body.
