@@ -125,6 +125,7 @@ first; bless only to compare.
 | `const h = match(() => a(), () => b())` | none |
 | `const i = each(items, (x) => run(x))` (the function is not first) | none |
 | `const j = await wrap(async () => { run(); })`, `const k = yield* wrap(…)` | none |
+| `const z = wrap(() => { run(); }).length` (a property read after the call, not a call: spike A collected it, the rule does not) | none |
 | `const l = (wrap(() => { run(); }))`, `… as T`, `… satisfies T` | none |
 | `const m = rows.filter((r) => keep(r))` inside a function, `rows` a local | none |
 | `const n = setTimeout(() => run(), 1)` (a global, not imported) | none |
