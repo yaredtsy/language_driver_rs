@@ -13,8 +13,8 @@ W1  (typescript-syntax, one field in core)
 ```
 
 **W1 is never merged alone.** The analysis crate reads this outline: the moment a wrapped function is a def, the walk of the def
-around it stops at it ([09](09-w1b-ownership.md) §1), and its calls are in no tree until W1b draws the hand-over. W1 and W1b are two
-commits of one branch, and `typescript-analysis`'s tests are expected to be red between them.
+around it stops at it ([09](09-w1b-ownership.md) §1), and its calls are in no tree until W1b draws the hand-over. W1 and W1b are one
+branch and one tag, built in the order of [09](09-w1b-ownership.md) §8, which keeps every commit green.
 
 ## 1. What must be decided first
 

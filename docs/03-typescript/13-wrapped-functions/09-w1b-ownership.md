@@ -11,7 +11,8 @@ W1b  (typescript-analysis)
 ├── 4. the proof ─────────────────────────────── five checks
 ├── 5. the measure ───────────────────────────── cost, before and after
 ├── 6. the tag
-└── 7. stop and ask
+├── 7. stop and ask
+└── 8. the order of the commits ──────────────── so that every commit is green
 ```
 
 ## 1. What happens by itself once W1 is in
@@ -143,5 +144,20 @@ literal are not named yet ([07](07-w0-measure-and-spikes.md) §2.1). Then the dr
 - `wrapped-class-property`: nothing hands the def over, or the construction draws it in a way that reads wrong.
 - A golden entry changes in any way other than calls moving under a `[Passed]` node.
 - The cost on the V-NOC frontend rises by more than a quarter.
+
+## 8. The order of the commits
+
+W1 switches the rule on, and the analysis must be ready when it does. So the analysis side is built **first**, while no def has a
+wrapper yet and nothing can move:
+
+| # | Commit | Crate | What moves |
+|---|---|---|---|
+| 1 | the readers the rule needs in `sem.rs` ([08](08-w1-the-outline.md) §3, first row) | `typescript-syntax` | nothing: no caller yet |
+| 2 | the field `wrappers` on `Def` ([08](08-w1-the-outline.md) §4) | `core` | nothing: empty everywhere, not serialized when empty. Every language's tests run |
+| 3 | §2.1 and §2.2: the walk's flag and the by-name answer read `Def.wrappers` | `typescript-analysis` | nothing: no def has a wrapper. The code is not yet reached by a test, and the next commit is what tests it |
+| 4 | the rule, its fixtures and snapshots, the `qualnames.md` rows' fixtures, the policy rows' fixtures and snapshots | `typescript-syntax`, `typescript-analysis` tests | everything this folder is about, at once |
+| 5 | Python fills `wrappers` from decorators | `python-syntax` | Python's outline snapshots gain the field; no name moves |
+
+After commit 4 the reviewer removes one guard of commit 3 at a time and sees a row fail, since commit 3 had no test of its own.
 
 Back: [the folder's README](README.md)
