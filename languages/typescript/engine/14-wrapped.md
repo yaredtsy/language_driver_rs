@@ -132,6 +132,73 @@ function); the coder stopped rather than change it, as asked.
 a node by its text must accept every kind at that text. The rule of commit 4 works on the nodes the walker holds, never on text; the
 analysis finds a def's node by span **and** a kind that can be a def (`FileDefs`).
 
+## W1 commit 4a as built: the outline (`747ed22`; reviewed 2026-12-04)
+
+**What it is.** `typescript-syntax/src/outline.rs`: `Walker::wrapped(init) -> Option<Wrapped>` is the one copy of the wrapping shape
+(08 §2: a call; the spine through calls of calls and methods on calls; the last callee a name or a property chain on one, bound at the
+top of the file, collected once per file by `top_level_names` and binary-searched; exactly one anonymous arrow or function expression
+among the spine's direct arguments, and it is the first of its call). It answers the function, the wrapper text and filter (c)
+(`does_something`: a call, `new`, JSX element, tagged template, `await` or `yield` anywhere under the body, nested functions included).
+The three holders (`const` with an identifier name, class property, property of a scoped literal) call `wrapped_holder`: it pushes the
+def when (c) holds or the holder's JSDoc has a marker (`has_marker`, the same reading `outline_with_nodes` does afterwards: D78), then
+opens a `.<locals>.` frame named by the holder whether or not there is a def (D79), via the new `enter_new(qualname, index)`. D80:
+`property_arrow` opens a frame the same way. `walk`, `has_def` and `starts_def` take the text and the `MarkerStyle`.
+- **Former names**: every `Frame` carries `former: Option<Former>` (the name, `is_function` and def index the rule before W1 sees at that
+  point), and a literal's scope is `Scope { name, former }`. A frame that rule did not have (a wrapping shape, a D21 arrow) copies the
+  former of the frame under it, so what is inside is named as if it were not there. Exposed as `former_names(text, dialect, style) ->
+  Vec<FormerName>` (`#[non_exhaustive]`, one per def with no wrapper, in `defs` order); a proof tool, V-NOC does not migrate.
+- **CLI**: `outline <file>` ends a wrapped def's line with `  wrappers: <text>`; `--former` prints the old rule's outline in the same
+  format; `--renames` prints `<former> -> <qualname>`.
+- **Wrapper text** is rebuilt from the nodes, so a method called on a call's result reads as a member of that call's callee:
+  `schema.object({}).refine(fn)` → `schema.object.refine`, `z.object({…}).superRefine(fn)` → `z.object.superRefine`.
+- **Tests**: `tests/wrapped.rs` pins the three fixtures' outlines with `wrappers` and markers (the testkit's `format_outline`, in core,
+  does not print `wrappers`: printing it waits for commit 5, which builds Python anyway). `former_names_give_the_old_outline` compares
+  `former_names` with `tests/snapshots/former/`, the old code's outline of the 51 fixtures that existed at W1, a frozen set.
+
+**Engine items:** none new. The rule reads `kind`, `arguments`, `expression`, `name`, `body`, `children`, `span`, `slice`, `params`,
+`above` and `top_level_names`, all through `sem.rs`.
+
+**Reviewer:** the three fixtures' outlines match a list I wrote by hand before the coder's report, line for line (5 renames: `inner`,
+`arrow`, two `fmt`, `api.h`). Old snapshots moved: only `object_literal_arrows.ts` (four defs in `withInner.load`, D80). TypeScript
+workspace 619 passed, 0 failed, 13 ignored (`--no-fail-fast`, my run); clippy `-D warnings` clean on the syntax, CLI and analysis crates;
+`cargo fmt --check` clean.
+
+**Proof 3** (old `cli-c-close outline` == new `cli-w1-4a outline --former`, byte for byte): 0 differing files of T3 server 1,677,
+web 2,305, packages 1,498, vscode `src` 11,884, compiler `src` 600 (coder) and V-NOC frontend 395 (mine).
+
+| | new defs | plan (07 §2.1) | renames | plan (function defs only) | occurrence moved |
+|---|---|---|---|---|---|
+| T3 server | 3,142 | 3,142 | 1,803 | 1,621 | 131 |
+| T3 web | 616 | 620 | 39 | 24 + 2 | 3 |
+| T3 packages | 1,643 | – | 1,144 | 860 + 6 | 25 |
+| V-NOC | 176 | 176 | 23 | 16 | 0 |
+| vscode | 495 | 494 | 27 | 25 + 10 | 7 |
+| compiler | 61 | – | 27 | – | 1 |
+
+New defs and renames leave test files out, as the plan's scripts did (counted in: server 4,053 / 2,020, web 856 / 64, packages
+2,038 / 1,222, vscode 975 / 65). Occurrence moved counts every file. V-NOC's 23 renames are all D79: 18 Function, 3 Method, 2 Type; some end
+an old collision (two defs were both `SelectNodeDialog.<locals>.IconComp`; handlers written inside `TreeLeaf`'s `forwardRef` were
+top-level `onDragStart`, `onDrop`…). vscode is below the plan because the script that counted 25 applied neither (b) nor (d): its
+example sites are `moves.map((move) => …)` (a local) and `derived(this, reader => …)` (the function is second), which the rule does not
+name by design; the one example both name (`playwrightTab.ts`) is renamed. Occurrence moves (08 §2 "one consequence"): a new def takes
+a name a later def has, e.g. `export const X = Y.mapFields((fields) => …)` before `export type X = typeof X.Type` (the type 0 → 1), or
+a local `const getCommonSourceDirectory = memoize(() => …)` in `createProgram`; most of T3 server's 131 are in test files.
+
+V-NOC's wrapper texts: `useCallback` 79, `useMemo` 56, `useEffectEvent` 8, `React.useCallback` 7, `React.useMemo` 5,
+`React.forwardRef` 5, `useWalkthroughStore` 4, `create` 3, `lazy` 2, `forwardRef` 2, and one each of `z.object.superRefine`,
+`useProjectStore`, `useMirrorStore`, `editor.onDidLayoutChange`, `createExtension`.
+
+**Time:** `outline` over vscode `src` (11,884 files, one process per file, median of three): `cli-c-close` 35.15 s, `cli-w1-4a` 36.26 s
+(+3 %; process start dominates).
+
+**Analysis tests that moved** (both binaries run on each row): the file entries of `file-entry/src/{store,button,schema}.ts` draw
+`useStore` / `Button` / `S [Passed]` first (the passed edge sits at the holder's name) with their calls under them; the construction
+counter `construct_initializer_sites` of `constructsWithTwoFields` 3 → 2 (`WithTwoFields.y` is a wrapped Method def, `inner()` is its
+own, pinned by `WithTwoFields.y | inner | call inner`). `WithWrappedArrow.x` became a wrapped def too, so the fixture now holds
+`[0].map(() => inner())` (no shape), keeping a row for "an anonymous function that is part of a field's initializer stays with the class
+body" (2). No analysis snapshot moved. A wrapped class field is not reached from a construction (as an arrow field is not): 4b's row
+`wrapped-class-property` and its proof 2 face that.
+
 ## What the spikes decide
 
 - **W2 (links by name) has its evidence.** The three classes can be read from the wrapper's declaration with public items, per call,
