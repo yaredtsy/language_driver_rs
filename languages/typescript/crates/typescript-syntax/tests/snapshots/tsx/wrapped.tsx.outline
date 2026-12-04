@@ -1,0 +1,5 @@
+Function Fwd [231..294] name [237..240] (props, ref)
+Function Page [295..337] name [301..305]
+Function Qualified [338..403] name [344..353] (props, ref)
+Function Panel [480..552] name [489..494]
+  Function Panel.<locals>.Row [501..532] name [507..510]

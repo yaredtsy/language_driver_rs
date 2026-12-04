@@ -241,10 +241,6 @@ impl Parsed<'_> {
     }
 
     /// The arguments of a call or a `new`, in source order. Empty for any other kind, and for `new C` with no list.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by the wrapped rule, W1 commit 4")
-    )]
     pub(crate) fn arguments(&self, call: RawNode) -> Vec<RawNode> {
         match self.kind(call) {
             NodeKind::CallExpression | NodeKind::NewExpression => {
@@ -257,10 +253,6 @@ impl Parsed<'_> {
     /// The names the file binds at its top level, sorted, without duplicates: what an import brings in (the local name), an
     /// `import e = …`, a function, class, enum or namespace with an identifier name, and every name a `var` / `let` / `const` declares,
     /// through binding patterns. Nothing inside a function, class, block or namespace; no re-export.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by the wrapped rule, W1 commit 4")
-    )]
     pub(crate) fn top_level_names(&self) -> Vec<String> {
         let mut names = Vec::new();
         for statement in self.statements(self.root()) {

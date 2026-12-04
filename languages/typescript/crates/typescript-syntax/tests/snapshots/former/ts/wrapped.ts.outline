@@ -1,0 +1,14 @@
+Function run [323..373] name [340..343] (args)
+Function outer [1415..1477] name [1424..1429]
+Function inner [1574..1593] name [1583..1588]
+Function arrow [1596..1619] name [1602..1607]
+Function Panel [1734..1849] name [1743..1748]
+  Function Panel.<locals>.fmt [1792..1821] name [1798..1801] (x)
+Function Marked [1901..2062] name [1910..1916]
+  Function Marked.<locals>.fmt [2005..2034] name [2011..2014] (x)
+Method api.load [2463..2500] name [2463..2467]
+Function api.h [2481..2496] name [2490..2491]
+Class C [2718..2799] name [2724..2725]
+Function named [2893..2922] name [2902..2907]
+Function awaiting [3133..3266] name [3149..3157]
+Function locals [3532..3607] name [3541..3547] (rows)

@@ -942,7 +942,7 @@ fn uncovered_a_construction_does_not_draw_the_sites_of_the_instance_field_initia
     row_in(file, "constructsPlain", &[]);
     row_in(file, "constructsWithField", &[(counter, 1)]);
     row_in(file, "constructsTwice", &[(counter, 2)]);
-    row_in(file, "constructsWithTwoFields", &[(counter, 3)]);
+    row_in(file, "constructsWithTwoFields", &[(counter, 2)]);
     row_in(file, "constructsArrowField", &[]);
     // the reason it reads 0: the arrow a field holds is a def of its own (its qualname is `WithArrowField.onClick`), and what it calls is its own
     expect_edges(
@@ -950,6 +950,13 @@ fn uncovered_a_construction_does_not_draw_the_sites_of_the_instance_field_initia
         file,
         "WithArrowField.onClick",
         &["side | call side"],
+    );
+    // the wrapped field is a def too (W1, D76): `inner()` is its own
+    expect_edges(
+        &fixture("uncovered"),
+        file,
+        "WithTwoFields.y",
+        &["inner | call inner"],
     );
     row_in(file, "constructsWrappedArrow", &[(counter, 2)]);
     row_in(file, "constructsWithConstructor", &[(counter, 1)]);

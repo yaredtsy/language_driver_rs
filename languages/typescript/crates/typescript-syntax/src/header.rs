@@ -59,7 +59,7 @@ pub(crate) fn plan(
     // the first def's own JSDoc, by the rule a def's marker is read with. The header goes before it, not between them. A JSDoc above
     // anything else (an `import`, a `"use strict"`) documents nothing: it is the file's
     let own_doc = first_token
-        .filter(|&token| outline::starts_def(p, token))
+        .filter(|&token| outline::starts_def(p, text, style, token))
         .and_then(|token| {
             let above = Above {
                 start: token,

@@ -1,6 +1,8 @@
 //! `typescript-cli`: try the analyzer by hand.
 //!
-//! - `outline <file> [--label <label>]`: the defs of one file.
+//! - `outline <file> [--label <label>] [--former | --renames]`: the defs of one file; a function written inside a wrapping call (W1) ends its line with
+//!   `wrappers: <callee>`. `--former` prints the outline the naming rule before `typescript-v0.5.0` gave (only the defs that rule had, with the names and parents it
+//!   gave them, in the same format), and `--renames` one line `<former qualname> -> <qualname>` for each def that rule named otherwise (D79, D80), in source order.
 //! - `files <dir> <file>`: which config owns `file` under `dir`, and what the loaded program holds. The tool for "why is this call unresolved":
 //!   the answer is often that the file is not in the program the config describes.
 //! - `calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth N] [--max-contexts N] [--max-nodes N] [--graph | --wire [--merged] [--function-prefix P] [--class-prefix P]] [--timing] [--repeat N] [--precise | --engine-only]`:
@@ -23,11 +25,12 @@ use typescript_analysis::{
     Budget, Cancel, Entry, Graph, Mark, Node, Options, Precision, Project, RenderOptions, Session,
     Status, WireOptions, WireStyle, breakdown, render, to_text, wire,
 };
-use typescript_syntax::{Dialect, MarkerStyle, outline};
+use typescript_syntax::{Dialect, MarkerStyle, former_names, outline};
 
-const USAGE: &str = "usage: typescript-cli outline <file> [--label <label>]
+const USAGE: &str = "usage: typescript-cli outline <file> [--label <label>] [--former | --renames]
        typescript-cli files <dir> <file>
        typescript-cli calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth <n>] [--max-contexts <n>] [--max-nodes <n>] [--graph | --wire [--merged] [--function-prefix <p>] [--class-prefix <p>]] [--timing] [--repeat <n>] [--precise | --engine-only] [--label <label>]
+  --former prints the outline the naming rule before typescript-v0.5.0 gave; --renames prints `former -> new` for each def that rule named otherwise.
   --depth and --max-contexts are the solver's budget: a def past it is listed and not walked, drawn [Cut] and counted in the breakdown's `cuts in the graph` line.
   --max-nodes is the renderer's limit on the tree or the wire (default 100000): the graph is complete, and a line says when the drawing was cut.
   --repeat asks the same request <n> times in one session (default 1): what is printed is the first answer, and with --timing a line per later request says its time and tables.
@@ -78,6 +81,8 @@ fn main() -> ExitCode {
     let merged = take_flag(&mut args, "--merged");
     let function_prefix = take_value(&mut args, "--function-prefix");
     let class_prefix = take_value(&mut args, "--class-prefix");
+    let former = take_flag(&mut args, "--former");
+    let renames = take_flag(&mut args, "--renames");
     let timing = take_flag(&mut args, "--timing");
     let precise = take_flag(&mut args, "--precise");
     let engine_only = take_flag(&mut args, "--engine-only");
@@ -104,7 +109,22 @@ fn main() -> ExitCode {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        ["outline", path] => print_outline(path, &label),
+        ["outline", _] if former && renames => {
+            eprintln!("--former and --renames are two outputs\n{USAGE}");
+            ExitCode::from(2)
+        }
+        ["outline", path] => {
+            let view = match (former, renames) {
+                (true, _) => OutlineView::Former,
+                (_, true) => OutlineView::Renames,
+                _ => OutlineView::Current,
+            };
+            print_outline(path, &label, view)
+        }
+        _ if former || renames => {
+            eprintln!("--former and --renames belong to `outline`\n{USAGE}");
+            ExitCode::from(2)
+        }
         ["files", dir, file] => print_files(Path::new(dir), Path::new(file)),
         ["calls", _, _] if precise && engine_only => {
             eprintln!("--precise and --engine-only ask for opposite things\n{USAGE}");
@@ -461,7 +481,18 @@ fn print_files(dir: &Path, file: &Path) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn print_outline(path: &str, label: &str) -> ExitCode {
+/// Which outline `outline <file>` prints.
+#[derive(Clone, Copy)]
+enum OutlineView {
+    /// The defs as they are, a wrapped function with `wrappers: …` at the end of its line.
+    Current,
+    /// The outline the naming rule before `typescript-v0.5.0` gave: only the defs that rule had, with its names and parents.
+    Former,
+    /// `<former qualname> -> <qualname>` for each def that rule named otherwise.
+    Renames,
+}
+
+fn print_outline(path: &str, label: &str, view: OutlineView) -> ExitCode {
     let Some(dialect) = Dialect::from_path(path) else {
         eprintln!("{path}: not a .ts .tsx .js .jsx .mts .cts .mjs .cjs file");
         return ExitCode::from(2);
@@ -482,9 +513,38 @@ fn print_outline(path: &str, label: &str) -> ExitCode {
         )
     };
     // the label is a parameter of the analyzer; the command line gives it (default "ID")
-    let result = outline(&text, dialect, MarkerStyle::docstring(label));
-    for def in &result.defs {
-        let depth = std::iter::successors(def.parent, |&p| result.defs[p].parent).count();
+    let style = MarkerStyle::docstring(label);
+    let result = outline(&text, dialect, style);
+    // each def's name and parent in the view asked for; `None` for a def the view does not show
+    let former = former_names(&text, dialect, style);
+    let mut shown: Vec<Option<(&str, Option<usize>)>> = result
+        .defs
+        .iter()
+        .map(|def| Some((def.qualname.as_str(), def.parent)))
+        .collect();
+    if !matches!(view, OutlineView::Current) {
+        shown.fill(None);
+        for f in &former {
+            shown[f.def] = Some((f.qualname.as_str(), f.parent));
+        }
+    }
+    if matches!(view, OutlineView::Renames) {
+        for f in &former {
+            let now = &result.defs[f.def].qualname;
+            if *now != f.qualname {
+                println!("{} -> {now}", f.qualname);
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+    for (i, def) in result.defs.iter().enumerate() {
+        let Some((qualname, _)) = shown[i] else {
+            continue;
+        };
+        let depth = std::iter::successors(shown[i].and_then(|(_, p)| p), |&p| {
+            shown[p].and_then(|(_, parent)| parent)
+        })
+        .count();
         let flag = if def.syntax_error {
             "  SYNTAX-ERROR"
         } else {
@@ -495,11 +555,16 @@ fn print_outline(path: &str, label: &str) -> ExitCode {
             .marker
             .as_ref()
             .map_or_else(String::new, |m| format!("  {label}: {m}"));
+        let wrappers = if def.wrappers.is_empty() || matches!(view, OutlineView::Former) {
+            String::new()
+        } else {
+            format!("  wrappers: {}", def.wrappers.join(", "))
+        };
         println!(
-            "{}{:?} {}  {}-{}{marker}{flag}",
+            "{}{:?} {}  {}-{}{marker}{flag}{wrappers}",
             "  ".repeat(depth),
             def.kind,
-            def.qualname,
+            qualname,
             at(def.range.start),
             at(def.range.end)
         );

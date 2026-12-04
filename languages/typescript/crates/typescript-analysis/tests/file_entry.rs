@@ -42,16 +42,18 @@ fn tree_of(file: &str) -> String {
 
 #[test]
 fn a_store_draws_the_calls_of_its_anonymous_actions_under_the_module() {
-    // `create` is a call at the top, and `log` is in the arrow held by a property of an object literal passed to it: an anonymous function, so the module's
-    // own. `set` is a parameter: unresolved, and the tree draws no unresolved edge.
-    assert_eq!(tree_of("src/store.ts"), "src/store.ts\n  create\n  log\n");
+    // `useStore` is a wrapped def (W1): `log` and `set` are in it, so `log` is drawn under `useStore [Passed]`; `set` is a parameter, unresolved, not drawn.
+    assert_eq!(
+        tree_of("src/store.ts"),
+        "src/store.ts\n  useStore [Passed]\n    log\n  create\n"
+    );
 }
 
 #[test]
 fn a_forward_ref_component_is_drawn_under_the_module() {
     assert_eq!(
         tree_of("src/button.ts"),
-        "src/button.ts\n  forwardRef\n  label\n"
+        "src/button.ts\n  Button [Passed]\n    label\n  forwardRef\n"
     );
 }
 
@@ -65,10 +67,11 @@ fn a_test_files_callbacks_are_drawn_under_the_module() {
 
 #[test]
 fn a_schema_callback_is_drawn_under_the_module() {
-    // `schema.object` is a def (an arrow-or-method of a `const` literal), it constructs a `Schema`; `refine` is a method; `check` is in the callback
+    // `schema.object` is a def (an arrow-or-method of a `const` literal), it constructs a `Schema`; `refine` is a method; `check` is in `S`, a wrapped def
+    // whose wrapper text is `schema.object.refine`
     assert_eq!(
         tree_of("src/schema.ts"),
-        "src/schema.ts\n  schema.object\n    Schema\n  Schema.refine\n  check\n"
+        "src/schema.ts\n  S [Passed]\n    check\n  schema.object\n    Schema\n  Schema.refine\n"
     );
 }
 
@@ -234,7 +237,7 @@ fn the_wire_root_is_a_module_with_no_name_and_no_id() {
         .iter()
         .map(|child| child.target_qualname.as_str())
         .collect();
-    assert_eq!(names, ["create", "log"]);
+    assert_eq!(names, ["useStore", "create"]);
 }
 
 #[test]
@@ -243,10 +246,11 @@ fn the_edges_of_the_module_are_read_at_the_files_own_offsets() {
     assert_eq!(
         edges_as_text(&graph, &root()),
         [
+            "src/store.ts | useStore | pass useStore",
             "src/store.ts | create | call create",
-            "src/store.ts | set | unresolved function_typed_value",
-            "src/store.ts | log | call log",
             "create | init | unresolved function_typed_value",
+            "useStore | set | unresolved function_typed_value",
+            "useStore | log | call log",
         ]
     );
 }
