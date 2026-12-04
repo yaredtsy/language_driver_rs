@@ -110,6 +110,23 @@ directions, to be chosen by the owner:
 Beside either: the three counts of `trust::body_counts` (`member_call_on_trusted`, `this_written_outside_class`, `module_object_shared`)
 answered Q-TC9 and N5. Whether to keep them is the owner's (they are in `Stats`).
 
+**Decided by the owner (2026-12-04): close the cost branch small, park C4.** The order of the work after it: wrapped functions (W0,
+then W1 + W1b and a tag; `docs/03-typescript/13-wrapped-functions/06-recommendation.md`), then TC6 with the cost design folded into
+its first step.
+
+- **C-close, the last cost step** (not yet prompted): (1) drop the three counts of `trust::body_counts` (`member_call_on_trusted`,
+  `this_written_outside_class`, `module_object_shared`), with `body_counts` and its call in `Lang::walk` if nothing else reads them.
+  Their questions are answered (D66, D68), and they cost 11% of a budgeted request. `policy.md` "Reasons and counters" and the release
+  notes say so. (2) Measure a **warm** request: the second request in the same `Session`, after the first has built the tables, on the
+  samples whole and at a depth. The CLI makes one request per process, so the measure needs a way to ask twice (a CLI flag or a test that
+  times it); to decide when prompted.
+- **C4 parked**, with what the probe (C1's profile) found. A budgeted request's time is the keys of its calls (74%). Within that, the
+  tables of nested defs that `needs` reaches from a callee through `needs::named` (36%) are no work done twice: `needs` is defined over
+  that reach. The two directions above stand, unchosen: C4-light (a reading of names and symbols for `needs`, no answer change) and
+  C4-frontier (the open key for a call the budget cuts: a core change, renamed frontier nodes, and the hole that a precise context walked
+  on another path would lose its edge). TC6's first step takes the cost design up again (TC6 adds return values to what a table holds,
+  so it changes what a light reading must read).
+
 ## 4. C2: work done twice, part 2 (waits: C1's profile weighs it under 5%)
 
 Designed after C1 (its counter, and a profile of `createProgram --depth 3` at C1's head). Its rows, from the review's §5:
