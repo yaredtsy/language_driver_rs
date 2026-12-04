@@ -103,7 +103,7 @@ by hand. A snapshot that differs from the hand-written tree is discussed, not bl
 | `wrapped-jsx` | `<Fwd />` with `const Fwd = forwardRef(…)`: what it was before W1. **Corrected 2026-12-04** (run with `cli-c-close` on the fixture): with `forwardRef` from a package that is `External` `forwardRef()`, counted `library_made_function` (row `library-made`, D56), not `function_typed_value`. `Fwd` is `[Passed]` under the def it is written in | `src/fwd.tsx` |
 | `wrapped-project-wrapper` | `const GET = withAuth(async (req) => { audit(req); })` with `withAuth` written in the project and calling its parameter. With the layer on, the call inside `withAuth` reaches `GET` in the context where it was handed over (TC2's mechanism, now with a def where an anonymous arrow was) | `src/project_wrapper.ts` |
 | `wrapped-capture` (context) | `make` binds `client`, and `record` inside it calls `client.send()`: handed over with what it captures | `fixtures/context/wrapped-capture` |
-| `wrapped-class-property` | `handle = wrap(() => { … })` in a class: a Method; who hands it over (the class's construction, as an instance field initializer is counted today) is **to settle with the first run** | `src/in_class.ts` |
+| `wrapped-class-property` | `handle = wrap(() => { … })` in a class: a Method def that nothing hands over, as an arrow field (D81, settled with the first run 2026-12-04): `new Panel()` draws the constructor and counts the initializer's own sites (`wrap()` = 1); `save()` is `Panel.handle`'s own | `src/in_class.ts` |
 
 ## 4. The proof
 
@@ -111,7 +111,8 @@ by hand. A snapshot that differs from the hand-written tree is discussed, not bl
    after. The coverage scan (`sem/coverage.rs`) reads "missed 0", and its fixture gains the cases of §3.
 2. **Every wrapped def is led to.** A new test over every fixture: for each def whose `wrappers` is not empty, the graph of the body it
    is written in (the def around it, or the file) has a passed edge to it. This is the check the coverage scan cannot make: the scan
-   takes every def as an entry, so a def nothing leads to still has its calls drawn.
+   takes every def as an entry, so a def nothing leads to still has its calls drawn. A wrapped def written in a class body (a field)
+   is listed apart with a count and not asserted: nothing leads to it, as nothing leads to an arrow field (D81).
 3. **No call lost on real code.** `measure_coverage` (the ignored test, `TS_MEASURE_ROOT` / `TS_MEASURE_FILE`) on the V-NOC frontend,
    the Effect probe and the compiler: the number of call-like nodes scanned is the same before and after, and the misses are 0 both
    times. The reviewer runs V-NOC.
@@ -138,8 +139,8 @@ More defs means more tables. There is no line to pass (D62: the cost is measured
 ## 6. The tag
 
 `typescript-v0.5.0`, a minor step: `policy.md` rows changed, and the default trees of files with wrapped functions change shape.
-The notes say: what is a def now, with the three examples; that no existing qualname changed (proof 3 of W1, with the occurrence
-count); that calling a wrapped name is still a library leaf (W2); the cost numbers; that functions held by a property of a returned
+The notes say: what is a def now, with the three examples; that existing qualnames changed only by D79 / D80 (proof 3 of W1: the renames and the defs whose occurrence
+moved, counted per codebase in `engine/14-wrapped.md`); that calling a wrapped name is still a library leaf (W2); the cost numbers; that functions held by a property of a returned
 literal are not named yet ([07](07-w0-measure-and-spikes.md) §2.1). Then the driver in `vnoc` is re-pinned and the film resumes.
 
 ## 7. Stop and ask
@@ -147,7 +148,8 @@ literal are not named yet ([07](07-w0-measure-and-spikes.md) §2.1). Then the dr
 - A site's target changes in proof 4.
 - The walk reaches a wrapped def twice in one body (once by its place, once by its name in the same statement) and draws two edges
   where one is meant: say what the graph gives before choosing.
-- `wrapped-class-property`: nothing hands the def over, or the construction draws it in a way that reads wrong.
+- `wrapped-class-property`: the construction draws the def, or counts anything but the initializer's own sites (D81: nothing hands it
+  over, as an arrow field).
 - A golden entry changes in any way other than calls moving under a `[Passed]` node and the renames `outline --renames` lists.
 - The cost on the V-NOC frontend rises by more than a quarter.
 
