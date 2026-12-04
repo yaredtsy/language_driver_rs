@@ -3,7 +3,7 @@
 //! - `outline <file> [--label <label>]`: the defs of one file.
 //! - `files <dir> <file>`: which config owns `file` under `dir`, and what the loaded program holds. The tool for "why is this call unresolved":
 //!   the answer is often that the file is not in the program the config describes.
-//! - `calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth N] [--max-contexts N] [--max-nodes N] [--graph | --wire [--merged] [--function-prefix P] [--class-prefix P]] [--timing] [--precise | --engine-only]`:
+//! - `calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth N] [--max-contexts N] [--max-nodes N] [--graph | --wire [--merged] [--function-prefix P] [--class-prefix P]] [--timing] [--repeat N] [--precise | --engine-only]`:
 //!   the call tree under a def, then the breakdown of the graph (edges by kind, unresolved edges by reason). `--depth` and `--max-contexts` are a
 //!   [`Budget`] (whole numbers, 0 and up): a def past it is listed and not walked, drawn `[Cut]`, and counted in the `cuts in the graph` line of the breakdown; `--depth 0` is the
 //!   entry alone, on the frontier. Asking again for a cut def as the entry continues from there. `--max-nodes N` (1 and up) is the renderer's limit on the
@@ -11,6 +11,8 @@
 //!   matches several defs they are listed and the exit code is 2, never the first one picked; `--id` names the one that carries that marker. With no
 //!   `--entry` the entry is the file's own code (the module, D32), and `--id` is a usage error: it picks among defs, and a file is one. `--wire` prints
 //!   the wire (D17) instead of the tree, as JSON alone on stdout, with the prefixes the caller gives for the ids of functions and classes.
+//!   `--repeat N` (1 and up, default 1) asks the same request N times in one [`Session`]: each later graph must equal the first (else exit 1), and with `--timing` a
+//!   line per later request says its time and the tables it built (a warm request builds none). What is printed on stdout is the first request's.
 //!   The context layer is on (`Precision::Precise`, D64); `--engine-only` asks for the engine's resolver alone (`Precision::Default`), and `--precise` is accepted and changes nothing.
 
 use std::path::Path;
@@ -25,9 +27,10 @@ use typescript_syntax::{Dialect, MarkerStyle, outline};
 
 const USAGE: &str = "usage: typescript-cli outline <file> [--label <label>]
        typescript-cli files <dir> <file>
-       typescript-cli calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth <n>] [--max-contexts <n>] [--max-nodes <n>] [--graph | --wire [--merged] [--function-prefix <p>] [--class-prefix <p>]] [--timing] [--precise | --engine-only] [--label <label>]
+       typescript-cli calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth <n>] [--max-contexts <n>] [--max-nodes <n>] [--graph | --wire [--merged] [--function-prefix <p>] [--class-prefix <p>]] [--timing] [--repeat <n>] [--precise | --engine-only] [--label <label>]
   --depth and --max-contexts are the solver's budget: a def past it is listed and not walked, drawn [Cut] and counted in the breakdown's `cuts in the graph` line.
   --max-nodes is the renderer's limit on the tree or the wire (default 100000): the graph is complete, and a line says when the drawing was cut.
+  --repeat asks the same request <n> times in one session (default 1): what is printed is the first answer, and with --timing a line per later request says its time and tables.
   The context layer is on unless asked otherwise (Precision::Precise, D64). --precise is accepted and changes nothing.
   --engine-only asks for the engine's resolver alone (Precision::Default): what every release before the first tag with the layer gave.";
 
@@ -78,13 +81,19 @@ fn main() -> ExitCode {
     let timing = take_flag(&mut args, "--timing");
     let precise = take_flag(&mut args, "--precise");
     let engine_only = take_flag(&mut args, "--engine-only");
-    let (depth, max_contexts, max_nodes) = match (
+    let (depth, max_contexts, max_nodes, repeat) = match (
         take_count(&mut args, "--depth", 0),
         take_count(&mut args, "--max-contexts", 0),
         take_count(&mut args, "--max-nodes", 1),
+        take_count(&mut args, "--repeat", 1),
     ) {
-        (Ok(depth), Ok(max_contexts), Ok(max_nodes)) => (depth, max_contexts, max_nodes),
-        (Err(message), _, _) | (_, Err(message), _) | (_, _, Err(message)) => {
+        (Ok(depth), Ok(max_contexts), Ok(max_nodes), Ok(repeat)) => {
+            (depth, max_contexts, max_nodes, repeat.unwrap_or(1))
+        }
+        (Err(message), _, _, _)
+        | (_, Err(message), _, _)
+        | (_, _, Err(message), _)
+        | (_, _, _, Err(message)) => {
             eprintln!("{message}\n{USAGE}");
             return ExitCode::from(2);
         }
@@ -136,6 +145,7 @@ fn main() -> ExitCode {
                 }),
                 merged,
                 timing,
+                repeat,
                 engine_only,
                 budget: Budget::new(depth, max_contexts),
                 max_nodes,
@@ -159,6 +169,8 @@ struct Calls<'a> {
     wire: Option<WireStyle>,
     merged: bool,
     timing: bool,
+    /// `--repeat`: how many times the request is asked of the one session (1 or more).
+    repeat: u32,
     /// `--engine-only`: the engine's resolver alone (`Precision::Default`). Without it the request uses `Options`' default precision (the layer on).
     engine_only: bool,
     /// `Budget::default()` (no limit) when neither `--depth` nor `--max-contexts` was given.
@@ -218,11 +230,30 @@ fn print_calls(dir: &Path, file: &str, ask: &Calls<'_>) -> ExitCode {
         let cut = cut_by_renderer(&tree, &graph);
         (ask.wire.is_none().then_some(tree), cut)
     };
+    // read here, after the drawing, as it always was: the first request's time
+    let graph_ms = solving.elapsed().as_millis();
+    // `--repeat`: the same request again on the same session, now warm. Each answer must be the first's; the time and the tables are said below, after the
+    // first request's line.
+    let mut again = Vec::new();
+    for request in 2..=ask.repeat {
+        let started = std::time::Instant::now();
+        let tables_before = session.tables_built();
+        let later = session.graph(file, &entry, &ask.budget, &Cancel::new());
+        again.push((
+            request,
+            started.elapsed().as_millis(),
+            session.tables_built() - tables_before,
+        ));
+        if later.as_ref() != Some(&graph) {
+            eprintln!("typescript-cli: request {request} gave another graph");
+            return ExitCode::from(1);
+        }
+    }
     if ask.timing {
         eprintln!(
             "open {} ms, graph {} ms{}{}{}",
             opened.as_millis(),
-            solving.elapsed().as_millis(),
+            graph_ms,
             // the tables this request built, said only when it built some: with `--engine-only` none, so that line is as it was
             if tables > 0 {
                 format!(", tables {tables}")
@@ -241,6 +272,9 @@ fn print_calls(dir: &Path, file: &str, ask: &Calls<'_>) -> ExitCode {
                 String::new()
             }
         );
+        for (request, ms, tables) in again {
+            eprintln!("again {request}: graph {ms} ms, tables {tables}");
+        }
     }
     // `Breakdown` has no field for the renderer's cut (it is the drawing's, not the graph's), so its line is added here, right after the breakdown's
     // `cuts in the graph` line, which is its last: said only when there is one, so a tree that fits prints what it did.
