@@ -114,7 +114,7 @@ answered Q-TC9 and N5. Whether to keep them is the owner's (they are in `Stats`)
 then W1 + W1b and a tag; `docs/03-typescript/13-wrapped-functions/06-recommendation.md`), then TC6 with the cost design folded into
 its first step.
 
-- **C-close, the last cost step** (not yet prompted): (1) drop the three counts of `trust::body_counts` (`member_call_on_trusted`,
+- **C-close, the last cost step** (**done** 2026-12-04: `59571ca`, `c16ffff`; the warm request is asked with `typescript-cli calls … --repeat N`; numbers in `languages/typescript/engine/13-cost.md`, "C-close as built"): (1) drop the three counts of `trust::body_counts` (`member_call_on_trusted`,
   `this_written_outside_class`, `module_object_shared`), with `body_counts` and its call in `Lang::walk` if nothing else reads them.
   Their questions are answered (D66, D68), and they cost 11% of a budgeted request. `policy.md` "Reasons and counters" and the release
   notes say so. (2) Measure a **warm** request: the second request in the same `Session`, after the first has built the tables, on the

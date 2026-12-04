@@ -74,3 +74,41 @@ defined over that reach. The rows planned for C2 (one evaluation per site, `this
 own walks) weigh under 5% together here, as far as names survive inlining. `Reader::read`'s own walks may be inlined into its 121
 samples of `from_iter`; not checked. The three counts of `trust::body_counts` cost 11% on a request, for questions that are answered
 (D66, D68).
+
+## C-close as built (`59571ca`, `c16ffff`; reviewer 2026-12-04)
+
+**What it is.** (1) The three body notes of TC4 step 3c are gone: `MEMBER_CALL_ON_TRUSTED`, `THIS_WRITTEN_OUTSIDE_CLASS`,
+`MODULE_OBJECT_SHARED`, `trust::BodyCounts` / `body_counts`, their call in `TypeScript::walk` (the `Caps::OBJECTS` block), and the two
+tests that read only them (`trust.rs` `the_counts_of_a_body` with its helper, `calls/keyed.rs`
+`the_trust_counters_are_said_once_per_body_and_only_with_objects`). `Flow::this_uses` and `trust::uses_trusted` stay: `eval.rs` reads
+them; only the doc comment that said otherwise changed. `tests/context.rs` `the_counters_of_the_object_rows` checks
+`key_slot_objects_two_or_more` alone. (2) `typescript-cli calls … --repeat N` (1 and up, default 1) asks the same request N times of one
+`Session`; every later graph must equal the first (else exit 1); with `--timing` each later request prints
+`again <i>: graph <ms> ms, tables <k>`. The first line's `graph` time is read after the tree is drawn, as before; the `again` times are
+the graph call alone, so compare the two with `--graph` (nothing drawn). Tests: `crates/typescript-cli/tests/repeat.rs` (5).
+
+**Reviewer:** 608 passed, 13 ignored (605 before, less the two removed tests, plus the five of `repeat.rs`); the policy and context
+tests again after `policy.md` lost the counters' text. No answer moved: `--graph` of `cli-c1` and `cli-c-close` with the `language`
+block taken out is identical on V-NOC `Dashboard` (whole, `--depth 2`), `TaskDetailPanel`, and the private `main` (whole,
+`--depth 2`), and on the coder's compiler (whole, `--depth 3`) and vscode `TextModel`; the `language` blocks differ only by the dropped
+keys (`this_written_outside_class` was said only on the compiler, 2).
+
+**The cost.** Release, a fresh process per cold request, three runs (the machine was loaded, load average 4.5–7):
+
+| Request | `cli-c1` | `cli-c-close` cold | tables | warm (`--repeat 3`, the 2nd and 3rd) |
+|---|---|---|---|---|
+| compiler `createProgram`, whole (coder) | 1,266–1,421 ms | 1,252–1,328 ms | 6,999 → 6,998 | 324–335 ms, 0 tables |
+| compiler, `--depth 3` (coder) | 650–690 ms | 619–646 ms | 3,827 → 3,314 | 21–25 ms, 0 tables |
+| compiler, `--depth 1` (coder) | 164–176 ms | 136–158 ms | 280 → 243 | not measured |
+| V-NOC `Dashboard`, whole | 220–254 ms | 217–252 ms | 602 → 589 | 14–15 ms, 0 tables |
+| V-NOC `Dashboard`, `--depth 2` | 68 ms | 67–70 ms | 157 → 150 | 1–3 ms, 0 tables |
+| private `main`, whole | 1,126–1,173 ms | 1,148–1,241 ms | 6,550 → 6,374 | 206–242 ms, 0 tables |
+| private `main`, `--depth 2` | 149–182 ms | 149–152 ms | 321 → 317 | 3–4 ms, 0 tables |
+
+- **The 11% of C1's profile does not show as time** on a whole request or at a depth, within the noise of this machine; it shows at
+  the compiler's `--depth 1` (about 15%). What it did save is **tables**: `body_counts` asked `World::flow` for the exported rows of
+  other files, which built tables nothing else needed (13% of them at the compiler's `--depth 3` and `--depth 1`).
+- **A warm request builds no table** (every `again` line says 0): the tables are kept by the session's program. Its time is a
+  quarter or less of the cold one on a whole request (compiler 26%, private 19%, V-NOC 6%) and a few milliseconds at a depth (V-NOC
+  `--depth 2` 1–3 ms against 68). **So the cost of a request is the tables the first request builds**; a driver that keeps its
+  `Session` pays it once per program. TC6's cost design (C4 folded into its first step) starts from this.
