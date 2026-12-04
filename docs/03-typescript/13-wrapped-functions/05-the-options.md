@@ -82,6 +82,25 @@ What N2 keeps, by callee:
 
 What N2 drops: `.find` / `.filter` / `.map` on a value (several thousand), `setTimeout`, `.then` / `.catch`, and the store selectors.
 
+**Starting narrower (added 2026-12-04, after a review).** A def can be added in a later release and nothing stored breaks; a def taken
+away leaves its marker and its docs with no owner. So the first rule should name less, not more. Two ways to narrow N2 were measured:
+
+| N2, and … | T3 server | T3 web | V-NOC | vscode | Drops | Also drops |
+|---|---|---|---|---|---|---|
+| the function is the **only** argument of its call | 3,443 | 657 | 29 | 575 | `Effect.forEach(items, f)`, `Effect.map(x, f)`, `Ref.modify(ref, f)` | 219 `Effect.fn` functions on T3's server, written `Effect.fn("x")(function* …, Effect.mapError(…))`; every `useCallback(f, [deps])` (86 of V-NOC's 176) |
+| **(d)** the function is the **first** argument of its call | 3,673 | 666 | 176 | 605 | the same data-first calls: 89 on T3's server, 73 on T3 web | `derived(this, (reader) => …)` on vscode (528), where an owner comes first; `derived((reader) => …)` (253) stays |
+
+Why (d) is a real difference: a wrapper is a call *about the function*, so the function comes first and what follows adjusts it
+(`useCallback(f, deps)`, `Effect.fn(…)(f, …pipes)`). An operator is a call *about data*, so the data comes first and the function
+comes last (`Effect.forEach(items, f)`). "Only argument" cannot tell these apart: it reads the adjusting arguments as data.
+
+Neither one removes `lazy(() => import(…))`, `create((set) => …)`, or a store selector with a call in it
+(`useComposerDraftStore((s) => s.find(…))`, 33 on T3 web). No rule about argument positions can.
+
+One more gap found on the way: of the 3,279 `Effect.fn` calls on T3's server, 132 have a second function after the body
+(`Effect.fn("x")(function* …, (effect) => effect.pipe(…))`). The shared shape of §1.1 ("exactly one anonymous function") names none of
+them. W0 should list them.
+
 These counts come from a script that imitates the rule. The first step of the fix measures again with the real outline
 ([06](06-recommendation.md) §3, step W0).
 
@@ -147,6 +166,23 @@ L3 and L4 do not exclude each other: L3 for library wrappers, TC6 for the projec
 Python's second half applies to L3 as it stands: arguments are passed into the def's parameters (and so into its context key) only
 when the signature is kept. That is the same evidence, used twice.
 
+**Where L3's evidence is read, and what it decides (added 2026-12-04, after a review).** Comparing the two parameter lists after the
+fact is the weak form: two functions with no parameters always "match". `const stop = watchEffect(() => { … })` gives a `stop` that
+takes nothing, and calling `stop()` does not run the arrow. The strong form is on the **wrapper's own declaration**: does its result
+reuse a type parameter of the function it was given?
+
+| Class | The wrapper's declaration | Examples | I would draw |
+|---|---|---|---|
+| 1. the function's type comes back | `<T>(f: T): T` | `useCallback`, an identity `memo` | a normal edge. A probe on 2026-12-03 with an identity-typed `memo` already got `Memo()` resolved to the def `Memo`; how the engine does it is **not checked** |
+| 2. the function's parameter list comes back | `(body: (...args: Args) => …): (...args: Args) => …` | `Effect.fn` (read in `effect` 4.2.0, `Effect.d.ts`: both lists are the one type parameter `Args`), `debounce`, `forwardRef` (its `P`) | an edge with the basis `Type` ("the answer depends on a type"), which exists in core. Not a new mark |
+| 3. the lists only happen to agree | any other declaration | `watchEffect`, a zero-parameter handle | no edge; the leaf stays, and it is counted |
+
+Only `Effect.fn`'s declaration was read. The other examples are from knowing the libraries.
+
+So the evidence picks how the link is drawn, and no new basis is needed in `core/`. On T3's server class 2 is nearly all of it (the
+3,788 calls of an `Effect.fn` name), which is why it should not get a warning mark of its own: a mark on every edge says nothing.
+Whether tsrs can show a declaration's type parameters at a call is the spike of W0.
+
 ## 4. Running a value: does `yield* loadId` reach `loadId`?
 
 `loadId` is a program (pattern B): once it is a def it has a body, and nobody *calls* it.
@@ -166,6 +202,21 @@ The user holds an interface. The implementation is an object built in `make` and
 | **V2** implementations by type | for a member call on a value whose type is declared in the project: the project functions that are **given as that member** somewhere (`Analytics.of({ record, flush })`: the object is checked against the service's shape, so its `record` is an implementation). Drawn as *possible*, like a call through an interface. The engine has "go to implementations" (`tsrs_ls/src/findallreferences.rs:1377`) | no library named; it is the "show implementations" step the plan already lists ([`../../02-tree-rules/03-the-seam.md`](../../02-tree-rules/03-the-seam.md) §7); also answers plain interfaces and abstract classes | **not tried**: does the engine list a property of an object literal as an implementation, and what does it cost on 900 files. Several implementations (a real one, a test one) are all drawn. May need a mark on the edge |
 | **V3** a model of the library | a data file says "`Layer.effect(tag, x)` binds `x` to `tag`; `yield* tag` gives it" | exact for Effect | the analyzer learns a library after all, version by version (Effect 3 `Context.Tag`, Effect 4 `Context.Service`). D65 said not now |
 | **V4** follow the value | the context layer carries the object from `make` through the layer to the user | exact | means modelling Effect's runtime inside the layer. Out of proportion |
+
+**How many implementations a service has (added 2026-12-04, after a review).** Counted on T3's server by matching text (the places
+that give a service an object: `X.of(…)`, `Layer.succeed(X, …)`, `Layer.mock(X, …)`, `provideService(X, …)`), so read them as sizes:
+
+| Of 239 services | Tests left out | Tests counted |
+|---|---|---|
+| exactly one place gives it an object | 140 | 29 |
+| two or more | 71 | 182 |
+| none found (built another way) | 28 | 28 |
+
+188 of the 239 have a test double. So a rule that depends on "exactly one implementation" depends on what a test file is, and the
+analyzer has no such notion (a folder name is a project's habit, not a fact of the language). It would also make an edge appear and
+disappear in one file when somebody adds a mock in another. V2 as written draws every implementation with the same mark, one or five,
+and the site stays counted as open. It is a stated exception to "never guess" (the next after D28 and D56), and its decision row must
+say so.
 
 ## 6. What each mix gives on the small program
 

@@ -31,6 +31,14 @@ for *what a call reaches*.
 | 4. running a value | **R1 now, R2 later** | R1 costs nothing; R2 is a new kind of site and only 186 sites on T3's server | — |
 | 5. services | **V2**, after a spike | it is the plan's own "show implementations", it names no library, and it is the largest group (about 6,400 sites) | V3 teaches the analyzer one library |
 
+**Changed on 2026-12-04, after a review of this folder** (the numbers are in [05](05-the-options.md) §1.3, §3, §5):
+
+| Layer | Now | Why |
+|---|---|---|
+| 1. naming | N2 **plus (d)**: the function is the first argument of its call | start narrow, because a def can be added later and cannot be taken away. (d) drops the data-first calls and keeps every `Effect.fn` and `useCallback`; "the only argument" would lose 219 `Effect.fn` functions and all `useCallback` |
+| 3. links by name | L3, with the evidence read on the **wrapper's declaration**, in three classes | the class decides the edge: a normal edge, an edge with the basis `Type`, or no edge. No new basis in `core/` |
+| 5. services | V2 unchanged, **named as an exception** to "never guess" in its decision row | every implementation is drawn with the same mark. A rule on "exactly one" would depend on test files: 188 of 239 services on T3's server have a test double |
+
 What this is **not**: a list of Effect functions, a special case for `forwardRef`, or a change to one release. It is one new way for a
 function to have a name, one new fact on a def, and two uses of mechanisms that exist (the hand-over edge, the checker's signature).
 
@@ -60,11 +68,11 @@ W1b should start from a point where a cost step is closed, on a branch of its ow
 | | Question | My answer | What it blocks |
 |---|---|---|---|
 | **Q-WF1** | Is "a function held through a wrapping call is a def, named by its holder" the rule? It changes what `qualnames.md` lists under "not a def" | yes | everything |
-| **Q-WF2** | Which filter: N1 (top of file), N2 (three filters, anywhere), or another, after W0's list? | N2, confirmed by reading the list W0 prints | W1 |
+| **Q-WF2** | Which filter: N1 (top of file), N2 (three filters, anywhere), or another, after W0's list? | N2 plus (d), the function is the first argument; widened later only from what W0's list shows | W1 |
 | **Q-WF3** | May `Def` in `core/` get the optional field `wrapped_by`, with Python filling it from decorators so that two languages use it (rule 5)? | yes | W1 |
 | **Q-WF4** | Names inside: S1 (nothing stored changes) or S2 (a scope opens; rule 10 amended, with a `former_qualname` to migrate)? | S1 | W1. It is the one answer that cannot be changed after the tag |
-| **Q-WF5** | May a call of a wrapped name reach the wrapped def when the checker shows the signature was kept (L3)? It is Python's decorator rule, and the "later way with no table" of D65. With which basis on the edge: `Name`, or a mark of its own? | yes; `Name`, as Python's, unless the spike shows cases that need a weaker word | W2 |
-| **Q-WF6** | May a member call through a project interface draw its implementations as *possible* (V2)? It is the "show implementations" step of the seam note | yes, after the spike | W3 |
+| **Q-WF5** | May a call of a wrapped name reach the wrapped def when the checker shows the signature was kept (L3)? It is Python's decorator rule, and the "later way with no table" of D65. With which basis on the edge: `Name`, or a mark of its own? | yes, by the class of evidence ([05](05-the-options.md) §3): the function's type comes back = a normal edge; its parameter list comes back = the basis `Type`; the lists only happen to agree = no edge. The spike counts each class first | W2 |
+| **Q-WF6** | May a member call through a project interface draw its implementations as *possible* (V2)? It is the "show implementations" step of the seam note | yes, after the spike, as a stated exception to "never guess" with its own decision row; the same mark for one implementation or five, and the site stays counted. Which mark (`Likely` is D28's) is part of the question | W3 |
 
 And one for the film, not for the analyzer: until W1 is tagged, either film a codebase that is not in this style, or say in one line
 that Effect-style code is coming. I would not rush W1: its names are stored for good, and W0 is a small step that touches no shipped code.
@@ -93,6 +101,8 @@ Throwaway scripts, not in git, run on 2026-12-03. Each parses every `.ts` / `.ts
 | `shapes` | for every function with a body: is it declared, held directly, or an argument; and going up from its call, what holds the result (a `const`, a property, a `return`, a statement) and whether another call or a chain is in between | [03](03-the-patterns.md) §2, §3 |
 | `rule` | applies the shared shape of [05](05-the-options.md) §1.1 and the filters (a), (b), (c) one after another, and lists the callees kept and dropped | [05](05-the-options.md) §1.3 |
 | `renames` | of today's function defs, how many have, as their nearest enclosing function, an anonymous one that the rule would name | [04](04-what-is-affected.md) §1.1 |
+| `rule`, two more columns (2026-12-04) | of what N2 names: the function is the only argument of its call; the function is the first argument | [05](05-the-options.md) §1.3 |
+| `svc` (2026-12-04) | text only: for each `class X extends Context.Service`, the places that give `X` an object, in test files and outside them | [05](05-the-options.md) §5 |
 | `links` | per file, with names matched and no scopes: calls of an `Effect.fn` name, `yield*` of an `Effect.gen` name, member calls on a variable bound by `yield*` of something that is not a call | [03](03-the-patterns.md) §4 |
 
 The analyzer runs of [01](01-the-problem.md) used `typescript-cli` built from branch `ts-cost` (`outline` and `calls`), on T3 Code at
