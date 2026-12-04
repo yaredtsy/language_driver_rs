@@ -25,7 +25,7 @@ for *what a call reaches*.
 |---|---|---|---|
 | 1. naming | **N2**: the binding names it, anywhere a held arrow is a def today, with the three text filters | the only option that finds `record` inside `make` (3 of 4 on T3's server are not at the top) and still drops `.map`; needs no checker and no list | N1 misses most of Effect. N3 makes stored names depend on a setting. N5 is 27,000 defs |
 | 1. the fact | **`wrapped_by` on the def** | the question "which wrappers matter" moves out of the analyzer, to where it can change without renaming | compiling a list of libraries into the outline |
-| 2. names inside | **S1**: names stay; the tree's `parent` is right | rule 10 holds as written, and nothing stored moves on any project | S2 is the cleaner naming, but it renames a quarter of the defs of an Effect codebase and needs rule 10 amended. Worth it only if you want unique names per service |
+| 2. names inside | **S1**: names stay, and `parent` stays, as D21's arrows do today ([08](08-w1-the-outline.md) §2) | rule 10 holds as written, and nothing stored moves on any project | S2 is the cleaner naming, but it renames a quarter of the defs of an Effect codebase and needs rule 10 amended. Worth it only if you want unique names per service |
 | 1. ownership | the new def owns its calls, and **the def it is written in hands it over** (`[Passed]`, D22) | no call leaves the tree; the kind of edge exists | — |
 | 3. links by name | **L3**: Python's rule, when the checker shows the signature was kept | Python is the reference, and the evidence replaces Python's hand-written list, as D65 asked | L2 draws `Page()` into a loader |
 | 4. running a value | **R1 now, R2 later** | R1 costs nothing; R2 is a new kind of site and only 186 sites on T3's server | — |
@@ -44,7 +44,9 @@ function to have a name, one new fact on a def, and two uses of mechanisms that 
 
 ## 3. The steps
 
-Each step ends with a proof, and a tag is possible after W1.
+Each step ends with a proof, and a tag is possible after W1. **W0, W1 and W1b are written out to be built** in
+[07](07-w0-measure-and-spikes.md), [08](08-w1-the-outline.md) and [09](09-w1b-ownership.md); where a row below and those files differ,
+the files are right.
 
 | Step | Do | Proof | Who |
 |---|---|---|---|
@@ -69,10 +71,11 @@ W1b should start from a point where a cost step is closed, on a branch of its ow
 |---|---|---|---|
 | **Q-WF1** | Is "a function held through a wrapping call is a def, named by its holder" the rule? It changes what `qualnames.md` lists under "not a def" | yes | everything |
 | **Q-WF2** | Which filter: N1 (top of file), N2 (three filters, anywhere), or another, after W0's list? | N2 plus (d), the function is the first argument; widened later only from what W0's list shows | W1 |
-| **Q-WF3** | May `Def` in `core/` get the optional field `wrapped_by`, with Python filling it from decorators so that two languages use it (rule 5)? | yes | W1 |
+| **Q-WF3** | May `Def` in `core/` get the field `wrappers` (a list of callee texts, empty for a plain def; [08](08-w1-the-outline.md) §4), with Python filling it from decorators so that two languages use it (rule 5)? | yes | W1 |
 | **Q-WF4** | Names inside: S1 (nothing stored changes) or S2 (a scope opens; rule 10 amended, with a `former_qualname` to migrate)? | S1 | W1. It is the one answer that cannot be changed after the tag |
 | **Q-WF5** | May a call of a wrapped name reach the wrapped def when the checker shows the signature was kept (L3)? It is Python's decorator rule, and the "later way with no table" of D65. With which basis on the edge: `Name`, or a mark of its own? | yes, by the class of evidence ([05](05-the-options.md) §3): the function's type comes back = a normal edge; its parameter list comes back = the basis `Type`; the lists only happen to agree = no edge. The spike counts each class first | W2 |
 | **Q-WF6** | May a member call through a project interface draw its implementations as *possible* (V2)? It is the "show implementations" step of the seam note | yes, after the spike, as a stated exception to "never guess" with its own decision row; the same mark for one implementation or five, and the site stays counted. Which mark (`Likely` is D28's) is part of the question | W3 |
+| **Q-WF7** | Filter (c) makes "is a def" depend on the function's body: `useCallback(() => item, [item])` is not a def, and becomes one when a call is added inside ([07](07-w0-measure-and-spikes.md) §2.2). Keep (c)? | yes: without it every store selector is a def (about 245 on V-NOC), and a function worth a marker nearly always calls something | W1 |
 
 And one for the film, not for the analyzer: until W1 is tagged, either film a codebase that is not in this style, or say in one line
 that Effect-style code is coming. I would not rush W1: its names are stored for good, and W0 is a small step that touches no shipped code.

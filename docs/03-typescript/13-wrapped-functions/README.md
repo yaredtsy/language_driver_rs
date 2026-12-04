@@ -11,10 +11,15 @@ wrapped functions
 ├── 3. the patterns ────────── what people write, counted on four codebases ──────────── 03-the-patterns.md
 ├── 4. what is affected ────── everything a fix touches, inside and outside this repo ── 04-what-is-affected.md
 ├── 5. the options ─────────── several fixes for each of the four layers ─────────────── 05-the-options.md
-└── 6. what I recommend ────── one design, the steps, the decisions that are yours ───── 06-recommendation.md
+├── 6. what I recommend ────── one design, the steps, the decisions that are yours ───── 06-recommendation.md
+└── the steps, written to be built
+      ├── W0  measure, two spikes ──── what the first rule names; two questions to the engine ── 07-w0-measure-and-spikes.md
+      ├── W1  the outline ──────────── the rule, the code places, the fixtures, the proof ────── 08-w1-the-outline.md
+      └── W1b who owns the calls ───── the hand-over, the policy rows, the proof, the tag ────── 09-w1b-ownership.md
 ```
 
-Read them in order. Each one starts with a small tree of its own.
+Read 01 to 06 in order for the picture. 07 to 09 are the working files: each says what changes, how it is tested, and what is
+measured. W2 to W4 have no working file yet: they wait for the spikes of W0.
 
 ## The whole picture on one screen
 
@@ -90,4 +95,4 @@ On V-NOC's own frontend and on vscode the same shapes are rare. So this is a gap
 | built | nothing |
 | measured | the shapes on four codebases; our analyzer on a small Effect program with Effect's real types |
 | read, not run | the engine's own outline names callbacks; the engine has "go to implementations" |
-| yours | the six questions of [06](06-recommendation.md) §4. Two of them touch rule 10 (frozen names) and D65 (no library table) |
+| yours | the seven questions of [06](06-recommendation.md) §4. Two of them touch rule 10 (frozen names) and D65 (no library table) |

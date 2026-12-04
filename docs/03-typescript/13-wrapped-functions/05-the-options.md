@@ -149,6 +149,11 @@ decorator list in hand), which also makes Python's decorated defs visible as suc
 S1 is possible because a def's place in the tree (`parent`) and its name (`qualname`) are two fields. Today they always agree; S1 lets
 them differ for this one case.
 
+**Corrected 2026-12-04.** The code already has this case: an arrow held by a property of a `const` literal (D21, `property_arrow`)
+is a def that opens no scope, and it keeps the **parent** of what is inside it as well as the name. W1 follows that precedent
+([08](08-w1-the-outline.md) §2): `parent` stays, and the call tree is right through the hand-over. Pointing `parent` at the wrapped def
+is a later option that changes nothing stored.
+
 ## 3. Links by name: does `record("x")` reach `record`?
 
 With layer 1 alone, `record` is a def, and a call of its name is still a library leaf: the checker says the callee is "what
