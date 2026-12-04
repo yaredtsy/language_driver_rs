@@ -108,6 +108,30 @@ literal, props objects); **15 have none**: 7 store actions called through `useXS
 that name, and why the engine does not list it was not looked into: W3's design starts there. The same list in the same order on a
 second question, for all 83. The first question 41 ms (cold), later ones about 0.5 ms; the whole run 1.1 s, peak RSS 163 MB.
 
+## W1 commit 1 as built: the readers (`1962024`; reviewed 2026-12-04)
+
+**What it is.** `typescript-syntax/src/sem.rs` only. `NodeKind` gains `CallExpression`, `PropertyAccessExpression`, `NewExpression`,
+`TaggedTemplateExpression`, `AwaitExpression`, `YieldExpression`, `JsxElement`, `JsxSelfClosingElement`, `ImportDeclaration`,
+`ImportEqualsDeclaration`; each was `Other`, and the coder checked that every match in the crate sends it to the same arm as before
+(`outline.rs` `visit`'s guard `Other && !statements.is_empty()` fails at its first half now, and no new kind has statements).
+`arguments(call)` (a call's or a `new`'s; empty for any other kind, because tsrs's `Node::arguments()` panics on them) and
+`top_level_names()` (sorted, no duplicates: import default, namespace and local specifier names, `import e = …`, top-level function,
+class, enum and identifier-named namespace declarations, every name of a top-level variable through object and array patterns).
+`expression()` already gives a call's callee and a property access's object, and `name()` its member: no new reader for those. Both
+new readers carry `cfg_attr(not(test), expect(dead_code, …))` until commit 4 calls them.
+
+**Engine items:** `Node::arguments`, `Node::kind`, `Node::import_clause`, `Node::as_import_clause` → `ImportClause::named_bindings`,
+`Node::name`, `Node::elements`; the existing `Node::expression`.
+
+**Reviewer:** `typescript-syntax` 97 passed (the lib target 18 → 24: five tests of the prompt and the coder's
+`new_without_a_list_has_no_arguments`); clippy clean with and without `--all-targets`; the coder's whole workspace 614 passed, 13 ignored;
+`cargo tree` shows no `tsrs_checker` under the fast crate. One expectation of the prompt was wrong (it left out `outer`, a top-level
+function); the coder stopped rather than change it, as asked.
+
+**Noted:** a node is not unique by its text (the statement `f(a);` and the call `f(a)` can cover the same bytes), so a test that finds
+a node by its text must accept every kind at that text. The rule of commit 4 works on the nodes the walker holds, never on text; the
+analysis finds a def's node by span **and** a kind that can be a def (`FileDefs`).
+
 ## What the spikes decide
 
 - **W2 (links by name) has its evidence.** The three classes can be read from the wrapper's declaration with public items, per call,
