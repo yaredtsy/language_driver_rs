@@ -100,7 +100,7 @@ by hand. A snapshot that differs from the hand-written tree is discussed, not bl
 | `wrapped-nested` | a wrapped def inside a wrapped def inside a declared function: three levels of `[Passed]`; each def is an entry of its own | `src/nested.ts` |
 | `wrapped-by-name` | `register(make)`, `{ record, flush }` handed to a library, `return record`: a passed edge to the wrapped def at each name | `src/by_name.ts` |
 | `wrapped-call` | `record("x")`: the `External` library-made function, as before W1 (W2 will change this row) | `src/call.ts` |
-| `wrapped-jsx` | `<Fwd />` with `const Fwd = forwardRef(…)`: `function_typed_value`, as before; `Fwd` is `[Passed]` under the file | `src/fwd.tsx` |
+| `wrapped-jsx` | `<Fwd />` with `const Fwd = forwardRef(…)`: what it was before W1. **Corrected 2026-12-04** (run with `cli-c-close` on the fixture): with `forwardRef` from a package that is `External` `forwardRef()`, counted `library_made_function` (row `library-made`, D56), not `function_typed_value`. `Fwd` is `[Passed]` under the def it is written in | `src/fwd.tsx` |
 | `wrapped-project-wrapper` | `const GET = withAuth(async (req) => { audit(req); })` with `withAuth` written in the project and calling its parameter. With the layer on, the call inside `withAuth` reaches `GET` in the context where it was handed over (TC2's mechanism, now with a def where an anonymous arrow was) | `src/project_wrapper.ts` |
 | `wrapped-capture` (context) | `make` binds `client`, and `record` inside it calls `client.send()`: handed over with what it captures | `fixtures/context/wrapped-capture` |
 | `wrapped-class-property` | `handle = wrap(() => { … })` in a class: a Method; who hands it over (the class's construction, as an instance field initializer is counted today) is **to settle with the first run** | `src/in_class.ts` |
@@ -161,9 +161,10 @@ wrapper yet and nothing can move:
 | 1 | the readers the rule needs in `sem.rs` ([08](08-w1-the-outline.md) §3, first row) | `typescript-syntax` | nothing: no caller yet |
 | 2 | the field `wrappers` on `Def` ([08](08-w1-the-outline.md) §4) | `core` | nothing: empty everywhere, not serialized when empty. Every language's tests run |
 | 3 | §2.1 and §2.2: the walk's flag and the by-name answer read `Def.wrappers` | `typescript-analysis` | nothing: no def has a wrapper. The code is not yet reached by a test, and the next commit is what tests it |
-| 4 | the rule, its fixtures and snapshots, the `qualnames.md` rows' fixtures, the policy rows' fixtures and snapshots | `typescript-syntax`, `typescript-analysis` tests | everything this folder is about, at once |
+| 4a | the rule (08 §2, with D78, D79, D80), `former_names` and `outline --former` / `--renames`, the outline fixtures of 08 §5, and every existing snapshot the rule moves, each listed with its reason | `typescript-syntax`, `typescript-cli`, snapshots of `typescript-analysis` | the outline, and the existing trees of files with a wrapped function |
+| 4b | the rows of §3 (written into `policy.md` by the reviewer just before), their fixture project `tests/fixtures/wrapped` and two context fixtures, their snapshots, the test of §4 proof 2, a file-entry test of a top-level wrapped def | `typescript-analysis` tests | the new rows |
 | 5 | Python fills `wrappers` from decorators | `python-syntax` | Python's outline snapshots gain the field; no name moves |
 
-After commit 4 the reviewer removes one guard of commit 3 at a time and sees a row fail, since commit 3 had no test of its own.
+Commit 4 is two commits (split 2026-12-04, before its prompt): one sitting could not hold the rule, the former names, every moved snapshot and nine new rows, and the renames on real code (proof 3 of 08) are reviewed before new rows are blessed. 4a keeps every test green by blessing the existing snapshots the rule moves; the new rows of `policy.md` name fixtures that 4b adds, so they go into `policy.md` just before 4b. After 4b the reviewer removes one guard of commit 3 at a time and sees a row fail, since commit 3 had no test of its own.
 
 Back: [the folder's README](README.md)

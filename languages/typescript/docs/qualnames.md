@@ -1,7 +1,10 @@
 # TypeScript and JavaScript qualnames
 
-This is the naming rule of `typescript-syntax`. **It is frozen at the first tag (`typescript-v0.1.0`).** A qualname is stored in users' files:
-adding a kind of def is safe, changing how an existing def is named is not. Every line below is pinned by a snapshot in
+This is the naming rule of `typescript-syntax`. **It was frozen at the first tag (`typescript-v0.1.0`) and amended once, at
+`typescript-v0.5.0`** (D79, D80): a function written inside the call that a name holds opens a `.<locals>.` scope, and so does an arrow held by
+a property of a `const` literal (D21), so defs written inside one gained that name in front. `former_names` (`typescript-syntax`) gives the
+name each had before; nothing else was renamed. A qualname is stored in users' files: adding a kind of def is safe, changing how an existing def
+is named is not, except by a decision of the owner (rule 10). Every line below is pinned by a snapshot in
 `crates/typescript-syntax/tests/snapshots/`; when this file and a snapshot disagree, the snapshot is what the code does.
 
 ## What a qualname is
@@ -28,7 +31,9 @@ the marker when there is more than one; it never picks the first.
 
 A **function** (function, method, constructor, accessor, arrow) opens a `.<locals>.` scope. A **container** (class, interface, namespace, object
 literal that has a name) joins with `.`. A block (`if`, `try`, `for`, `switch`, `{ }`) adds nothing. An **anonymous** function, class or object
-literal adds nothing: what is inside is named from what is around it.
+literal adds nothing: what is inside is named from what is around it. Two exceptions, both from `typescript-v0.5.0`: **a holder of a wrapping
+call opens a `.<locals>.` scope named by the holder, whether or not its function is a def** (D79: `const pick = useCallback(() => { const fmt =
+…; }, [])` names `….pick.<locals>.fmt` with or without the def `pick`), and an arrow held by a property of a `const` literal opens one (D80).
 
 ## What is a def
 
@@ -51,6 +56,8 @@ literal adds nothing: what is inside is named from what is around it.
 | `const f = function g() {}` (the expression has its own name) | Function named by **its own** name | `g` | `arrows.ts` |
 | a named function or class expression anywhere: `run(function step() {})` | Function / Class | `step` (`outer.<locals>.step` inside `outer`) | `arrows.ts` |
 | `handle = () => {}`, `static make = function () {}`, `Inner = class {}` in a class | Method / Class | `C.handle`, `C.make`, `C.Inner` | `arrows.ts` |
+| an arrow or anonymous function held by a property of a `const` object literal, also nested and through `as const` / `satisfies` (D21). From `typescript-v0.5.0` it opens a scope (D80): `const api = { load: () => { function h() {} } }` names `api.load.<locals>.h` (before: `api.h`) | Method | `api.load`, `api.tasks.update` | `object_literal_arrows.ts` |
+| **a function written inside the call that a name holds** (D76, from `typescript-v0.5.0`): `const record = Effect.fn("x")(function* () { … })`, `const Fwd = forwardRef((props, ref) => …)`, `handle = useCallback(() => { … }, [])` in a class, `load: wrap(() => { … })` in a `const` literal. The holder is a `const` with an identifier name, a class property with an identifier name, or a property of a `const` literal; its value **is** a call (not under `await`, `yield`, parentheses, `as`, `satisfies`); going down the spine (a call of a call's result, a method called on a call's result) exactly one anonymous arrow or function expression is an argument, and it is the **first** argument of its call; the first name of the spine's last callee is bound at the top of the file (an import or a top-level declaration). That is the **wrapping shape**: it opens a scope named by the holder. The function is a **def** when its body (nested functions included) has a call, a `new`, a JSX element, a tagged template, an `await` or a `yield`, **or** the holder's JSDoc carries a marker (D78). Range: the holder's statement (as `const f = () => {}`); `wrappers`: the callee without its argument lists (`Effect.fn`) | Function (Method for a property) | `record`, `Fwd`, `C.handle`, `api.load`; inside: `record.<locals>.send` | `wrapped.ts`, `wrapped.tsx`, `wrapped.js` |
 | a method or accessor in an object literal | Method | `api.load` | `object_literals.ts` |
 | a nested literal `{ nested: { deep() {} } }` | Method | `api.nested.deep` | `object_literals.ts` |
 | `export default { m() {} }` (an anonymous default export) | Method | `default.m` | `object_literals.ts` |
@@ -72,8 +79,10 @@ literal adds nothing: what is inside is named from what is around it.
 | `let f = () => {}` / `var f = function () {}` | the engine's rule names only `const`: a `let` can be reassigned, so its name is not stable |
 | `const f = (() => {})` | the engine does not see through parentheses |
 | `const { a } = …` (a destructured name) | no single name |
-| an anonymous function passed as an argument: `xs.map(x => …)` | no name. Its calls belong to the enclosing def |
-| a property holding an arrow or function in an object literal: `{ load: () => {} }` | the engine's rule does not accept it. Adding it later is safe |
+| an anonymous function passed as an argument: `xs.map(x => …)` | no name. Its calls belong to the enclosing def. Except the function of a wrapping call that a name holds (above) |
+| a wrapping call whose function does nothing (no call, `new`, JSX, tagged template, `await`, `yield`) and whose holder has no marker: `const pick = useStore((s) => s.tasks)` | not a def (D78), but its holder still opens a scope |
+| `const g = wrap(function named() {})`, `const i = each(items, (x) => run(x))`, `const h = match(() => a(), () => b())`, `const n = setTimeout(() => run(), 1)` | the first is the def `named` by its own name, and no `g`; the others fail the shape (the function is not first; two functions; a callee not bound at the top of the file) |
+| a property holding an arrow or function in an object literal that no `const` holds: `return { load: () => {} }`, `use({ load: () => {} })` | not a holder (D21); `typescript-v0.5.0` does not widen it either (531 such functions on T3 Code's server: a later decision) |
 | a class property with a private or computed name holding an arrow: `#h = () => {}`, `["k"] = () => {}` | the engine's rule accepts only a plain identifier |
 | a field without a function, a parameter, a local variable | |
 | `module.exports = function () {}`, `exports.f = function () {}`, `Foo.prototype.m = function () {}` | no name the engine accepts (`exports.f = function f() {}` is named `f` by its own name) |
