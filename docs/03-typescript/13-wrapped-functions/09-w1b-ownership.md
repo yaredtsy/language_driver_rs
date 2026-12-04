@@ -65,7 +65,13 @@ answers "the arrow or function the variable holds", and for `const make = gen(â€
 nothing.
 
 New: for a variable, a class property or a `const` literal's property whose value is a call, the answer is **the wrapped def the
-outline put on that holder**, when there is one. Used on the hand-over path only (`functions_of_declaration`, `sem/handed.rs`).
+outline put on that holder**, when there is one. Used on the hand-over path only: in `Sem::handed_over`'s loop over the names of a
+body, beside the arm for a name that holds an object literal (the same kind of hand-over-only rule), and **not** in
+`functions_of_declaration`. **Corrected 2026-12-04** (the coder's stop at W1 commit 3): this file said `functions_of_declaration`, but
+that function is also how the context layer values a name (`sem/flow.rs` `expr_of` â†’ `functions_named`, so a call `record()` would get
+the def as its callee) and how it reads a field (`field.rs`); the answer must reach neither. The counts that also go through it (a
+`bind`, a `call` / `apply`, an element access with a literal key) do not see a wrapped def either, which is right: `make.bind(x)`
+binds what the wrapper returned, not the def.
 
 ### 2.3 What does not change: calling the name
 
