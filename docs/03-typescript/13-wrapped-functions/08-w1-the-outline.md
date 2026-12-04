@@ -18,15 +18,17 @@ branch and one tag, built in the order of [09](09-w1b-ownership.md) §8, which k
 
 ## 1. What must be decided first
 
-| Question | This file assumes |
-|---|---|
-| Q-WF1: is a function held through a wrapping call a def? | yes |
-| Q-WF2: which filter? | N2 with (d): §2 |
-| Q-WF3: the field in core | yes, as a list: §4 |
-| Q-WF4: names inside | S1: nothing existing is renamed |
-| Q-WF7: filter (c) makes "is a def" depend on the body | keep (c) |
+| Question | This file assumes | The owner's answer, 2026-12-04 |
+|---|---|---|
+| Q-WF1: is a function held through a wrapping call a def? | yes | yes (D76) |
+| Q-WF2: which filter? | N2 with (d): §2 | as planned (D76) |
+| Q-WF3: the field in core | yes, as a list: §4 | yes (D76) |
+| Q-WF4: names inside | S1: nothing existing is renamed | **S2: a scope opens (D79). §2 "Names" and "The parent stays too" are superseded; the design of the rename is not written yet** |
+| Q-WF7: filter (c) makes "is a def" depend on the body | keep (c) | keep (c), **and a holder with a marker is a def without (c)** (D78) |
+| `useMemo` and other named computations | a def | a def; V-NOC may hide it by `wrappers` (D77) |
 
-If an answer differs, this file changes before the coder starts.
+If an answer differs, this file changes before the coder starts. Two answers differ (D78, D79): §2 and §5 change before commit 4's prompt.
+Commits 1 to 3 of [09](09-w1b-ownership.md) §8 do not depend on them.
 
 ## 2. The rule
 

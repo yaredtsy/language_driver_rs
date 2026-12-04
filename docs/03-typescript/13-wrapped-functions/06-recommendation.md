@@ -67,6 +67,9 @@ W1b should start from a point where a cost step is closed, on a branch of its ow
 
 ## 4. The decisions that are yours
 
+**Answered 2026-12-04** (D76–D79 in [`docs/07`](../../07-decisions-and-questions.md)): Q-WF1, Q-WF2, Q-WF3 as recommended; Q-WF4 **S2**, not S1;
+Q-WF7 keep (c), with a marked holder a def without it; `useMemo` a def. Q-WF5 and Q-WF6 wait for the spikes.
+
 | | Question | My answer | What it blocks |
 |---|---|---|---|
 | **Q-WF1** | Is "a function held through a wrapping call is a def, named by its holder" the rule? It changes what `qualnames.md` lists under "not a def" | yes | everything |
