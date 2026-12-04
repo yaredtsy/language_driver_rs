@@ -114,7 +114,7 @@ by hand. A snapshot that differs from the hand-written tree is discussed, not bl
    edges. Any site whose **target** changed is listed and explained.
 5. **The golden entries, read by hand.** V-NOC's `TaskDetailPanel`, `Dashboard`, `HomePage`, and the samples of the context layer:
    the tree before and after, side by side. Expected: the calls inside `useCallback(…)` move one level down, under a `[Passed]` node
-   with the handler's name. Nothing else.
+   with the handler's name, and a def renamed by D79 or D80 shows its new qualname (each one listed by `outline --renames`). Nothing else.
 
 ## 5. The measure
 
@@ -142,7 +142,7 @@ literal are not named yet ([07](07-w0-measure-and-spikes.md) §2.1). Then the dr
 - The walk reaches a wrapped def twice in one body (once by its place, once by its name in the same statement) and draws two edges
   where one is meant: say what the graph gives before choosing.
 - `wrapped-class-property`: nothing hands the def over, or the construction draws it in a way that reads wrong.
-- A golden entry changes in any way other than calls moving under a `[Passed]` node.
+- A golden entry changes in any way other than calls moving under a `[Passed]` node and the renames `outline --renames` lists.
 - The cost on the V-NOC frontend rises by more than a quarter.
 
 ## 8. The order of the commits
