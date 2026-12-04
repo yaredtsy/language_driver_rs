@@ -58,6 +58,18 @@ pub(crate) enum NodeKind {
     StringLiteral,
     NumericLiteral,
     ComputedPropertyName,
+    /// `f(a)`: `expression` is the callee, `arguments` its arguments.
+    CallExpression,
+    /// `o.m`: `expression` is the object, `name` the member.
+    PropertyAccessExpression,
+    NewExpression,
+    TaggedTemplateExpression,
+    AwaitExpression,
+    YieldExpression,
+    JsxElement,
+    JsxSelfClosingElement,
+    ImportDeclaration,
+    ImportEqualsDeclaration,
     Other,
 }
 
@@ -180,6 +192,16 @@ fn map_kind(kind: Kind) -> NodeKind {
         Kind::StringLiteral => NodeKind::StringLiteral,
         Kind::NumericLiteral => NodeKind::NumericLiteral,
         Kind::ComputedPropertyName => NodeKind::ComputedPropertyName,
+        Kind::CallExpression => NodeKind::CallExpression,
+        Kind::PropertyAccessExpression => NodeKind::PropertyAccessExpression,
+        Kind::NewExpression => NodeKind::NewExpression,
+        Kind::TaggedTemplateExpression => NodeKind::TaggedTemplateExpression,
+        Kind::AwaitExpression => NodeKind::AwaitExpression,
+        Kind::YieldExpression => NodeKind::YieldExpression,
+        Kind::JsxElement => NodeKind::JsxElement,
+        Kind::JsxSelfClosingElement => NodeKind::JsxSelfClosingElement,
+        Kind::ImportDeclaration => NodeKind::ImportDeclaration,
+        Kind::ImportEqualsDeclaration => NodeKind::ImportEqualsDeclaration,
         _ => NodeKind::Other,
     }
 }
@@ -212,9 +234,91 @@ impl Parsed<'_> {
         n.0.initializer().map(RawNode)
     }
 
-    /// The expression of an `export default …` / `export = …`.
+    /// The expression a node holds: of an `export default …` / `export = …`, the callee of a call (`f` in `f(a)`, which can itself be a
+    /// call), and the object of a property access (`a.b` in `a.b.c`).
     pub(crate) fn expression(&self, n: RawNode) -> Option<RawNode> {
         n.0.expression().map(RawNode)
+    }
+
+    /// The arguments of a call or a `new`, in source order. Empty for any other kind, and for `new C` with no list.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read by the wrapped rule, W1 commit 4")
+    )]
+    pub(crate) fn arguments(&self, call: RawNode) -> Vec<RawNode> {
+        match self.kind(call) {
+            NodeKind::CallExpression | NodeKind::NewExpression => {
+                call.0.arguments().iter().copied().map(RawNode).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The names the file binds at its top level, sorted, without duplicates: what an import brings in (the local name), an
+    /// `import e = …`, a function, class, enum or namespace with an identifier name, and every name a `var` / `let` / `const` declares,
+    /// through binding patterns. Nothing inside a function, class, block or namespace; no re-export.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read by the wrapped rule, W1 commit 4")
+    )]
+    pub(crate) fn top_level_names(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        for statement in self.statements(self.root()) {
+            let n = statement.0;
+            match n.kind() {
+                Kind::ImportDeclaration => {
+                    if let Some(clause) = n.import_clause() {
+                        self.push_name(clause.name(), &mut names);
+                        match clause.as_import_clause().named_bindings() {
+                            Some(b) if b.kind() == Kind::NamespaceImport => {
+                                self.push_name(b.name(), &mut names)
+                            }
+                            Some(b) => {
+                                for specifier in b.elements() {
+                                    self.push_name(specifier.name(), &mut names);
+                                }
+                            }
+                            None => {}
+                        }
+                    }
+                }
+                Kind::ImportEqualsDeclaration
+                | Kind::FunctionDeclaration
+                | Kind::ClassDeclaration
+                | Kind::EnumDeclaration
+                | Kind::ModuleDeclaration => self.push_name(n.name(), &mut names),
+                Kind::VariableStatement => {
+                    for declaration in self.declarations(statement) {
+                        self.push_name(declaration.0.name(), &mut names);
+                    }
+                }
+                _ => {}
+            }
+        }
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// The names a binding name introduces: an identifier is one; a binding pattern is the names of its elements (not the property keys).
+    /// Anything else (a string-literal module name, an omitted element) adds none.
+    fn push_name(&self, name: Option<P<Node>>, out: &mut Vec<String>) {
+        let Some(name) = name else { return };
+        match name.kind() {
+            Kind::Identifier => {
+                if let Some(written) = self.slice(self.span(RawNode(name))) {
+                    out.push(written.to_owned());
+                }
+            }
+            Kind::ObjectBindingPattern | Kind::ArrayBindingPattern => {
+                for element in name.elements() {
+                    if element.kind() == Kind::BindingElement {
+                        self.push_name(element.name(), out);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     pub(crate) fn body(&self, n: RawNode) -> Option<RawNode> {
@@ -489,6 +593,133 @@ mod tests {
                     .all(|(s, m)| s.end as usize <= text.len() && !m.is_empty())
             );
         });
+    }
+
+    /// Every node under `n`, `n` first, in source order.
+    fn all_nodes(p: &Parsed<'_>, n: RawNode) -> Vec<RawNode> {
+        let mut out = vec![n];
+        for c in p.children(n) {
+            out.extend(all_nodes(p, c));
+        }
+        out
+    }
+
+    fn text_of<'p>(p: &'p Parsed<'_>, n: RawNode) -> &'p str {
+        p.slice(p.span(n)).unwrap()
+    }
+
+    #[test]
+    fn the_new_kinds_are_told_apart() {
+        let text = "f(a);\no.m;\nnew C();\ntag`x`;\nasync function af() { await p; }\n\
+                    function* g() { yield v; }\n<A></A>;\n<B />;\nimport d from \"m\";\nimport e = require(\"e\");\n";
+        with_parsed(text, Dialect::Tsx, |p| {
+            let nodes = all_nodes(p, p.root());
+            // a node and its only child can span the same bytes (`f(a);` and `f(a)`): collect every kind written that way
+            let kind_of = |written: &str| -> Vec<NodeKind> {
+                nodes
+                    .iter()
+                    .filter(|&&n| text_of(p, n) == written)
+                    .map(|&n| p.kind(n))
+                    .collect()
+            };
+            let expect = [
+                ("f(a)", NodeKind::CallExpression),
+                ("o.m", NodeKind::PropertyAccessExpression),
+                ("new C()", NodeKind::NewExpression),
+                ("tag`x`", NodeKind::TaggedTemplateExpression),
+                ("await p", NodeKind::AwaitExpression),
+                ("yield v", NodeKind::YieldExpression),
+                ("<A></A>", NodeKind::JsxElement),
+                ("<B />", NodeKind::JsxSelfClosingElement),
+                ("import d from \"m\";", NodeKind::ImportDeclaration),
+                (
+                    "import e = require(\"e\");",
+                    NodeKind::ImportEqualsDeclaration,
+                ),
+            ];
+            for (written, kind) in expect {
+                assert!(
+                    kind_of(written).contains(&kind),
+                    "{written}: {:?}",
+                    kind_of(written)
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn arguments_and_callee_of_a_curried_call() {
+        let text = "const x = f(a, () => 1)(b);\n";
+        with_parsed(text, Dialect::Ts, |p| {
+            let declaration = p.declarations(p.statements(p.root())[0])[0];
+            let outer = p.initializer(declaration).unwrap();
+            assert_eq!(p.kind(outer), NodeKind::CallExpression);
+            let texts = |nodes: Vec<RawNode>| -> Vec<&str> {
+                nodes.into_iter().map(|n| text_of(p, n)).collect()
+            };
+            assert_eq!(texts(p.arguments(outer)), ["b"]);
+            let inner = p.expression(outer).unwrap();
+            assert_eq!(p.kind(inner), NodeKind::CallExpression);
+            assert_eq!(texts(p.arguments(inner)), ["a", "() => 1"]);
+            let callee = p.expression(inner).unwrap();
+            assert_eq!(text_of(p, callee), "f");
+            assert!(p.arguments(callee).is_empty(), "an identifier has none");
+            assert!(p.arguments(declaration).is_empty(), "nor a declaration");
+        });
+    }
+
+    #[test]
+    fn new_without_a_list_has_no_arguments() {
+        with_parsed("new C;\nnew D(1, 2);\n", Dialect::Ts, |p| {
+            let news: Vec<RawNode> = all_nodes(p, p.root())
+                .into_iter()
+                .filter(|&n| p.kind(n) == NodeKind::NewExpression)
+                .collect();
+            assert_eq!(news.len(), 2);
+            assert!(p.arguments(news[0]).is_empty());
+            assert_eq!(p.arguments(news[1]).len(), 2);
+        });
+    }
+
+    #[test]
+    fn a_member_call() {
+        with_parsed("a.b.c(x);\n", Dialect::Ts, |p| {
+            let call = all_nodes(p, p.root())
+                .into_iter()
+                .find(|&n| p.kind(n) == NodeKind::CallExpression)
+                .unwrap();
+            let callee = p.expression(call).unwrap();
+            assert_eq!(p.kind(callee), NodeKind::PropertyAccessExpression);
+            assert_eq!(text_of(p, p.expression(callee).unwrap()), "a.b");
+            assert_eq!(text_of(p, p.name(callee).unwrap()), "c");
+        });
+    }
+
+    #[test]
+    fn top_level_names_of_a_module() {
+        let text = concat!(
+            "import d, { a, b as c } from \"m\"; import * as ns from \"n\"; import type { T } from \"t\"; import e = require(\"e\"); function f() {}",
+            " class K {} enum E { X } namespace N {} declare function g(): void; const { h, i: [j, ...k], ...l } = o; let m = 1; export const n = 2;",
+            " export default function q() {} function outer() { const inner = 1; } export { z } from \"z\";",
+        );
+        with_parsed(text, Dialect::Ts, |p| {
+            assert_eq!(
+                p.top_level_names(),
+                [
+                    "E", "K", "N", "T", "a", "c", "d", "e", "f", "g", "h", "j", "k", "l", "m", "n",
+                    "ns", "outer", "q"
+                ]
+            );
+        });
+    }
+
+    #[test]
+    fn top_level_names_of_commonjs() {
+        with_parsed(
+            "const { wrap } = require(\"lib\"); const t = 1;\n",
+            Dialect::Js,
+            |p| assert_eq!(p.top_level_names(), ["t", "wrap"]),
+        );
     }
 
     #[test]
