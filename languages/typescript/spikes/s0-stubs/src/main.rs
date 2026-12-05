@@ -4,6 +4,7 @@
 //!   s0-stubs census <dir> [--out <file>]
 //!   s0-stubs resolve <dir> <list>
 
+mod ground;
 mod keys;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -2357,6 +2358,7 @@ fn main() {
         Some("resolve") => resolve(&args[1..]),
         Some("imports") => imports(&args[1..]),
         Some("keys") => keys::keys(&args[1..]),
+        Some("ground") => ground::ground(&args[1..]),
         _ => eprintln!("usage: s0-stubs census <dir> [--out file] | resolve <dir> <list>"),
     }
 }

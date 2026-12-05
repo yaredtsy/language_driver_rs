@@ -36,7 +36,7 @@ struct UseLine {
     bind: bool,
 }
 
-fn is_project_file(program: &Program, file: P<tsrs_ast::SourceFile>) -> bool {
+pub(crate) fn is_project_file(program: &Program, file: P<tsrs_ast::SourceFile>) -> bool {
     let name = file.file_name();
     !(name.contains("/node_modules/")
         || program.is_source_file_default_library(file.path())
@@ -46,7 +46,7 @@ fn is_project_file(program: &Program, file: P<tsrs_ast::SourceFile>) -> bool {
         || name.ends_with(".d.cts"))
 }
 
-fn rel_name(root: &str, node: P<Node>) -> String {
+pub(crate) fn rel_name(root: &str, node: P<Node>) -> String {
     let file = file_of(node);
     let name = file.file_name();
     name.strip_prefix(root)
@@ -54,7 +54,7 @@ fn rel_name(root: &str, node: P<Node>) -> String {
         .to_string()
 }
 
-fn extends_expr(class: P<Node>) -> Option<P<Node>> {
+pub(crate) fn extends_expr(class: P<Node>) -> Option<P<Node>> {
     let clauses = class.as_class_declaration().heritage_clauses()?;
     for hc in clauses.nodes() {
         let h = hc.as_heritage_clause();
@@ -66,7 +66,7 @@ fn extends_expr(class: P<Node>) -> Option<P<Node>> {
 }
 
 /// What a name written at `n` stands for, as a canonical symbol.
-fn canon_of_name(checker: &mut Checker, n: P<Node>) -> Option<P<Symbol>> {
+pub(crate) fn canon_of_name(checker: &mut Checker, n: P<Node>) -> Option<P<Symbol>> {
     let s = symbol_of_name(checker, n)?;
     Some(canon(checker, s))
 }
@@ -165,7 +165,7 @@ fn static_class_key(
     None
 }
 
-fn key_of_expr(
+pub(crate) fn key_of_expr(
     checker: &mut Checker,
     e: P<Node>,
     key_of: &HashMap<P<Symbol>, usize>,
@@ -215,7 +215,7 @@ fn short_name(bn: &ByName) -> String {
     best.unwrap_or_else(|| "-".into())
 }
 
-fn callee_label(bn: &ByName, site: P<Node>) -> (String, bool) {
+pub(crate) fn callee_label(bn: &ByName, site: P<Node>) -> (String, bool) {
     for sp in &bn.spellings {
         if let Some(b) = bind_name(sp) {
             return (b.to_string(), true);
