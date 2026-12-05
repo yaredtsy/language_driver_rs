@@ -231,6 +231,103 @@ sections, 10 lines each, 0 deleted, as every context row since TC5 4a did (now s
 **Reviewer:** TypeScript workspace 622 passed, 0 failed, 13 ignored (`--no-fail-fast`, my run; 619 + the file-entry test + the two of
 `tests/wrapped.rs`).
 
+## W1 proofs 3, 4, 5 and the measure (`6b6e5ce`; reviewed 2026-12-05)
+
+Every run compares the code W1 branched from (`ff3f47a`, the code of C-close) with W1 (`0920271`), release builds. The coder built the
+test binaries of both from the same `tests/sweep.rs` (the old code compiles with it unchanged); the reviewer ran V-NOC with them.
+
+**The dump** (`6b6e5ce`, `tests/sweep.rs` only). `TS_SWEEP_EDGES=<file>` writes one line per edge of every graph of the run, sorted,
+duplicates kept: `<file of the from def> <absolute start> <absolute end> <passed 0|1> <to>`, the target named by file and `range.start`
+(not by qualname: D79 renames keep the range). A line does not say which def owns the site, so two builds compare whatever owns it; a
+site drawn twice shows as a duplicate. Split the passed lines with `awk -F'\t' '$4 == 0'`, not `grep -v $'\t1\t'` (an offset of 1
+matches the grep). One unit test on the line format. `TS_SWEEP_SITES` could not do this: it writes open sites only, keyed by the owning
+def with offsets relative to it.
+
+**Proof 3, no call lost** (`measure_coverage`):
+
+| Project | Files | Call-like nodes scanned, before / after | Missed | Passed spans the scan does not have |
+|---|---|---|---|---|
+| effect-probe | 2 | 28 / 28 | 0 / 0 | 0 → 9 |
+| TypeScript 5.9.3 compiler | 77 | 50,750 / 50,750 | 0 / 0 | 5,719 → 5,771 |
+| V-NOC frontend | 396 | 7,656 / 7,656 | 0 / 0 | 228 → 587 |
+
+Excluded, counted, accessor spans, start-only anchors, shared anchors and cuts are the same before and after on all three.
+
+**Proof 4, only the owner moved** (the sweep, layer off, depth 1, `TS_SWEEP_FILE_CODE=1`):
+
+| | effect-probe | compiler | V-NOC frontend |
+|---|---|---|---|
+| call lines (not passed), before / after | 28 / 28 | 50,764 / 50,764 | 6,570 / 6,570 |
+| diff of the call lines | empty | empty | empty |
+| passed lines: added / removed | 9 / 0 | 52 / 0 | 359 / 0 |
+| defs (graphs made) | 6 → 12 | 12,136 → 12,174 | 1,871 → 2,047 |
+| distinct defs the added passed lines reach | 6 | 38 | 176 |
+| contexts | 7 → 20 | 46,694 → 46,785 | 3,672 → 4,041 |
+
+Every new def is reached by a new passed line (distinct targets = new defs, counted from the dumps); 38 of the compiler's 52 sit at the
+def's own place (09 §2.1: handed over where it is written), the rest are mentions of the name (`emitter.ts`
+`getCommonSourceDirectory`). On V-NOC most new defs are reached twice (113 of 176), up to 8 times: the place and the mentions, mostly
+hook dependency arrays (row `passed`). `decl_not_in_outline` and `engine_kind_unhandled` are 0 in every run; every unresolved count and
+`language` counter is identical before and after with the layer off.
+
+**With the layer on** (not part of the proof; V-NOC, depth 1): one site differs, `unresolved` 509 → 508. In `useTreeNodeState`,
+`childFilter(child)` inside `useMemo(() => …)`, where `childFilter` is the hook's parameter with a default `() => true`: before, the
+site was the hook's and drew both values (D72: the default joined with the declared type: `anonymous_function_called` and
+`function_typed_value`); after, it is the wrapped def's, which at depth 1 is a root, and a root's captured parameter is its declared
+type only (`function_typed_value`). **Not a W1 rule**: probed with `cli-c-close` and `cli-w1-4a`, a nested `function` inside the same
+kind of outer function gets the same single edge as a root, before W1 as after; from the outer function both builds draw the same two
+plus two unresolved. Whether a root's captured defaulted parameter should get the default too (D60) is a question of its own, not
+asked here.
+
+**Proof 5, the trees** (reviewer, `cli-c-close` and `cli-w1-4a`, layer on, the V-NOC samples and others):
+- TaskDetailPanel 303 → 344 lines: `SelectNodeDialog`'s `useCallback` / `useMemo` bodies are `[Passed]` defs with their calls under
+  them; call / construct / external / unresolved unchanged (145 / 2 / 292 / 28); passed 18 → 32 (dependency-array mentions); contexts
+  91 → 97. Names drawn differently are D79 renames (`IconComp`, two defs now distinct; `flattenAll`).
+- Dashboard 2,720 → 3,506 lines; passed 97 → 362; contexts 569 → 697; call +6, external +9, unresolved +3. Separated with the dump
+  (sample entry `Dashboard`, whole, layer on): **0** (site, target) pairs lost, **53** new, all in `Docs/Version.ts`:
+  `export const VersionDiffExtension = createExtension(({ editor }) => { … })` is a wrapped def now and `DocumentEditor.tsx` hands it
+  over by name (`useExtension(VersionDiffExtension, …)`, row `wrapped-by-name`), so the tree walks a body that was the file's own code
+  before (12 def, 35 external, 6 `any_or_untyped`: proof 5's `any_or_untyped` 7 → 13). 88 sites are drawn in fewer contexts (2 → 1): a
+  wrapped def has its own contexts instead of the enclosing def's.
+- HomePage: `formSchema` (`z.object(…).superRefine(…)` at the top of the file, handed to the form resolver by name) `[Passed]`, +6
+  external, +1 context.
+- vscode `TextModel`: `Emitter._removeListener` moved under `Emitter.event.<locals>.result [Passed]` (`toDisposable`), drawn three
+  times (where it is written and two mentions).
+- The private codebase: both trees cut by the render cap (graph complete), not comparable as trees; the graph: call 25,747 → 25,975,
+  external +127, unresolved −17, passed 1,432 → 2,317, contexts 6,455 → 6,754.
+
+**The measure** (09 §5; V-NOC frontend; one machine, noise in milliseconds).
+
+`--timing`, the three sample entries, one run each (open and graph times are noise at this size; tables and contexts are the measure):
+
+| Entry | Depth | tables, before → after | contexts | passed | frontier (cut) |
+|---|---|---|---|---|---|
+| Dashboard | whole | 589 → 715 (+21%) | 569 → 697 | 97 → 362 | none |
+| Dashboard | 3 | 298 → 354 | 272 → 297 | 53 → 155 | 146 → 169 |
+| HomePage | whole | 68 → 69 | 66 → 67 | 8 → 9 | none |
+| HomePage | 3 | 50 → 50 | 49 → 50 | 5 → 6 | 25 → 26 |
+| TaskDetailPanel | whole | 101 → 107 | 91 → 97 | 18 → 32 | none |
+| TaskDetailPanel | 3 | 91 → 94 | 83 → 87 | 18 → 32 | 9 → 14 |
+
+At a fixed `--depth` the tree reaches less: a wrapped def's calls are one level further down (Dashboard at depth 3: call 467 → 442,
+unresolved 96 → 63). Same budget, a deeper tree; not a loss of calls.
+
+The sweep's cost loop (every def and file, depth 1, three rounds interleaved, median; peak memory footprint):
+
+| | layer off | layer on |
+|---|---|---|
+| before | 0.59 s, 153.1 MB | 0.75 s, 159.6 MB |
+| after | 0.56 s, 150.8 MB | 0.54 s, 160.2 MB |
+
+No cost visible at depth 1: the walks are the same code split into more defs (1,869 → 2,045), and the wall times are within the rounds'
+spread (0.39–1.01 s). The cost is per request, in tables and contexts, where a tree now walks bodies it did not reach (Dashboard +21%).
+There is no line to pass (D62).
+
+**Not run:** T3 Code with its dependencies (about 3 GB; the disk had 6 GB free and other sessions use it). The tag notes say so.
+
+**Reviewer:** the dump's commit read (one copy, a test feature, absolute offsets, target by range); every number of proofs 3 and 4
+recounted from the coder's dumps; V-NOC run by me.
+
 ## What the spikes decide
 
 - **W2 (links by name) has its evidence.** The three classes can be read from the wrapper's declaration with public items, per call,
