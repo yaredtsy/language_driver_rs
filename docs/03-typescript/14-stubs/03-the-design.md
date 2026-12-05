@@ -85,9 +85,17 @@ A step goes further into a place. Steps are joined with dots.
 
 Each field is a list, so a function can have several sentences.
 
-**A curried call.** `Effect.fn("x")(f)` is two calls. A row named `fn` is about `Effect.fn("x")`; a row named **`fn()`** is about the
-second call, the call of what `fn` returned, and there `outer.arg0` is `"x"`. The analyzer already spells a library-made function this
-way (`Effect.fn()()` in the graph).
+**A curried call.** `Effect.fn("x")(f)` is two calls written in one expression. A row named `fn` is about the first call,
+`Effect.fn("x")`; a row named **`fn()`** is about the second call, the call of what `fn` returned, and there `outer.arg0` is `"x"`. The
+analyzer already spells a library-made function this way (`Effect.fn()()` in the graph).
+
+Two things follow from how a row is found (§3.2, decided after spike 2):
+
+- **The `()` are counted in the text of the call.** `fn()` is the call written directly after `fn(…)`. A function kept in a name and
+  called later (`const mk = Effect.fn("x"); mk(f)`) is not a `fn()` call for a written row.
+- **One row per name, for every form of the call.** `Effect.fn` can also be called with the body at once, `Effect.fn(body)`. Both
+  forms are "a call of `fn`", so the row `fn` is about both. Format v0 has no word that picks one overload (§3.2 says what is done
+  about it).
 
 ### 2.4 Five real cases, written out
 
@@ -207,37 +215,112 @@ three ways, by how the file imports it.
 A row matched against that text would work in one file and miss in the next. (That name is a label for people; this plan does not
 change it.)
 
-### 3.2 By the declaration
+### 3.2 By the declaration of the name that is called
 
-The checker knows which declaration a call resolved to, whatever the import looked like. So:
+The checker can answer two different questions about a call, and a stub needs the right one for each kind of row.
+
+| Question | The checker's answer | Belongs to | Used for |
+|---|---|---|---|
+| **which function** is called? | what the callee's name is, followed through import aliases to its declaration (the callee's *symbol*) | one export of one module | a **written** row |
+| **which call signature** was picked? | the resolved signature and its declaration | a **type**: two exports declared with one type share it | a **derived** row (§5) |
 
 ```
 once per program, for each row
     module "effect/Effect"  ──resolve as an import──▶  the file effect/dist/Effect.d.ts
-    name "gen"              ──the file's export─────▶  the declaration of `gen` (every overload)
-                                                       kept in a set
+    name "fn" or "fn()"     ──the file's export─────▶  the declaration of `fn` itself: `export declare const fn`
+                                                       (a function declaration: every overload)
+                                                       kept in a set, with the row's count of `()`
 
-at a call
-    the checker's resolved signature ──its declaration──▶ climb to the exported declaration it belongs to
-    is that declaration in the set?  ──▶ the row
+at a call   Effect.fn("x")(f)
+    1. go down the callee through the calls written in place: the base is `Effect.fn`, and this call is 1 call after it
+    2. the base is a name (`gen`) or a member (`Effect.fn`, `svc.of`): ask the checker what that name is,
+       through import aliases                       ──▶  its declaration
+    3. is that declaration in the set, with a row that has 1 `()`?   ──▶ the written row
+    4. no written row: the row derived from this call's resolved signature (§5)
 ```
 
-The layer already matches one library function this way, written by hand: `library_bind` in `sem/flow.rs` recognises
-`Function.prototype.bind` as "the method `bind` of the interface `Function`, declared outside the project". That is a row. It becomes
-the first line of the shipped file for the bundled libraries, and its code goes away (S3).
+**Why not the resolved signature.** The first draft of this section climbed from the resolved signature's declaration to "the export
+it belongs to". Spike 2 ran it on T3 Code's server with `effect` 4.2.0 linked (2026-12-05, the spike binary of commit `2ac2469`):
 
-**Engine items, read and not run:** `Program::get_resolved_modules` and `get_resolved_module_from_module_specifier`
-(`tsrs_compiler/src/program.rs`), `resolve_module_name` (`tsrs_module/src/resolver.rs`), `Checker::get_aliased_symbol`,
-`Checker::get_resolved_signature_exported` and `Signature::declaration` (used today). How a module's exports are listed from the
-checker is not found yet (`tsrs_api` has a handler `get_exports_of_module`). **Spike 2 of S0 answers all of this.**
+| Route from a call to a row | On the fixture | On T3's server |
+|---|---|---|
+| climb from the resolved signature to the declaration it is written in | 11 of 11 cases | the row `fn()` matches **0 of 3,728** calls. Effect declares `fn: fn.Traced & {…}`, so the signature of `fn("x")(f)` is written in the type `fn.Traced`, and the climb ends at a type, not at `fn` |
+| the signature is one of the signatures of the export's **type** (the coder's second route) | 11 of 11 | `fn()` matches 3,728 of 3,728. But `fnUntraced` and `fnUntracedEager` are both declared `fn.Untraced`: **each of the two rows claims the same 838 calls**, and T3 never calls `fnUntracedEager` (0 files, by text) |
+| the name that is called (this section) | **not run** | **not run**: S0 sitting 1c |
+
+The climb told the truth: a signature belongs to a type. A written row is about a function, and what says which function a call
+names is the callee. That is also how the analyzer finds the library leaf it draws today: `external_declarations` in `sem/resolve.rs`
+asks `get_symbol_at_location_exported` for the callee, follows `get_aliased_symbol`, and reads the symbol's declarations.
+(`library_bind` reads the resolved signature instead; for a method of an interface the two give the same declaration.)
+
+**What follows, and is accepted:**
+
+1. **Every form of a call shares one row.** `fn("x")` and `fn(body)` are both the first call of `fn`. A sentence is read at one call
+   with the values that are there, so a row can be written for a name only when its sentences are true for every form.
+   **A name whose forms need different sentences gets no written row in format v0**: spike 3's verdict for it is "needs a word: which
+   form". Seen so far: Effect's two-way functions, `Effect.map(self, f)` and `Effect.map(f)` (most of C8); and `fn(body)(x)`, which
+   is the call of the function that was made, against `fn("x")(f)`, which makes one. `Effect.fn` itself needs no written row: its
+   derived row (class 2) is read from the signature, and is right in both forms. S0 counts the forms per name, so the word is decided
+   with numbers (Q-ST2). Adding it later changes no file already written.
+2. **A library function reached through a value has no written row.** Kept in a name (`const mk = Effect.fn("x"); mk(f)`),
+   taken out of an object (`const { gen } = Effect`), passed as an argument: the callee is then a name of the project. The call is
+   counted. Its **derived** row still applies, because that is read from the signature. Reaching the written row there is a question
+   of values, not of names: [08](08-s3-values-through-a-library.md) §3, design item 2. On T3's server every `fn("x")` is called in
+   place, so this is 0 for `fn`.
+3. **A derived row at such a call cannot be switched off by a row** (`flow = []` needs a name to hang on). The check of §7 still
+   guards it. S0 counts how many derived rows are used at a call whose callee is a project name.
+
+**Engine items.** A row → its declarations ran in spike 2 with public items only: `Program::get_resolved_modules`,
+`tsrs_module::new_resolver(…).resolve_module_name`, `Checker::get_exports_of_module_exported`, `get_aliased_symbol`,
+`get_merged_symbol_exported`, `get_global_symbol_exported`, and a symbol's `exports`, `members` and `declarations`. The call side of
+this section uses `get_symbol_at_location_exported` and `get_aliased_symbol`, both used in `sem/resolve.rs` today. The full list goes
+into `languages/typescript/engine/15-stubs.md` at S0's end.
 
 ### 3.3 Three states of a row
 
 | State | Means | Said by `stubs check` |
 |---|---|---|
-| **matched** | the module is in the program and the name is one of its exports | the declaration's file and line |
-| **idle** | the project does not use the module at all | nothing wrong: a shipped file has many idle rows |
-| **broken** | the module is in the program and has no such export | "matches nothing": the library changed, or the row has a typo |
+| **matched** | the module's file is in the program and the name is one of its exports | the declaration's file and line |
+| **idle** | the module's file is not in the program | nothing wrong: a shipped file has many idle rows |
+| **broken** | the module's file is in the program and has no such export | "matches nothing": the library changed, or the row has a typo |
+
+### 3.3a Which module a row names
+
+**`module` is the module that declares the function**, written as an import would write it: `effect/Effect`, not `effect`. When the
+package does not let that file be imported (the function is declared in an internal file), it is the public module that re-exports
+it: `@tanstack/react-query` for `useMutation`.
+
+Why a rule is needed: a row is looked up through its module's file, and only files that are **already in the program** are looked at.
+Spike 2 found both sides of it (2026-12-05):
+
+| The row says | The project writes | The row is |
+|---|---|---|
+| `effect` · `Effect.gen` | only `import { Effect } from "effect/Effect"` and the like (the Effect probe) | **idle**: `effect/dist/index.d.ts` is not in the program, though the probe calls `gen` 3 times |
+| the same row | T3's server: 6,747 submodule imports and none of `effect` (the supervisor's count) | idle in sitting 1 (the supervisor's report). **Matched** in the run of `2ac2469`, where T3's own packages are linked in: no file under `apps/server/src` writes `from "effect"`, files of `packages/contracts` do. That those files are what changed it is likely and not checked. Either way the answer hangs on an import outside the code being read |
+| `effect/Effect` · `gen` | either project, and a project that writes only `from "effect"` (the fixture's case 3) | **matched**: 3 calls on the probe, 2,120 on T3's server |
+
+The file that declares a function is in the program whenever the function is called, whatever the project's imports look like. A
+file that only re-exports it is there only when some file of the program imports it. So with this rule, **a row is idle only when the
+project does not use the function**, which is what "idle" should mean.
+
+The other two ways were weighed and are not taken:
+
+- **The analyzer loads the row's module when it is missing.** A shipped file with rows on `effect` would make every project that
+  uses one Effect module load Effect's whole index: memory, time, and a program the checker did not have before. No.
+- **A row lists several modules.** Not needed while the rule above holds. It can be added later without changing a file already
+  written, so it is left out of format v0.
+
+What keeps the rule from being a trap for the person who writes a row:
+
+- `stubs missing` prints a row with the declaring module already written.
+- `stubs check` says more than "idle" when the row's package has other files in the program: "idle: `effect` (the main module) is not
+  loaded, and 212 other files of the package are. A function is found through the module that declares it."
+- The shipped files have a test: every row is matched when only its own module is imported (S5, "keeping shipped files true").
+
+**Not checked:** how `stubs missing` gets the import spelling of a declaring file that the project itself never imported by name (a
+project that writes only `from "effect"`). The spike's row column is built from the spellings the project wrote. Whether tsrs has, at
+the pin, the function an editor uses to write an import for a file is a `[check]` for S2. Until it is answered, `stubs missing` prints
+the spelling the project used and marks the row "through a re-export".
 
 ### 3.4 A project with no dependencies installed
 
@@ -246,14 +329,17 @@ The checker has no declaration for a library call there, so no row matches and n
 
 ## 4. Which row wins
 
-For one declaration: a **user** row, else a **shipped** row, else a **derived** row. A row replaces the ones below it whole; sentences
-are not merged. Two rows for one declaration at the same level are a problem that is reported, and the first by (file, line) is used,
+For one call: the **user** row of the function it names, else the **shipped** row, else the row **derived** from its resolved signature
+(§3.2). A row replaces the ones below it whole; sentences are not merged. Two rows for one declaration at the same level are a
+problem that is reported, and the first by (file, line) is used,
 so the output never depends on the order files were read (rule 9).
 
 ## 5. Derived rows
 
 Read from the declaration the call resolved to, before its type parameters are replaced, with the engine items spike A named
-([`languages/typescript/engine/14-wrapped.md`](../../../languages/typescript/engine/14-wrapped.md)).
+([`languages/typescript/engine/14-wrapped.md`](../../../languages/typescript/engine/14-wrapped.md)). This is the one place a row
+comes from the resolved signature and not from the callee's name (§3.2): what the types say is true of the signature, whoever holds
+the function.
 
 | Class | The declaration shows | The row it gives | Example |
 |---|---|---|---|

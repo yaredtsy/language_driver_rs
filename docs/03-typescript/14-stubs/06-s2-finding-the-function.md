@@ -37,11 +37,13 @@ No engine type leaves `sem` (rule 4): a `RowRef` is an index into `Stubs`, or a 
 For each row, once per program, as spike 2 found it can be done (the items are written into
 `languages/typescript/engine/15-stubs.md` by S0, and copied here by the supervisor before the prompt):
 
-1. `module` → a source file of the program. A module that no file of the program reaches: the row is **idle**.
+1. `module` → a source file of the program. A module whose file is not in the program: the row is **idle**. Nothing is loaded to
+   find it ([03](03-the-design.md) §3.3a).
 2. the first part of `name` → an export of that file, through aliases and re-exports. Not found: **broken**.
 3. each further part → a member of the namespace, interface or class found so far. Not found: **broken**.
-4. for a name that ends in `()`: the call signatures of the return type of what was found, once per `()`.
-5. every declaration found (all overloads) goes into a map from the declaration's identity to the row.
+4. a name that ends in `()` finds the **same** declarations as the name without them; the number of `()` is kept with the row.
+5. every declaration of what was found (a function's every overload; for a `const`, its one declaration) goes into a map from
+   (the declaration's identity, the number of `()`) to the row.
 
 The bundled libraries (`module = "typescript:lib"`) have no module: step 1 is "the global scope", step 2 a global name.
 
@@ -51,9 +53,19 @@ position is stable for the life of a loaded program.
 
 ## 3. A call → its row
 
-At a site: the checker's resolved signature, its declaration (`get_resolved_signature_exported`, `Signature::declaration`, as
-`library_bind` does today), then **climb** to the exported declaration the signature belongs to, counting the calls passed on the way
-(the `()` of a curried row), and look the identity up.
+Changed on 2026-12-05 after spike 2 ([03](03-the-design.md) §3.2 has the measurement): **by the name that is called, not by the
+resolved signature.**
+
+1. Go down the callee through the calls written in place (and through parentheses, `!`, `as`, `satisfies`), counting them: the
+   **base**, and the number of calls between the base and this site.
+2. The base is an identifier, or the name of a property access (for a JSX element or a tagged template, the tag): ask the checker
+   for its symbol (`get_symbol_at_location_exported`), follow an import alias (`get_aliased_symbol`), read its declarations. This is
+   what `external_declarations` in `sem/resolve.rs` does for the library leaf; **one function for both**, not a second copy.
+3. Look up (identity of a declaration, the count). Found: the written row.
+
+- A base that is not a name (an element access, a call result held in parentheses with something else): no written row; counted.
+- A base that is a name of the project (a library function kept in a `const`, taken out of an object, a parameter): no written row;
+  counted. The derived class of §4 still applies, since it reads the signature.
 
 - A declaration inside project code never has a row: a stub describes libraries only.
 - The answer is cached per site for the request, as the site's targets are.
@@ -108,7 +120,9 @@ A fixture project `tests/fixtures/stubs/` with a fake package `lib` under `node_
 |---|---|
 | each case of spike 2's table | matched, idle or broken, as the table says |
 | the four import spellings of one function | one row, four sites |
-| a curried row | matched at the second call, not at the first |
+| a curried row | matched at the second call, not at the first; not matched when the first call is kept in a name |
+| two exports declared with one type | a call of one is matched by its own row only |
+| a library function taken out of an object, then called | no written row; counted; its derived class is still found |
 | user over shipped over derived, on one function | the user's row is the answer; without it the shipped one; without both the class |
 | two user rows for one function | a problem; the first by (file, line) is used |
 | a project wrapper `function mine<T>(f: T): T` | class 1, and no written row can name it |
@@ -123,7 +137,7 @@ A fixture project `tests/fixtures/stubs/` with a fake package `lib` under `node_
 |---|---|---|
 | 1 | `match_stubs`: steps 1 to 3 and 5 of §2, the three states | spike 2's table as tests |
 | 2 | curried rows and the bundled libraries | their fixtures |
-| 3 | `row_at`: the climb, the lookup, the precedence | the import spellings; user over shipped |
+| 3 | `row_at`: the base of the call, the lookup by name, the precedence | the import spellings; user over shipped |
 | 4 | the derived classes, in `sem/stubs.rs` | spike A's table |
 | 5 | `stubs check` complete; `stubs missing` | the two snapshots |
 | 6 | (supervisor) the engine items into `engine/15-stubs.md`; the commands into `docs/stubs.md`; the time on the two projects | reviewed |

@@ -135,6 +135,46 @@ way round, every call site whose declaration is outside the project and matches 
 For one that does not: what is missing, and whether another route exists. The time to resolve 100 pairs; the time per call to look one
 declaration up. **Stop and report, instead of working around it, if a needed item is not public.**
 
+### 4.1 Added on 2026-12-05, after sitting 1: the call side, by name
+
+Sitting 1 answered the row side: all eleven cases, public items only. It also showed that the call side as first written (climb from
+the resolved signature) fails on Effect's real types, and that the second route the coder added lets two exports of one type claim the
+same calls ([03](03-the-design.md) §3.2 has the numbers). The rule is now "by the name that is called". **It is not run.** One more
+sitting (1c) runs it:
+
+**`resolve` prints a third count per pair, "by the name"**: sites where the base of the callee (03 §3.2 step 1) is a name whose
+declaration, through aliases, is one of the pair's declarations, and the number of calls written after the base equals the pair's
+`()`. Then:
+
+- every pair where the three counts differ, with up to 5 sites of each difference;
+- every site that two pairs of the list both match, per route (expected: `fnUntraced` and `fnUntracedEager` under "signatures", none
+  under "by the name").
+
+**The fixture gets these cases** (expectations written by hand first, as before):
+
+| Case | Must give, by the name |
+|---|---|
+| two exports declared with one type: `export declare const a: T; export declare const b: T`, and the project calls only `a` | row `a` matches; row `b` matches nothing |
+| the four import spellings of §3.1, and a re-export under another name (`export { id as same } from "./Tools"`) | one declaration; every spelling matched |
+| a function taken out of an object: `const { id } = Tools; id(f)` | no pair; counted as "held"; its class by the signature still printed |
+| a curried function kept in a name: `const k = keep("x"); k(f)` | `keep` matches the first call; `keep()` matches nothing; counted as "held" |
+| a function with two forms, both called in place: `two("n")(f)` and `two(f)(x)` | both match `two()`: printed with the signature line of the call before, so the forms can be told apart and counted |
+| a member of what a library call returned: `make().run()` | the pair `lib Made.run` (the member's own declaration), with 0 `()` |
+| an element access called in place: `Tools["id"]` with the argument `f` | what the checker gives; "no name" is an answer |
+
+**The census gets two columns**: `base` (what the base of the callee names: a library declaration, printed as the row would be spelled
+with its declaring module; a project name; or nothing), and `sig` (the line of the resolved signature's declaration). And in the
+summary, per library name: its sites per number of `()`, and under each the signature declarations used, with counts. That table is
+"how many forms does a name have", the number Q-ST2 needs for the question of overloads.
+
+**Numbers to hold it against** (T3's server, the binary of `2ac2469`, by the signatures): `fn` 3,755 first calls (3,728 with a name,
+27 with the body), `fn()` 3,728, `fnUntraced` 838, `gen` 2,120, `map` 1,667, `flatMap` 1,423, `mapError` 2,109. By the name,
+`fnUntracedEager` must be 0. A name that comes out lower by the name than by the signatures is not an error: its missing sites are
+the "held" ones, and their list is the answer.
+
+**Back to this plan's author if** the checker gives no declaration for the name in `Effect.fn` (a member of a module re-exported as a
+namespace) or in the `@types/react` shape, or the fixture's first row fails.
+
 ## 5. Spike 3: the words
 
 **Not a program.** With spike 1's summaries in hand, the supervisor writes, in a scratch file kept with the hand-off notes, the stub

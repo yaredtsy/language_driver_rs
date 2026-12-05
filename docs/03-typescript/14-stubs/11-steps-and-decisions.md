@@ -61,8 +61,12 @@ Not asked here, and still open in its own plan: W4 (an edge for `yield* program`
 ## 4. What I did not check
 
 - **Every row in this folder is a sketch.** None has been matched against its library or run. Spike 3 writes the real ones.
-- **The engine side of matching.** That a module resolves to its file and its exports can be listed from `sem` at our pin is read in
-  tsrs's source, not run. Spike 2. If it fails, the plan stops.
+- **The call side of matching.** A row → its declarations ran in spike 2 (sitting 1: eleven cases, public items only). That a call is
+  matched by the name it calls ([03](03-the-design.md) §3.2, rewritten 2026-12-05) is **not run**: S0 sitting 1c
+  ([04](04-s0-measure-and-spikes.md) §4.1). The same engine calls are used by the resolver today, on other inputs.
+- **How many names have two forms that need different sentences** (no word picks an overload in format v0), and how many calls
+  reach a library function through a value. Sitting 1c counts both.
+- **How `stubs missing` spells the declaring module** when the project never imported it by name ([03](03-the-design.md) §3.3a).
 - **Class R** (returns what its argument returns, by type) is new and not counted.
 - **What `yield* Key` is to the checker**, and whether a `[[type]]` row can be matched. Spike 4 B.
 - **The words on the hard cases**: zustand (C15), `useMutation` (C16). They are written, and the layer cannot yet read `return.return`
