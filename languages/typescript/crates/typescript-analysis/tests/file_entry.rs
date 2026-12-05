@@ -75,6 +75,31 @@ fn a_schema_callback_is_drawn_under_the_module() {
     );
 }
 
+/// A wrapped def at the top of a file (W1, D76): the module hands it over where it is written (row `wrapped`), so it is drawn `[Passed]` under the file's own
+/// code with its calls under it. `caller`'s `record("x")` is a call of the library-made function and not an edge to it (row `wrapped-call`).
+#[test]
+fn a_wrapped_def_at_the_top_of_a_file_is_drawn_under_the_module() {
+    let wrapped = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/wrapped");
+    let project = Project::open(&wrapped, Path::new("src/call.ts")).unwrap();
+    let graph = call_graph(
+        &project,
+        "src/call.ts",
+        &Entry::File,
+        &common::engine_options(),
+        &Cancel::new(),
+    )
+    .expect("a file entry for src/call.ts");
+    check_invariants(&graph);
+    assert_eq!(
+        to_text(&render(
+            &graph,
+            &graph.entries[0],
+            &RenderOptions::default()
+        )),
+        "src/call.ts\n  record [Passed]\n    send\n"
+    );
+}
+
 #[test]
 fn a_property_assigned_function_is_drawn_under_the_module() {
     assert_eq!(tree_of("src/assigned.ts"), "src/assigned.ts\n  g\n");

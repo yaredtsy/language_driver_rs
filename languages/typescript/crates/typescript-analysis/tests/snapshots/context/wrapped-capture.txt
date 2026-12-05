@@ -1,0 +1,69 @@
+== main
+-- off
+main
+  start
+    start.<locals>.record [Passed]
+    wrap
+    register
+    start.<locals>.record [Passed]
+  Real
+edges:
+main | start | call start
+main | Real | construct Real no init
+start | record | pass start.<locals>.record
+start | wrap | call wrap
+start | register | call register
+start | record | pass start.<locals>.record
+start.<locals>.record | client.send | unresolved function_typed_value
+-- on
+main
+  start
+    start.<locals>.record [Passed]
+      Real.send
+    wrap
+    register
+    start.<locals>.record [Passed]
+      Real.send
+  Real
+edges:
+main | start | call start @517956ab
+main | Real | construct Real no init
+start @517956ab | record | pass start.<locals>.record @531223e0
+start @517956ab | wrap | call wrap
+start @517956ab | register | call register
+start @517956ab | record | pass start.<locals>.record @531223e0
+start.<locals>.record @531223e0 | client.send | call Real.send
+== start
+-- off
+start
+  start.<locals>.record [Passed]
+  wrap
+  register
+  start.<locals>.record [Passed]
+edges:
+start | record | pass start.<locals>.record
+start | wrap | call wrap
+start | register | call register
+start | record | pass start.<locals>.record
+start.<locals>.record | client.send | unresolved function_typed_value
+-- on
+start
+  start.<locals>.record [Passed]
+  wrap
+  register
+  start.<locals>.record [Passed]
+edges:
+start | record | pass start.<locals>.record
+start | wrap | call wrap
+start | register | call register
+start | record | pass start.<locals>.record
+start.<locals>.record | client.send | unresolved function_typed_value
+== start.<locals>.record
+-- off
+start.<locals>.record
+edges:
+start.<locals>.record | client.send | unresolved function_typed_value
+-- on
+start.<locals>.record
+edges:
+start.<locals>.record | client.send | unresolved function_typed_value

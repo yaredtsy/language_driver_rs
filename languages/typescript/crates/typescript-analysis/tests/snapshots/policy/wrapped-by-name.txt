@@ -1,0 +1,28 @@
+== make
+make
+  make.<locals>.record [Passed]
+    send
+  make.<locals>.flushAll [Passed]
+    flush
+  make.<locals>.record [Passed]
+    send
+  make.<locals>.record [Passed]
+    send
+  make.<locals>.flushAll [Passed]
+    flush
+  make.<locals>.record [Passed]
+    send
+edges:
+make | record | pass make.<locals>.record
+make | fn | external wrapkit fn
+make | fn("record") | unresolved no_declaration
+make | flushAll | pass make.<locals>.flushAll
+make | wrap | external wrapkit wrap
+make | register | external wrapkit register
+make | record | pass make.<locals>.record
+make | Analytics.of | external wrapkit of
+make | record | pass make.<locals>.record
+make | flushAll | pass make.<locals>.flushAll
+make | record | pass make.<locals>.record
+make.<locals>.flushAll | flush | call flush
+make.<locals>.record | send | call send
