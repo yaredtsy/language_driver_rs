@@ -108,7 +108,8 @@ by hand. A snapshot that differs from the hand-written tree is discussed, not bl
 ## 4. The proof
 
 1. **All tests.** `cargo test` in `languages/typescript` (with `-j2`, `--test-threads=2`): green, with the count of tests before and
-   after. The coverage scan (`sem/coverage.rs`) reads "missed 0", and its fixture gains the cases of §3.
+   after. The coverage scan (`sem/coverage.rs`) reads "missed 0". It scans every project under `tests/fixtures`, so the new project is
+   its fixture (no coverage fixture file is added; measured in W1 4b: `engine/14-wrapped.md`).
 2. **Every wrapped def is led to.** A new test over every fixture: for each def whose `wrappers` is not empty, the graph of the body it
    is written in (the def around it, or the file) has a passed edge to it. This is the check the coverage scan cannot make: the scan
    takes every def as an entry, so a def nothing leads to still has its calls drawn. A wrapped def written in a class body (a field)

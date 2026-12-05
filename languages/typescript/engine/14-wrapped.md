@@ -199,6 +199,38 @@ own, pinned by `WithTwoFields.y | inner | call inner`). `WithWrappedArrow.x` bec
 body" (2). No analysis snapshot moved. A wrapped class field is not reached from a construction (as an arrow field is not): 4b's row
 `wrapped-class-property` and its proof 2 face that.
 
+## W1 commit 4b as built: the rows (`1415f74`; reviewed 2026-12-05)
+
+**What it is.** Tests only (`git diff -- src` empty). The fixture project `tests/fixtures/wrapped` (fake package
+`node_modules/wrapkit`: `wrap`, `fn`, `register`, `forwardRef`, `Analytics`; `src/types.d.ts` declares the JSX namespace) and two context
+projects, `fixtures/context/wrapped-capture` and `wrapped-project-wrapper`, byte for byte the reviewer's drafts. The six policy rows
+`wrapped`, `wrapped-nested`, `wrapped-by-name`, `wrapped-call`, `wrapped-jsx`, `wrapped-class-property` and the two context rows were
+written into `policy.md` with hand-written trees before the run (`98a325a`); every snapshot agreed with its row. A file-entry test
+(`src/call.ts` → `record [Passed]` ▸ `send`). `tests/wrapped.rs`: proof 2 and the `library_made_function` count of `wrapped-call` and
+`wrapped-jsx` (1 each), which the row snapshots do not print.
+
+**Proof 2** (`every_wrapped_def_is_led_to_by_the_body_it_is_written_in`): for every wrapped def of every project one level under
+`tests/fixtures` and `tests/fixtures/context` (a nested project such as `outside-root/app` is not searched; none has a wrapped def), the
+graph of its parent def (or of the file) has a passed edge to it, the def matched by file, qualname and occurrence (D20). **12** led to
+(`file-entry` 3, `wrapped` 7, context 2), **2** in a class body listed apart (`WithTwoFields.y`, `Panel.handle`: D81); both numbers are
+asserted.
+
+**Commit 3's guards probed** (each removed alone, the crate's tests run, reverted): removing `|| wrapped` in `Sem::handed_over` (no
+hand-over where it is written) fails rows `wrapped`, `wrapped-nested`, `wrapped-by-name`, `wrapped-jsx`, both context rows, six
+`file_entry.rs` tests and proof 2 (at `Button`: the def is not in the graph); removing the `wrapped_def_of_declaration` block (no
+hand-over by the name) fails `wrapped-by-name` and both context rows. `wrapped-call` and `wrapped-class-property` pass under both, as they
+should: neither depends on a hand-over.
+
+**Coverage** (`measure_coverage`, `TS_MEASURE_ROOT` = `tests/fixtures/wrapped`; the test also needs `TS_MEASURE_FILE`, any file of the
+project, here `src/store.ts`): 7 files, 29 call-like nodes, missed 0 (27 drawn, 1 excluded by policy: an intrinsic JSX tag, 1 counted:
+the field initializer), and 11 passed edges the scan does not count.
+
+**Also moved:** the six bit-off snapshots of `src/calls/keyed.rs` (`locals-off.txt` … `instances-off.txt`) gained the two context rows'
+sections, 10 lines each, 0 deleted, as every context row since TC5 4a did (now said in `policy.md`'s context section).
+
+**Reviewer:** TypeScript workspace 622 passed, 0 failed, 13 ignored (`--no-fail-fast`, my run; 619 + the file-entry test + the two of
+`tests/wrapped.rs`).
+
 ## What the spikes decide
 
 - **W2 (links by name) has its evidence.** The three classes can be read from the wrapper's declaration with public items, per call,

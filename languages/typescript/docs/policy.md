@@ -77,7 +77,9 @@ for each entry the tree, every edge and the counters of what no edge covers, as 
 once with it on**; a context whose digest is not zeros is written with ` @` and the digest's first 8 hex digits after its name. The test is
 `crates/typescript-analysis/tests/context.rs`: a row without a project, a project folder no row names, a row without a snapshot and a
 snapshot of no row each fail. A phase that changes what the layer draws flips the "on" half of a snapshot here; the "off" half never
-changes, and the table above is read without this section.
+changes, and the table above is read without this section. A new row also adds its entries' sections to the six bit-off snapshots of
+`src/calls/keyed.rs` (`locals-off.txt` … `instances-off.txt`, every entry of every row with one bit off): bless them, and the diff must add
+lines only (`git diff --numstat` shows 0 deleted); a deleted or changed line there is a stop.
 
 | Row | What it shows | Phase that changes it | Fixture |
 |---|---|---|---|
