@@ -3,3 +3,4 @@
 import { memoize } from "lib";
 
 export const m = memoize(() => 1, []);
+// base (1c): `memoize` -> `lib/Tools memoize`

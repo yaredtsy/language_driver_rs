@@ -9,3 +9,6 @@ export const g = keep("x")((a: string) => {});
 const f = (a: string) => {};
 const k = keep("x");
 k(f);
+// 1c: pairs `lib/Tools keep` and `lib/Tools keep()` (whole fixture): climb 2 / 2, signatures 2 / 1, name 2 / 1. The site `k(f)` is matched
+// by `keep()` under the climb only (its signature is the inner function type), and is HELD (class 2): the name `k` is a project variable.
+// base: `keep("x")` -> `lib/Tools keep`; `keep("x")(...)` -> `lib/Tools keep()`; `k(f)` -> `.`

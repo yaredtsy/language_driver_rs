@@ -15,3 +15,4 @@ same(f);
 ns.id(f);
 direct(f);
 hid(f);
+// base (1c): `L.id(f)`, `id(f)`, `same(f)`, `ns.id(f)`, `direct(f)` -> `lib/Tools id`; `hid(f)` -> `?lib:Hidden.d.ts hid` (no known specifier resolves to Hidden.d.ts)

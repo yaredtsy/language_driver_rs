@@ -5,3 +5,5 @@ import { A, B } from "lib";
 
 <A a={1} />;
 <B b={1} />;
+// base (1c): `<A/>` -> `?lib:Shared.d.ts A`, `<B/>` -> `?lib:Shared.d.ts B` (no known specifier resolves to Shared.d.ts)
+// 1c totals expected on the fixture: base ? = 3 sites (hid, A, B); held = 2 sites (k(f) class 2, destructured id(f) class 1)

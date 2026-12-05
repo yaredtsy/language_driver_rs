@@ -6,3 +6,4 @@ const f2 = () => 1;
 over("s");
 over(1);
 over(f2, true);
+// base (1c): the three `over` -> `lib/Tools over`

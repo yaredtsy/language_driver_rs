@@ -6,3 +6,4 @@ import { svc, Box } from "lib";
 
 svc.of(1);
 new Box().put(2);
+// base (1c): `svc.of` -> `lib Svc.of`; `new Box().put` -> `lib Box.put`

@@ -5,3 +5,4 @@ import { program } from "lib";
 export const p = program(function* () {
   return 1;
 });
+// base (1c): `program` -> `lib/Tools program`

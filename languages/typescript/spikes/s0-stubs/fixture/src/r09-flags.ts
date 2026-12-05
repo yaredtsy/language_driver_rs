@@ -19,3 +19,4 @@ export async function main() {
 export function* g2() {
   yield* tap([1]);
 }
+// base (1c): the six `tap` -> `lib/Tools tap`; `lazy(1)` -> `lib/Tools lazy`, `lazy(1)()` -> `lib/Tools lazy()`; `sink` -> `lib/Tools sink`; `typescript:lib Number.toFixed`

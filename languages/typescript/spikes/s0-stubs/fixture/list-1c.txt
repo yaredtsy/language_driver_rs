@@ -1,0 +1,10 @@
+lib a
+lib b
+lib/Tools id
+lib same2
+lib/Tools keep
+lib/Tools keep()
+lib two
+lib two()
+lib Made.run
+lib make

@@ -5,3 +5,4 @@ import { Comp, tag } from "lib";
 
 <Comp a={1} />;
 tag`x${1}`;
+// base (1c): `Comp` -> `lib/Tools Comp`; `tag` -> `lib/Tools tag`

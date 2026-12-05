@@ -4,3 +4,4 @@
 const o = { a: 1 };
 JSON.stringify(o);
 [1, 2].map((x) => x);
+// base (1c): `typescript:lib JSON.stringify`, `typescript:lib Array.map`

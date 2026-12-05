@@ -511,6 +511,8 @@ fn with_program<R>(dir: &str, f: impl FnOnce(&str, &Program, &mut Checker, &Conf
 
 struct Site {
     node: P<Node>,
+    /// the declaration of the resolved signature
+    decl: P<Node>,
     site: String,
     callee: String,
     package: String,
@@ -671,6 +673,7 @@ fn scan_sites(
                 n,
                 Seen::Outside(Site {
                     node: n,
+                    decl,
                     site,
                     callee,
                     package,
@@ -909,6 +912,7 @@ fn is_project_symbol_decl(program: &Program, d: P<Node>) -> bool {
 
 #[derive(Default)]
 struct ByName {
+    sym: Option<P<Symbol>>,
     /// the symbol was found and every declaration of it is in project code
     local: bool,
     /// no symbol, or a symbol with no declaration
@@ -978,6 +982,7 @@ impl Namer {
         {
             return ByName {
                 local: true,
+                sym: Some(sym),
                 decls,
                 ..ByName::default()
             };
@@ -1014,10 +1019,126 @@ impl Namer {
             }
         }
         ByName {
+            sym: Some(sym),
             spellings,
             decls,
             ..ByName::default()
         }
+    }
+}
+
+/// `package:file in package:line` of a declaration.
+fn sig_line(program: &Program, decl: P<Node>) -> String {
+    let f = file_of(decl);
+    let pkg = package_of(program, f).unwrap_or_else(|| "project".into());
+    let text = f.text();
+    format!(
+        "{pkg}:{}:{}",
+        file_in_package(f.file_name()),
+        line_of(text, start_of(text, decl))
+    )
+}
+
+/// The file each module specifier of the export index resolves to.
+fn module_files(ctx: &Ctx, checker: &mut Checker, namer: &Namer) -> HashMap<String, String> {
+    let mut modules: BTreeSet<&str> = BTreeSet::new();
+    for set in namer.names.values() {
+        for n in set {
+            if let Some((m, _)) = n.split_once(' ') {
+                modules.insert(m);
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for m in modules {
+        if let Module::File(f, _) = find_module(
+            ctx.program,
+            ctx.host,
+            ctx.options.clone(),
+            &ctx.containing,
+            m,
+            &ctx.seen,
+        ) {
+            out.insert(m.to_string(), f.file_name().to_string());
+        }
+    }
+    let _ = checker;
+    out
+}
+
+/// What the chain base of a call names, §3.3a: `module name` (module = the one that declares it), `.`, `-`, or `?package:file name`.
+enum Base {
+    Library(String),
+    Held,
+    NoName,
+    Unspelled(String),
+}
+
+impl Base {
+    fn text(&self) -> &str {
+        match self {
+            Base::Library(s) | Base::Unspelled(s) => s,
+            Base::Held => ".",
+            Base::NoName => "-",
+        }
+    }
+}
+
+impl Namer {
+    fn base(
+        &mut self,
+        ctx: &Ctx,
+        checker: &mut Checker,
+        site: P<Node>,
+        module_file: &HashMap<String, String>,
+    ) -> Base {
+        let bn = self.by_name(ctx, checker, site);
+        if bn.local {
+            return Base::Held;
+        }
+        if bn.unknown {
+            return Base::NoName;
+        }
+        let (depth, _) = spine_base(site);
+        let suffix = "()".repeat(depth as usize);
+        let decl_files: BTreeSet<String> = bn
+            .decls
+            .iter()
+            .map(|d| file_of(*d).file_name().to_string())
+            .collect();
+        let bundled = bn
+            .decls
+            .iter()
+            .any(|d| package_of(ctx.program, file_of(*d)).as_deref() == Some(BUNDLED));
+        let kept: Vec<String> = bn
+            .spellings
+            .iter()
+            .filter(|sp| {
+                bundled
+                    || sp
+                        .split_once(' ')
+                        .and_then(|(m, _)| module_file.get(m))
+                        .is_some_and(|f| decl_files.contains(f))
+            })
+            .cloned()
+            .collect();
+        if !kept.is_empty() {
+            return Base::Library(kept.join(","));
+        }
+        let d0 = bn.decls[0];
+        let pkg = package_of(ctx.program, file_of(d0)).unwrap_or_else(|| "?".into());
+        let from_index = bn.sym.and_then(|s| self.names.get(&s)).and_then(|set| {
+            set.iter()
+                .filter_map(|n| n.split_once(' ').map(|(_, p)| p.to_string()))
+                .min_by_key(|p| (p.len(), p.clone()))
+        });
+        let name = from_index
+            .or_else(|| climb(d0).map(|c| c.name))
+            .unwrap_or_else(|| "?".into());
+        Base::Unspelled(format!(
+            "?{pkg}:{} {name}{suffix}",
+            file_in_package(file_of(d0).file_name())
+        ))
     }
 }
 
@@ -1051,6 +1172,11 @@ fn census(args: &[String]) {
         let mut names: HashMap<P<Symbol>, BTreeSet<String>> = HashMap::new();
         let modules_walked = build_row_index(&ctx, checker, &mut index, &mut names);
         let mut namer = Namer::new(names);
+        let module_file = module_files(&ctx, checker, &namer);
+        // 1c: base, sig, and the forms table
+        let (mut base_lib, mut base_held, mut base_none) = (0usize, 0usize, 0usize);
+        let mut base_q: BTreeMap<String, usize> = BTreeMap::new();
+        let mut forms: BTreeMap<String, BTreeMap<u32, BTreeMap<String, usize>>> = BTreeMap::new();
         let index_time = t_rows.elapsed();
         // the bundled libraries: the global path, as `resolve` finds it
         let mut bundled_cache: HashMap<String, HashSet<P<Node>>> = HashMap::new();
@@ -1112,6 +1238,29 @@ fn census(args: &[String]) {
                     let bn = namer.by_name(&ctx, checker, s.node);
                     let rbn_set = bn.as_set();
                     let rbn_text = bn.text();
+                    let base = namer.base(&ctx, checker, s.node, &module_file);
+                    let sig = sig_line(program, s.decl);
+                    match &base {
+                        Base::Library(_) => base_lib += 1,
+                        Base::Held => base_held += 1,
+                        Base::NoName => base_none += 1,
+                        Base::Unspelled(t) => *base_q.entry(t.clone()).or_default() += 1,
+                    }
+                    if matches!(base, Base::Library(_) | Base::Unspelled(_)) {
+                        let key = base
+                            .text()
+                            .split(',')
+                            .map(|x| x.trim_end_matches("()"))
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        *forms
+                            .entry(key)
+                            .or_default()
+                            .entry(s.syn_depth)
+                            .or_default()
+                            .entry(sig.clone())
+                            .or_default() += 1;
+                    }
                     if rows != rbn_set {
                         differ_sites += 1;
                     }
@@ -1136,7 +1285,7 @@ fn census(args: &[String]) {
                         .collect();
                     let _ = writeln!(
                         lines,
-                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                         s.site,
                         s.callee,
                         s.package,
@@ -1146,7 +1295,9 @@ fn census(args: &[String]) {
                         s.class.label(),
                         flag_text,
                         row_text,
-                        rbn_text
+                        rbn_text,
+                        base.text(),
+                        sig
                     );
                     external_sites += 1;
                     *class_sites.entry(s.class).or_default() += 1;
@@ -1348,6 +1499,68 @@ fn census(args: &[String]) {
         let _ = writeln!(summary, "\n== no-declaration by callee text (top 20)");
         for (c, n) in nd.iter().take(20) {
             let _ = writeln!(summary, "{n} | {c}");
+        }
+        let _ = writeln!(
+            summary,
+            "\n== base: what the chain base's callee names (03 3.3a)"
+        );
+        let q_total: usize = base_q.values().sum();
+        let _ = writeln!(
+            summary,
+            "library (declaring module spelled): {base_lib}; `.` (a project declaration, held): {base_held}; `-` (no name): {base_none}; `?` (no known specifier resolves to the declaring file): {q_total} sites, {} different lines",
+            base_q.len()
+        );
+        let mut qv: Vec<_> = base_q.iter().collect();
+        qv.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        let _ = writeln!(summary, "top 10 `?` lines:");
+        for (l, n) in qv.iter().take(10) {
+            let _ = writeln!(summary, "  {n:6} {l}");
+        }
+        // names with forms: more than one sig line under one count of `()`
+        let mut with_forms: Vec<(usize, &String, String)> = Vec::new();
+        for (name, per) in &forms {
+            let mut total = 0usize;
+            let mut detail = Vec::new();
+            let mut multi = false;
+            for (d, sigs) in per {
+                let n: usize = sigs.values().sum();
+                total += n;
+                multi |= sigs.len() > 1;
+                detail.push(format!("()x{d}: {n} sites, {} sig lines", sigs.len()));
+            }
+            if multi {
+                with_forms.push((total, name, detail.join("; ")));
+            }
+        }
+        with_forms.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+        let _ = writeln!(
+            summary,
+            "\n== names with forms (more than one sig line under one count of `()`): {} of {} names",
+            with_forms.len(),
+            forms.len()
+        );
+        for (total, name, detail) in &with_forms {
+            let _ = writeln!(summary, "{total} | {name} | {detail}");
+        }
+        let _ = writeln!(
+            summary,
+            "\n== forms table: name, then per count of `()` its sites and the sig lines used (most first)"
+        );
+        for (name, per) in &forms {
+            let _ = writeln!(summary, "{name}");
+            for (d, sigs) in per {
+                let n: usize = sigs.values().sum();
+                let mut v: Vec<_> = sigs.iter().collect();
+                v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+                let _ = writeln!(
+                    summary,
+                    "  {d} `()`: {n} sites; {}",
+                    v.iter()
+                        .map(|(l, c)| format!("{l} x{c}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
         }
         if check_rows {
             let mut cache: HashMap<String, Option<(HashSet<P<Node>>, u32)>> = HashMap::new();
@@ -1674,6 +1887,23 @@ fn match_pair(ctx: &Ctx, checker: &mut Checker, module: &str, name: &str) -> Pai
     }
 }
 
+/// One site as `resolve` sees it: the three keys the three routes match on.
+struct RSite {
+    site: String,
+    callee: String,
+    syn_depth: u32,
+    /// the climb: (terminal, climb depth)
+    climb_key: Option<(P<Node>, u32)>,
+    /// the signatures: (declaration of the base call's signature, calls after the base)
+    sig_key: Option<(P<Node>, u32)>,
+    /// the name: the declarations of the symbol of the base's callee name
+    name_decls: Vec<P<Node>>,
+    name_local: bool,
+    class: Option<Class>,
+    /// the resolved signature's declaration, when it is outside the project
+    sig_decl: Option<P<Node>>,
+}
+
 fn resolve(args: &[String]) {
     let dir = args.first().expect("resolve <dir> <list>");
     let list = std::fs::read_to_string(args.get(1).expect("list")).expect("list file");
@@ -1685,39 +1915,67 @@ fn resolve(args: &[String]) {
             ctx.seen.clone(),
         );
         let args = args.to_vec();
-        // the sites outside the project: (terminal, depth) -> count
         let mut counters = Counters::default();
-        let mut by_decl: HashMap<(P<Node>, u32), usize> = HashMap::new();
-        let mut by_syn: HashMap<(P<Node>, u32), usize> = HashMap::new();
+        let mut scanned: Vec<(P<Node>, Seen)> = Vec::new();
         let t_scan = Instant::now();
         scan_sites(
             root,
             program,
             checker,
-            |_, seen| {
-                if let Seen::Outside(s) = seen {
-                    *by_decl.entry((s.terminal, s.depth)).or_default() += 1;
-                    if let Some(b) = s.base_decl {
-                        *by_syn.entry((b, s.syn_depth)).or_default() += 1;
-                    }
-                }
-            },
+            |n, seen| scanned.push((n, seen)),
             &mut counters,
         );
+        let mut sites: Vec<RSite> = Vec::new();
+        for (n, seen) in scanned {
+            let (syn, base) = spine_base(n);
+            let decls: Vec<P<Node>> = callee_name_node(base)
+                .and_then(|x| symbol_of_name(checker, x))
+                .map(|sym| sym.declarations().to_vec())
+                .unwrap_or_default();
+            let name_local =
+                !decls.is_empty() && decls.iter().all(|d| is_project_symbol_decl(program, *d));
+            sites.push(match seen {
+                Seen::Outside(s) => RSite {
+                    site: s.site,
+                    callee: s.callee,
+                    syn_depth: s.syn_depth,
+                    climb_key: Some((s.terminal, s.depth)),
+                    sig_key: s.base_decl.map(|b| (b, s.syn_depth)),
+                    name_decls: decls,
+                    name_local,
+                    class: Some(s.class),
+                    sig_decl: Some(s.decl),
+                },
+                Seen::NoDeclaration { site, callee } => RSite {
+                    site,
+                    callee,
+                    syn_depth: syn,
+                    climb_key: None,
+                    sig_key: None,
+                    name_decls: decls,
+                    name_local,
+                    class: None,
+                    sig_decl: None,
+                },
+            });
+        }
         eprintln!(
-            "scan of sites: {:?} ({} sites); signature + climb alone: {:?} in all, {:?} a site",
+            "scan of sites: {:?} ({} sites); signature + climb alone: {:?} in all",
             t_scan.elapsed(),
             counters.sites,
-            counters.lookup,
-            counters.lookup / counters.sites.max(1) as u32
+            counters.lookup
         );
 
-        let mut matched: HashSet<(P<Node>, u32)> = HashSet::new();
-        let mut matched_sig: HashSet<(P<Node>, u32)> = HashSet::new();
+        // per pair: the sites each route matched
+        struct PairResult {
+            label: String,
+            climb: BTreeSet<usize>,
+            sig: BTreeSet<usize>,
+            name: BTreeSet<usize>,
+        }
+        let mut results: Vec<PairResult> = Vec::new();
         let t_list = Instant::now();
         let mut pairs = 0usize;
-        let mut lookups = 0usize;
-        let mut lookup_time = Duration::ZERO;
         for line in list.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -1743,35 +2001,175 @@ fn resolve(args: &[String]) {
                 } => (how, decls, sigs, depth),
             };
             println!("   module: {how}");
-            let mut sites = 0usize;
-            let mut sig_sites = 0usize;
-            for d in &sig_sorted {
-                if let Some(n) = by_syn.get(&(*d, depth)) {
-                    sig_sites += n;
-                    matched_sig.insert((*d, depth));
-                }
-            }
             for d in &decls {
                 println!("   declaration: {}", kind_line(*d));
-                let t = Instant::now();
-                if let Some(n) = by_decl.get(&(*d, depth)) {
-                    sites += n;
-                    matched.insert((*d, depth));
+            }
+            let decl_set: HashSet<P<Node>> = decls.iter().copied().collect();
+            let sig_set: HashSet<P<Node>> = sig_sorted.iter().copied().collect();
+            let mut r = PairResult {
+                label: format!("{module} {name}"),
+                climb: BTreeSet::new(),
+                sig: BTreeSet::new(),
+                name: BTreeSet::new(),
+            };
+            for (i, s) in sites.iter().enumerate() {
+                if let Some((t, d)) = s.climb_key
+                    && d == depth
+                    && decl_set.contains(&t)
+                {
+                    r.climb.insert(i);
                 }
-                lookup_time += t.elapsed();
-                lookups += 1;
+                if let Some((b, d)) = s.sig_key
+                    && d == depth
+                    && sig_set.contains(&b)
+                {
+                    r.sig.insert(i);
+                }
+                if s.syn_depth == depth && s.name_decls.iter().any(|d| decl_set.contains(d)) {
+                    r.name.insert(i);
+                }
             }
             println!(
-                "   sites matched: {sites} by the climb; {sig_sites} by the signatures of the type ({} signature declarations: {})",
+                "   sites matched: {} by the climb; {} by the signatures ({} signature declarations: {}); {} by the name",
+                r.climb.len(),
+                r.sig.len(),
                 sig_sorted.len(),
                 sig_sorted
                     .iter()
                     .map(|d| kind_line(*d))
                     .collect::<Vec<_>>()
-                    .join("; ")
+                    .join("; "),
+                r.name.len()
             );
+            results.push(r);
         }
         let list_time = t_list.elapsed();
+
+        // pairs whose three counts differ
+        let show_site = |i: usize, r: &PairResult| {
+            let s = &sites[i];
+            format!(
+                "      {} | {} | matched by:{}{}{}",
+                s.site,
+                s.callee,
+                if r.climb.contains(&i) { " climb" } else { "" },
+                if r.sig.contains(&i) {
+                    " signatures"
+                } else {
+                    ""
+                },
+                if r.name.contains(&i) { " name" } else { "" }
+            )
+        };
+        println!("\n== pairs whose three counts differ (up to 5 sites of each difference)");
+        for r in &results {
+            if r.climb.len() == r.sig.len() && r.sig.len() == r.name.len() {
+                continue;
+            }
+            println!(
+                "{}: climb {}, signatures {}, name {}",
+                r.label,
+                r.climb.len(),
+                r.sig.len(),
+                r.name.len()
+            );
+            let union: BTreeSet<usize> = r
+                .climb
+                .iter()
+                .chain(&r.sig)
+                .chain(&r.name)
+                .copied()
+                .collect();
+            let mut by_pattern: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+            for i in union {
+                let pat = format!(
+                    "{}{}{}",
+                    if r.climb.contains(&i) { 'C' } else { '-' },
+                    if r.sig.contains(&i) { 'S' } else { '-' },
+                    if r.name.contains(&i) { 'N' } else { '-' }
+                );
+                if pat != "CSN" {
+                    by_pattern.entry(pat).or_default().push(i);
+                }
+            }
+            for (pat, v) in by_pattern {
+                println!(
+                    "   matched by {pat} only ({} sites, of which {} have a project name (held), {} have no name):",
+                    v.len(),
+                    v.iter().filter(|i| sites[**i].name_local).count(),
+                    v.iter()
+                        .filter(|i| sites[**i].name_decls.is_empty())
+                        .count()
+                );
+                for i in v.iter().take(5) {
+                    println!("{}", show_site(*i, r));
+                }
+            }
+        }
+
+        // sites matched by two pairs, per route
+        println!("\n== sites matched by two or more pairs of the list, per route");
+        for (route, pick) in [("climb", 0usize), ("signatures", 1), ("name", 2)] {
+            let mut by_site: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+            for r in &results {
+                let set = match pick {
+                    0 => &r.climb,
+                    1 => &r.sig,
+                    _ => &r.name,
+                };
+                for i in set {
+                    by_site.entry(*i).or_default().push(r.label.as_str());
+                }
+            }
+            let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+            for (i, labels) in by_site {
+                if labels.len() > 1 {
+                    groups.entry(labels.join(" + ")).or_default().push(i);
+                }
+            }
+            println!("route {route}: {} different groups", groups.len());
+            for (labels, v) in groups {
+                println!("   {labels}: {} sites", v.len());
+                for i in v.iter().take(3) {
+                    println!("      {} | {}", sites[*i].site, sites[*i].callee);
+                }
+            }
+        }
+
+        // held: the base names a project declaration, the signature is outside the project
+        println!(
+            "\n== held: the name is a project declaration and the resolved signature is outside the project"
+        );
+        let held: Vec<&RSite> = sites
+            .iter()
+            .filter(|s| s.name_local && s.sig_decl.is_some())
+            .collect();
+        println!("held sites: {} of {}", held.len(), sites.len());
+        let mut classes: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut by_sig: BTreeMap<String, usize> = BTreeMap::new();
+        for s in &held {
+            *classes
+                .entry(s.class.map_or("?", Class::label))
+                .or_default() += 1;
+            if let Some(d) = s.sig_decl {
+                *by_sig.entry(sig_line(program, d)).or_default() += 1;
+            }
+        }
+        println!(
+            "by class of the signature: {}",
+            classes
+                .iter()
+                .map(|(c, n)| format!("{c}: {n}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let mut v: Vec<_> = by_sig.iter().collect();
+        v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        println!("top 10 by the signature's declaration:");
+        for (l, n) in v.iter().take(10) {
+            println!("  {n:6} {l}");
+        }
+
         if let Some(i) = args.iter().position(|a| a == "--exprs") {
             let exprs: Vec<&str> = args[i + 1].split(',').collect();
             type_check(
@@ -1785,22 +2183,25 @@ fn resolve(args: &[String]) {
                 &seen,
             );
         }
-        let unmatched: usize = by_decl
-            .iter()
-            .filter(|(k, _)| !matched.contains(*k))
-            .map(|(_, n)| n)
-            .sum();
-        let unmatched_sig: usize = by_syn
-            .iter()
-            .filter(|(k, _)| !matched_sig.contains(*k))
-            .map(|(_, n)| n)
-            .sum();
+        let outside = sites.iter().filter(|s| s.sig_decl.is_some()).count();
+        let matched_any = |pick: usize| -> usize {
+            let mut all: BTreeSet<usize> = BTreeSet::new();
+            for r in &results {
+                all.extend(match pick {
+                    0 => &r.climb,
+                    1 => &r.sig,
+                    _ => &r.name,
+                });
+            }
+            all.len()
+        };
         println!(
-            "\nsites outside the project that match no pair of the list: {unmatched} by the climb, {unmatched_sig} by the signatures"
+            "\nsites outside the project: {outside}; matched by some pair of the list: {} by the climb, {} by the signatures, {} by the name",
+            matched_any(0),
+            matched_any(1),
+            matched_any(2)
         );
-        eprintln!(
-            "time: {pairs} pairs in {list_time:?}; {lookups} declaration lookups in {lookup_time:?}"
-        );
+        eprintln!("time: {pairs} pairs in {list_time:?}");
     });
 }
 

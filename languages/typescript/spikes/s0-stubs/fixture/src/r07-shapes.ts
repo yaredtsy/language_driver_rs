@@ -7,3 +7,4 @@ import React, { useCallback } from "react";
 dflt(1);
 React.useCallback(() => {}, []);
 useCallback(() => {}, []);
+// base (1c): `dflt` -> `lib/Dflt default`; `React.useCallback` and `useCallback` -> `react useCallback`
