@@ -4,6 +4,8 @@
 //!   s0-stubs census <dir> [--out <file>]
 //!   s0-stubs resolve <dir> <list>
 
+mod keys;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -508,6 +510,7 @@ fn with_program<R>(dir: &str, f: impl FnOnce(&str, &Program, &mut Checker, &Conf
 // ---------------------------------------------------------------------------------------------------- one site
 
 struct Site {
+    node: P<Node>,
     site: String,
     callee: String,
     package: String,
@@ -542,8 +545,8 @@ fn callee_text(site: P<Node>) -> String {
     })
 }
 
-/// The calls in the callee's spine: for `f(a)(b)` the depth is 1 and the base declaration is the one of `f(a)`; for `f(a)` it is 0 and `f`'s.
-fn spine_depth(checker: &mut Checker, site: P<Node>) -> (u32, Option<P<Node>>) {
+/// The calls in the callee's spine, and the first call of the chain: for `f(a)(b)` the depth is 1 and the base is `f(a)`; for `f(a)` it is 0 and the call itself.
+fn spine_base(site: P<Node>) -> (u32, P<Node>) {
     let mut depth = 0;
     let mut cur = site;
     loop {
@@ -572,6 +575,12 @@ fn spine_depth(checker: &mut Checker, site: P<Node>) -> (u32, Option<P<Node>>) {
             break;
         }
     }
+    (depth, cur)
+}
+
+/// The calls in the callee's spine: for `f(a)(b)` the depth is 1 and the base declaration is the one of `f(a)`; for `f(a)` it is 0 and `f`'s.
+fn spine_depth(checker: &mut Checker, site: P<Node>) -> (u32, Option<P<Node>>) {
+    let (depth, cur) = spine_base(site);
     (
         depth,
         checker.get_resolved_signature_exported(cur).declaration(),
@@ -661,6 +670,7 @@ fn scan_sites(
             each(
                 n,
                 Seen::Outside(Site {
+                    node: n,
                     site,
                     callee,
                     package,
@@ -694,6 +704,8 @@ struct Agg {
     sites: usize,
     dash_sites: usize,
     rows: BTreeSet<String>,
+    rbn: BTreeSet<String>,
+    differ: usize,
     classes: BTreeSet<Class>,
     flags: [usize; 8],
 }
@@ -714,6 +726,7 @@ fn build_row_index(
     ctx: &Ctx,
     checker: &mut Checker,
     index: &mut HashMap<P<Node>, BTreeSet<String>>,
+    names: &mut HashMap<P<Symbol>, BTreeSet<String>>,
 ) -> usize {
     let mut modules: BTreeSet<String> = BTreeSet::new();
     let mut packages: BTreeSet<String> = BTreeSet::new();
@@ -773,6 +786,7 @@ fn build_row_index(
                 &mut stack,
                 module,
                 index,
+                names,
             );
         }
     }
@@ -787,9 +801,14 @@ fn collect_row_names(
     stack: &mut Vec<P<Symbol>>,
     module: &str,
     index: &mut HashMap<P<Node>, BTreeSet<String>>,
+    names: &mut HashMap<P<Symbol>, BTreeSet<String>>,
 ) {
     let sym = resolve_alias(checker, sym);
-    let sym = checker.get_merged_symbol_exported(sym);
+    let sym = canon(checker, sym);
+    names
+        .entry(sym)
+        .or_default()
+        .insert(format!("{module} {name}"));
     for d in signature_declarations(checker, sym) {
         index
             .entry(d)
@@ -818,9 +837,188 @@ fn collect_row_names(
             stack,
             module,
             index,
+            names,
         );
     }
     stack.pop();
+}
+
+// ---------------------------------------------------------------------------------------------------- the second route: by name
+
+fn strip_expr(mut n: P<Node>) -> P<Node> {
+    while matches!(
+        n.kind(),
+        Kind::ParenthesizedExpression
+            | Kind::NonNullExpression
+            | Kind::AsExpression
+            | Kind::SatisfiesExpression
+    ) {
+        match n.expression() {
+            Some(e) => n = e,
+            None => break,
+        }
+    }
+    n
+}
+
+/// The node the callee of a call-like node is named by: the identifier, or the name of a property access.
+fn callee_name_node(site: P<Node>) -> Option<P<Node>> {
+    let callee = match site.kind() {
+        Kind::CallExpression | Kind::NewExpression => site.expression()?,
+        Kind::TaggedTemplateExpression => site.as_tagged_template_expression().tag(),
+        Kind::JsxOpeningElement | Kind::JsxSelfClosingElement => site.tag_name(),
+        _ => return None,
+    };
+    let c = strip_expr(callee);
+    Some(match c.kind() {
+        Kind::PropertyAccessExpression => c.as_property_access_expression().name(),
+        Kind::ElementAccessExpression => c.as_element_access_expression().argument_expression(),
+        _ => c,
+    })
+}
+
+/// The symbol a name node stands for, aliases followed until they stop changing.
+fn symbol_of_name(checker: &mut Checker, n: P<Node>) -> Option<P<Symbol>> {
+    let mut s = checker.get_symbol_at_location_exported(n)?;
+    for _ in 0..8 {
+        if !s.flags().intersects(SymbolFlags::Alias) {
+            break;
+        }
+        let t = checker.get_aliased_symbol(s);
+        if t == s {
+            break;
+        }
+        s = t;
+    }
+    Some(s)
+}
+
+/// One symbol per declared thing: an instantiated member (`Array<number>.map`) becomes the member the library wrote.
+fn canon(checker: &mut Checker, s: P<Symbol>) -> P<Symbol> {
+    if let Some(d) = s.declarations().first()
+        && let Some(c) = checker.get_symbol_of_declaration_exported(*d)
+    {
+        return checker.get_merged_symbol_exported(c);
+    }
+    checker.get_merged_symbol_exported(s)
+}
+
+fn is_project_symbol_decl(program: &Program, d: P<Node>) -> bool {
+    package_of(program, file_of(d)).is_none()
+}
+
+#[derive(Default)]
+struct ByName {
+    /// the symbol was found and every declaration of it is in project code
+    local: bool,
+    /// no symbol, or a symbol with no declaration
+    unknown: bool,
+    spellings: BTreeSet<String>,
+    decls: Vec<P<Node>>,
+}
+
+impl ByName {
+    fn external(&self) -> bool {
+        !self.local && !self.unknown
+    }
+    /// `.`, the spellings joined, or `-`
+    fn text(&self) -> String {
+        if self.local {
+            ".".into()
+        } else if self.spellings.is_empty() {
+            "-".into()
+        } else {
+            self.spellings.iter().cloned().collect::<Vec<_>>().join(",")
+        }
+    }
+    /// the column as a set: `.` is a member, `-` is the empty set
+    fn as_set(&self) -> BTreeSet<String> {
+        if self.local {
+            BTreeSet::from([".".to_string()])
+        } else {
+            self.spellings.clone()
+        }
+    }
+}
+
+struct Namer {
+    /// symbol -> every `module name` that is an export (or member of an export) whose symbol, after alias resolution, is this one
+    names: HashMap<P<Symbol>, BTreeSet<String>>,
+    bundled: HashMap<String, Option<HashSet<P<Node>>>>,
+}
+
+impl Namer {
+    fn new(names: HashMap<P<Symbol>, BTreeSet<String>>) -> Namer {
+        Namer {
+            names,
+            bundled: HashMap::new(),
+        }
+    }
+
+    /// The spellings of the callee of the first call of the chain `site` belongs to, with `()` once per call after the first.
+    fn by_name(&mut self, ctx: &Ctx, checker: &mut Checker, site: P<Node>) -> ByName {
+        let (depth, base) = spine_base(site);
+        let Some(sym) = callee_name_node(base).and_then(|n| symbol_of_name(checker, n)) else {
+            return ByName {
+                unknown: true,
+                ..ByName::default()
+            };
+        };
+        let sym = canon(checker, sym);
+        let decls: Vec<P<Node>> = sym.declarations().to_vec();
+        if decls.is_empty() {
+            return ByName {
+                unknown: true,
+                ..ByName::default()
+            };
+        }
+        if decls
+            .iter()
+            .all(|d| is_project_symbol_decl(ctx.program, *d))
+        {
+            return ByName {
+                local: true,
+                decls,
+                ..ByName::default()
+            };
+        }
+        let suffix = "()".repeat(depth as usize);
+        let mut spellings = BTreeSet::new();
+        let bundled_decl = decls
+            .iter()
+            .find(|d| package_of(ctx.program, file_of(**d)).as_deref() == Some(BUNDLED));
+        if let Some(d) = bundled_decl {
+            if let Some(path) = climb(*d).map(|c| c.name) {
+                let mut candidates = vec![path.clone()];
+                if let Some(stripped) = path.strip_suffix("Constructor") {
+                    candidates.push(stripped.to_string());
+                }
+                for c in candidates {
+                    let found = self.bundled.entry(c.clone()).or_insert_with(|| {
+                        match match_pair(ctx, checker, BUNDLED, &c) {
+                            Pair::Found { decls, .. } => Some(decls.into_iter().collect()),
+                            _ => None,
+                        }
+                    });
+                    if found
+                        .as_ref()
+                        .is_some_and(|f| decls.iter().any(|d| f.contains(d)))
+                    {
+                        spellings.insert(format!("{BUNDLED} {c}{suffix}"));
+                    }
+                }
+            }
+        } else if let Some(names) = self.names.get(&sym) {
+            for n in names {
+                spellings.insert(format!("{n}{suffix}"));
+            }
+        }
+        ByName {
+            spellings,
+            decls,
+            ..ByName::default()
+        }
+    }
 }
 
 fn census(args: &[String]) {
@@ -850,7 +1048,9 @@ fn census(args: &[String]) {
 
         let t_rows = Instant::now();
         let mut index: HashMap<P<Node>, BTreeSet<String>> = HashMap::new();
-        let modules_walked = build_row_index(&ctx, checker, &mut index);
+        let mut names: HashMap<P<Symbol>, BTreeSet<String>> = HashMap::new();
+        let modules_walked = build_row_index(&ctx, checker, &mut index, &mut names);
+        let mut namer = Namer::new(names);
         let index_time = t_rows.elapsed();
         // the bundled libraries: the global path, as `resolve` finds it
         let mut bundled_cache: HashMap<String, HashSet<P<Node>>> = HashMap::new();
@@ -891,6 +1091,16 @@ fn census(args: &[String]) {
                 .unwrap_or_default()
         };
         let mut site_rows: Vec<(P<Node>, u32, BTreeSet<String>)> = Vec::new();
+        let mut site_rbn: Vec<(Vec<P<Node>>, u32, BTreeSet<String>)> = Vec::new();
+        // compare: sites where the columns differ, sites with exactly one spelling per column, and `.` / `-` sites of row-by-name
+        let (
+            mut differ_sites,
+            mut row_single,
+            mut rbn_single,
+            mut rbn_dot,
+            mut rbn_dash,
+            mut row_dash,
+        ) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
         for seen in &all {
             match seen {
                 Seen::NoDeclaration { site, callee } => {
@@ -899,6 +1109,20 @@ fn census(args: &[String]) {
                 }
                 Seen::Outside(s) => {
                     let rows = spellings_of(checker, s);
+                    let bn = namer.by_name(&ctx, checker, s.node);
+                    let rbn_set = bn.as_set();
+                    let rbn_text = bn.text();
+                    if rows != rbn_set {
+                        differ_sites += 1;
+                    }
+                    row_single += usize::from(rows.len() == 1);
+                    row_dash += usize::from(rows.is_empty());
+                    rbn_single += usize::from(!bn.local && bn.spellings.len() == 1);
+                    rbn_dot += usize::from(bn.local);
+                    rbn_dash += usize::from(!bn.local && bn.spellings.is_empty());
+                    if !bn.local && !bn.spellings.is_empty() {
+                        site_rbn.push((bn.decls.clone(), s.syn_depth, bn.spellings.clone()));
+                    }
                     let row_text = if rows.is_empty() {
                         "-".to_string()
                     } else {
@@ -912,7 +1136,7 @@ fn census(args: &[String]) {
                         .collect();
                     let _ = writeln!(
                         lines,
-                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                         s.site,
                         s.callee,
                         s.package,
@@ -921,7 +1145,8 @@ fn census(args: &[String]) {
                         s.depth,
                         s.class.label(),
                         flag_text,
-                        row_text
+                        row_text,
+                        rbn_text
                     );
                     external_sites += 1;
                     *class_sites.entry(s.class).or_default() += 1;
@@ -935,6 +1160,8 @@ fn census(args: &[String]) {
                         .entry((s.package.clone(), s.file.clone(), s.name.clone(), s.depth))
                         .or_default();
                     a.sites += 1;
+                    a.differ += usize::from(rows != rbn_set);
+                    a.rbn.extend(rbn_set.iter().cloned());
                     a.classes.insert(s.class);
                     if rows.is_empty() {
                         a.dash_sites += 1;
@@ -966,8 +1193,13 @@ fn census(args: &[String]) {
             } else {
                 a.rows.iter().cloned().collect::<Vec<_>>().join(",")
             };
+            let rbn = if a.rbn.is_empty() {
+                "-".to_string()
+            } else {
+                a.rbn.iter().cloned().collect::<Vec<_>>().join(",")
+            };
             format!(
-                "{} | {} | {} | {} | {} | {} | {} | {}",
+                "{} | {} | {} | {} | {} | {} | {} | {} | {}",
                 a.sites,
                 k.0,
                 k.1,
@@ -975,12 +1207,13 @@ fn census(args: &[String]) {
                 k.3,
                 classes,
                 flag_string(&a.flags),
-                row
+                row,
+                rbn
             )
         };
         let _ = writeln!(
             summary,
-            "== summary: sites | package | file | name | depth | class | flags | row"
+            "== summary: sites | package | file | name | depth | class | flags | row | row-by-name"
         );
         for (k, a) in &rows {
             let _ = writeln!(summary, "{}", line_of_agg(k, a));
@@ -1040,6 +1273,72 @@ fn census(args: &[String]) {
             summary,
             "row `-`: {dash_sites} sites, {dash_decls} summary lines (declarations)"
         );
+        let _ = writeln!(summary, "\n== compare: row against row-by-name");
+        let _ = writeln!(
+            summary,
+            "sites where the two columns give different sets: {differ_sites} of {external_sites}"
+        );
+        let _ = writeln!(
+            summary,
+            "sites with exactly one spelling: row {row_single}, row-by-name {rbn_single}"
+        );
+        let _ = writeln!(
+            summary,
+            "sites with `-`: row {row_dash}, row-by-name {rbn_dash}; sites with `.` (a project callee): row-by-name {rbn_dot}"
+        );
+        let show = |set: &BTreeSet<String>| {
+            let n = set.len();
+            let mut v: Vec<String> = set.iter().take(6).cloned().collect();
+            if n > 6 {
+                v.push(format!("(+{} more)", n - 6));
+            }
+            if v.is_empty() {
+                "-".to_string()
+            } else {
+                format!("[{n}] {}", v.join(","))
+            }
+        };
+        let mut by_differ: Vec<(&Key, &Agg)> =
+            rows.iter().copied().filter(|(_, a)| a.differ > 0).collect();
+        by_differ.sort_by(|a, b| b.1.differ.cmp(&a.1.differ).then_with(|| a.0.cmp(b.0)));
+        let _ = writeln!(
+            summary,
+            "top 20 summary lines by sites that differ: differ/sites | package | file | name | depth || row || row-by-name"
+        );
+        for (k, a) in by_differ.iter().take(20) {
+            let _ = writeln!(
+                summary,
+                "{}/{} | {} | {} | {} | {} || {} || {}",
+                a.differ,
+                a.sites,
+                k.0,
+                k.1,
+                k.2,
+                k.3,
+                show(&a.rows),
+                show(&a.rbn)
+            );
+        }
+        let _ = writeln!(
+            summary,
+            "summary lines where row-by-name gives more than three spellings (top 30 by sites):"
+        );
+        for (k, a) in rows
+            .iter()
+            .filter(|(_, a)| a.rbn.iter().filter(|x| *x != ".").count() > 3)
+            .take(30)
+        {
+            let _ = writeln!(
+                summary,
+                "{} | {} | {} | {} | {} || row-by-name {}",
+                a.sites,
+                k.0,
+                k.1,
+                k.2,
+                k.3,
+                show(&a.rbn)
+            );
+        }
         let _ = writeln!(summary, "\n== top 10 summary lines with row `-`");
         for (k, a) in rows.iter().filter(|(_, a)| a.rows.is_empty()).take(10) {
             let _ = writeln!(summary, "{}", line_of_agg(k, a));
@@ -1087,7 +1386,47 @@ fn census(args: &[String]) {
             }
             let _ = writeln!(
                 summary,
-                "\n== check-rows: {checked} sites with a spelling; not matched by a spelling printed for them: {failed}"
+                "\n== check-rows (row): {checked} sites with a spelling; not matched by a spelling printed for them: {failed}"
+            );
+            for e in examples {
+                let _ = writeln!(summary, "   e.g. {e}");
+            }
+        }
+        if check_rows {
+            let mut cache: HashMap<String, Option<(HashSet<P<Node>>, u32)>> = HashMap::new();
+            let (mut checked, mut failed) = (0usize, 0usize);
+            let mut examples: Vec<String> = Vec::new();
+            for (decls, depth, spellings) in &site_rbn {
+                checked += 1;
+                let mut bad = None;
+                for sp in spellings {
+                    let entry = cache.entry(sp.clone()).or_insert_with(|| {
+                        let (module, name) = sp.split_once(' ')?;
+                        match match_pair(&ctx, checker, module, name) {
+                            Pair::Found { decls, depth, .. } => {
+                                Some((decls.into_iter().collect(), depth))
+                            }
+                            _ => None,
+                        }
+                    });
+                    let ok = entry.as_ref().is_some_and(|(found, d)| {
+                        d == depth && decls.iter().any(|x| found.contains(x))
+                    });
+                    if !ok {
+                        bad = Some(sp.clone());
+                        break;
+                    }
+                }
+                if let Some(sp) = bad {
+                    failed += 1;
+                    if examples.len() < 10 {
+                        examples.push(sp);
+                    }
+                }
+            }
+            let _ = writeln!(
+                summary,
+                "\n== check-rows (row-by-name): {checked} sites with a spelling; not matched by a spelling printed for them: {failed}"
             );
             for e in examples {
                 let _ = writeln!(summary, "   e.g. {e}");
@@ -1616,6 +1955,7 @@ fn main() {
         Some("census") => census(&args[1..]),
         Some("resolve") => resolve(&args[1..]),
         Some("imports") => imports(&args[1..]),
+        Some("keys") => keys::keys(&args[1..]),
         _ => eprintln!("usage: s0-stubs census <dir> [--out file] | resolve <dir> <list>"),
     }
 }
