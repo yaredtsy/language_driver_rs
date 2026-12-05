@@ -39,6 +39,12 @@ for *what a call reaches*.
 | 3. links by name | L3, with the evidence read on the **wrapper's declaration**, in three classes | the class decides the edge: a normal edge, an edge with the basis `Type`, or no edge. No new basis in `core/` |
 | 5. services | V2 unchanged, **named as an exception** to "never guess" in its decision row | every implementation is drawn with the same mark. A rule on "exactly one" would depend on test files: 188 of 239 services on T3's server have a test double |
 
+**Changed on 2026-12-05 (D82): layer 5 is not V2.** Q-WF6 was answered with its option 4. The search for implementations lists what callers
+pass (D60) and lists implementers (Q-TC5, D36); I had missed both when I recommended it. Services are step S4 of
+[`14-stubs/`](../14-stubs/README.md): the library's behaviour is said by a stub row, and the value is followed. W2 is written out there too
+([`14-stubs/07`](../14-stubs/07-w2-links-by-name.md)), because its evidence is a row. The rows "5. services" above, "W3" in §3 and "Q-WF6" in §4
+are kept as they were written, for the record.
+
 What this is **not**: a list of Effect functions, a special case for `forwardRef`, or a change to one release. It is one new way for a
 function to have a name, one new fact on a def, and two uses of mechanisms that exist (the hand-over edge, the checker's signature).
 

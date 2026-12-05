@@ -170,6 +170,10 @@ counted in `function_typed_value` nor in `_from_call_result`. The breakdown prin
 
 ### 4.2 TC10: a table of library functions
 
+> **2026-12-05 (D82): this is planned now, as [`14-stubs/`](../14-stubs/README.md).** The four kinds of row below are its conditions
+> C1, C5, C19 and C20; the table can also be written by a user, and part of it is read from the library's own types. The text below is
+> kept as it was written.
+
 **Needs Q-TC2.** Some of the most common unresolved calls go through a library function whose behaviour is fixed and simple, and
 that no amount of value tracking can see into, because we never walk a package.
 

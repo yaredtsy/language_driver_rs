@@ -19,7 +19,8 @@ wrapped functions
 ```
 
 Read 01 to 06 in order for the picture. 07 to 09 are the working files: each says what changes, how it is tested, and what is
-measured. W2 to W4 have no working file yet: they wait for the spikes of W0.
+measured. **W2 and W3 continue in [`14-stubs/`](../14-stubs/README.md)** (2026-12-05, D82): W2 is its file 07, and W3 (services) is its
+step S4, redesigned. W4 has no working file yet.
 
 ## The whole picture on one screen
 

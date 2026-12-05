@@ -336,4 +336,7 @@ recounted from the coder's dumps; V-NOC run by me.
 - **W3 (services) has its mechanism.** `provide_implementations` finds a class method, an annotated literal, a passed literal, a returned
   literal and a shorthand naming a wrapped function, and lists 68 of V-NOC's 83 bodiless member calls. The design is after Q-WF6,
   and starts from the 15 it does not list.
+  **2026-12-05 (D82): not built.** The mechanism works, and the owner chose not to search: W3 is step S4 of
+  `docs/03-typescript/14-stubs/`, which follows the value through a stub row. The 15 sites it did not list are conditions C15, C18
+  and TC6's there.
 - The spike folders `languages/typescript/spikes/w0-*` are removed in the commit that writes this file.

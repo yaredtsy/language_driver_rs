@@ -1,0 +1,362 @@
+# 03.14.3 The design
+
+```
+the design
+├── 1. a stub file
+├── 2. the words ──────────────── places, steps, the three sentences; the rows of five real cases
+├── 3. how a row finds its function ── by the declaration, never by the text of the call
+├── 4. which row wins
+├── 5. derived rows ───────────── what the types say, as three classes and a fourth
+├── 6. what the layer does with a row ── four places, each an existing one
+├── 7. when a row is wrong
+├── 8. where the code lives ───── and the rules of CLAUDE.md it must keep
+├── 9. the commands
+└── 10. how it is tested
+```
+
+**The format in §1 and §2 is a first version, called v0.** It is fixed only after S0 has written the rows of real libraries with it
+([04](04-s0-measure-and-spikes.md) §4). Once users write stubs, the format is stored in their repositories, as qualnames are.
+
+## 1. A stub file
+
+One file per library, in TOML. TOML because a person writes it: it has comments, and the `toml` crate reports an error with its line
+(JSON has no comments; nothing in the repo reads YAML).
+
+```toml
+format  = 1                  # the version of this format. Required
+package = "effect"           # the npm package. Required. Every row of the file is about it
+
+[[function]]
+module = "effect/Effect"     # the module, written as an import would write it
+name   = "gen"               # the exported name; dots go into a namespace or an interface: "Service.of"
+flow   = ["arg0.return.result -> return.result"]
+
+[[function]]
+module = "effect/Layer"
+name   = "effect"
+flow   = ["arg1.result -> key(arg0)"]
+
+[[type]]
+module = "effect/Context"
+name   = "Key"
+flow   = ["key(this) -> this.result"]
+```
+
+- An unknown key is an error, not ignored: a typo (`flows = …`) is reported with its line.
+- A row with no sentence (`flow = []`) is allowed and means "this function does nothing with values": it switches off a derived row.
+- `[[function]]` describes a call of the function. `[[type]]` describes any value of a library type (an interface or a class), and its
+  only place is `this`.
+
+> **TOML in two lines.** `key = value` sets a field. `[[function]]` starts a new entry of a list named `function`; the fields under it
+> belong to that entry until the next `[[…]]`.
+
+## 2. The words
+
+### 2.1 Places
+
+A place is where a value is, seen from one call of the function.
+
+| Place | Is |
+|---|---|
+| `arg0`, `arg1`, … | the call's arguments |
+| `this` | the receiver: `x` in `x.f()`. In a `[[type]]` row, the value itself |
+| `return` | what the call gives |
+| `outer.arg0`, … | in a row whose name ends in `()`: the arguments of the call before (§2.3) |
+
+### 2.2 Steps
+
+A step goes further into a place. Steps are joined with dots.
+
+| Step | After | Is |
+|---|---|---|
+| `.return` | a function | what it gives when called |
+| `.param0`, `.param1`, … | a function | what it is given when called |
+| `.result` | a program | what it gives when run: what `await` or `yield*` of it evaluates to |
+| `.member(name)` | an object | its member `name` |
+| `key(place)` | — | not a step but a place of its own: the store under the key that is at `place` (§2.5) |
+
+### 2.3 The three sentences
+
+| Field | A sentence | Means |
+|---|---|---|
+| `flow` | `"A -> B"` | the value at `A` is also at `B` |
+| `wraps` | `"A wraps B"` | the function at `A`, when called, calls the function at `B` with the arguments it was given |
+| `keeps` | `"A"` | the function does not write a member of the object at `A` |
+
+Each field is a list, so a function can have several sentences.
+
+**A curried call.** `Effect.fn("x")(f)` is two calls. A row named `fn` is about `Effect.fn("x")`; a row named **`fn()`** is about the
+second call, the call of what `fn` returned, and there `outer.arg0` is `"x"`. The analyzer already spells a library-made function this
+way (`Effect.fn()()` in the graph).
+
+### 2.4 Five real cases, written out
+
+These are sketches: none has been run. S0 writes the real ones.
+
+```toml
+# React (shipped). `useCallback` and `useMemo` need no row: their types say it (§5).
+[[function]]                       # memo(Component): the type does not say that it is the same component
+module = "react"
+name   = "memo"
+flow   = ["arg0 -> return"]
+
+[[function]]                       # forwardRef((props, ref) => …): a component that calls the function, with a ref added
+module = "react"
+name   = "forwardRef"
+wraps  = ["return wraps arg0"]
+```
+
+```toml
+# Effect (shipped). `Effect.fn("x")(f)` needs no row: its type says "same parameters" (§5, class 2).
+[[function]]
+module = "effect/Effect"
+name   = "gen"                     # a program that gives what the generator returns
+flow   = ["arg0.return.result -> return.result"]
+
+[[function]]
+module = "effect/Effect"
+name   = "sync"                    # a program that gives what the function returns
+flow   = ["arg0.return -> return.result"]
+
+[[function]]
+module = "effect/Context"
+name   = "Service.of"              # Analytics.of({ record }) is the object
+flow   = ["arg0 -> return"]
+```
+
+```toml
+# zustand (the hard case, C15). `create<S>()(creator)` is curried, so the row is `create()`.
+[[function]]
+module = "zustand"
+name   = "create()"
+flow   = [
+  "arg0.return -> return.return",                   # useStore() gives the state the creator returned
+  "arg0.return -> return.param0.param0",            # useStore(selector): the selector is given the state
+  "return.param0.return -> return.return",          # … and useStore gives what the selector returns
+  "arg0.return -> return.member(getState).return",  # useStore.getState()
+]
+```
+
+```toml
+# react-query (C16)
+[[function]]
+module = "@tanstack/react-query"
+name   = "useMutation"
+wraps  = ["return.member(mutate) wraps arg0.member(mutationFn)"]
+```
+
+```toml
+# What a library leaves alone (C19). The bundled libraries are the package "typescript:lib".
+[[function]]
+module = "typescript:lib"
+name   = "JSON.stringify"
+keeps  = ["arg0"]
+```
+
+### 2.5 Keys
+
+A **key** is a declaration of the project that a library uses as the name of a stored value: the class `Analytics`, the constant
+`ThemeContext`.
+
+```toml
+[[function]]                       # Layer.effect(Key, program): bind
+module = "effect/Layer"
+name   = "effect"
+flow   = ["arg1.result -> key(arg0)"]
+
+[[function]]                       # Layer.effect(Key)(program): the curried form, the same sentence
+module = "effect/Layer"
+name   = "effect()"
+flow   = ["arg0.result -> key(outer.arg0)"]
+
+[[type]]                           # yield* Key: read
+module = "effect/Context"
+name   = "Key"
+flow   = ["key(this) -> this.result"]
+
+[[function]]                       # const Ctx = createContext(d): the key is what the call returns
+module = "react"
+name   = "createContext"
+flow   = ["arg0 -> key(return)"]
+
+[[function]]                       # useContext(Ctx): read
+module = "react"
+name   = "useContext"
+flow   = ["key(arg0) -> return"]
+```
+
+`key(P)` means something only when the expression at `P` is **a name the checker resolves to one declaration** (a class or a `const`),
+or, for `key(return)`, when the call is the initializer of a `const`. Anywhere else the sentence does nothing at that call, and the
+call is counted (`key_not_a_name`). So a key is always a place in the code that can be pointed at, never a computed value.
+
+What a read gives when the request never passed a bind is a rule of its own: [09](09-s4-keys-and-services.md) §3.
+
+## 3. How a row finds its function
+
+### 3.1 Never by the text of the call
+
+Probed on 2026-12-05 with the built CLI (`cli-w1-4a`) on a scratch project with `effect` 4.2.0: the graph names one library function
+three ways, by how the file imports it.
+
+| The file writes | The graph's external name |
+|---|---|
+| `import * as E from "effect/Effect"` · `E.gen(…)` | `E.gen` |
+| `import { Effect } from "effect"` · `Effect.gen(…)` | `Effect.gen` |
+| `import { gen as make2 } from "effect/Effect"` · `make2(…)` | `gen` |
+
+A row matched against that text would work in one file and miss in the next. (That name is a label for people; this plan does not
+change it.)
+
+### 3.2 By the declaration
+
+The checker knows which declaration a call resolved to, whatever the import looked like. So:
+
+```
+once per program, for each row
+    module "effect/Effect"  ──resolve as an import──▶  the file effect/dist/Effect.d.ts
+    name "gen"              ──the file's export─────▶  the declaration of `gen` (every overload)
+                                                       kept in a set
+
+at a call
+    the checker's resolved signature ──its declaration──▶ climb to the exported declaration it belongs to
+    is that declaration in the set?  ──▶ the row
+```
+
+The layer already matches one library function this way, written by hand: `library_bind` in `sem/flow.rs` recognises
+`Function.prototype.bind` as "the method `bind` of the interface `Function`, declared outside the project". That is a row. It becomes
+the first line of the shipped file for the bundled libraries, and its code goes away (S3).
+
+**Engine items, read and not run:** `Program::get_resolved_modules` and `get_resolved_module_from_module_specifier`
+(`tsrs_compiler/src/program.rs`), `resolve_module_name` (`tsrs_module/src/resolver.rs`), `Checker::get_aliased_symbol`,
+`Checker::get_resolved_signature_exported` and `Signature::declaration` (used today). How a module's exports are listed from the
+checker is not found yet (`tsrs_api` has a handler `get_exports_of_module`). **Spike 2 of S0 answers all of this.**
+
+### 3.3 Three states of a row
+
+| State | Means | Said by `stubs check` |
+|---|---|---|
+| **matched** | the module is in the program and the name is one of its exports | the declaration's file and line |
+| **idle** | the project does not use the module at all | nothing wrong: a shipped file has many idle rows |
+| **broken** | the module is in the program and has no such export | "matches nothing": the library changed, or the row has a typo |
+
+### 3.4 A project with no dependencies installed
+
+The checker has no declaration for a library call there, so no row matches and nothing is derived. That is counted
+(`stub_no_declaration`) and said once. **Nothing falls back to the text**: a text match is a guess (rule 8).
+
+## 4. Which row wins
+
+For one declaration: a **user** row, else a **shipped** row, else a **derived** row. A row replaces the ones below it whole; sentences
+are not merged. Two rows for one declaration at the same level are a problem that is reported, and the first by (file, line) is used,
+so the output never depends on the order files were read (rule 9).
+
+## 5. Derived rows
+
+Read from the declaration the call resolved to, before its type parameters are replaced, with the engine items spike A named
+([`languages/typescript/engine/14-wrapped.md`](../../../languages/typescript/engine/14-wrapped.md)).
+
+| Class | The declaration shows | The row it gives | Example |
+|---|---|---|---|
+| 1 | the first parameter's type **is** a type parameter, and it is the return type | `flow: arg0 -> return` | `useCallback<T>(callback: T, deps): T` |
+| 2 | the parameter and the return type each have one call signature, with the same parameter types, at least one | `wraps: return wraps arg0` | `Effect.fn("x")`'s `(body: (...args: Args) => …): (...args: Args) => …` |
+| R (new) | the first parameter is a function type whose return type **is** a type parameter, and that is the return type | `flow: arg0.return -> return` | `useMemo<T>(factory: () => T, deps): T` |
+| 3 | anything else | none | `Effect.gen`, `memo`, `lazy` |
+
+Classes 1, 2 and 3 are spike A's, measured. **Class R is new and not measured**: S0 counts it.
+
+A derived row is weaker than a written one in one way only: it is true as far as the types are true. A function typed `<T>(x: T): T`
+that returns a copy is described wrongly; a written row with `flow = []` corrects it.
+
+## 6. What the layer does with a row
+
+Four places use rows. Each exists today or is in an accepted plan; none is a new pass over the code.
+
+| Place | Today | With rows | Step |
+|---|---|---|---|
+| a name that holds a wrapped def is **called**: `record("x")` | a library leaf (`Effect.fn()()`), or unresolved | a class 1 or class 2 row for the wrapper: the name **is** the def | [W2](07-w2-links-by-name.md) |
+| the value of a call into a library: `eval(Call)` on an `External` target (TC6 §4) | unknown, counted `external_call_result` | the row's `flow` sentences give the value | [S3](08-s3-values-through-a-library.md) |
+| the trust rule: an object handed to a library is opened (D66) | always opened | not opened when a `keeps` row names that argument | S3 |
+| a read of a key | — | the values bound to the key | [S4](09-s4-keys-and-services.md) |
+
+**A program and its result are one value in the layer.** TC6 already decides this for a promise ("`await e` is `e`'s value"). S3 says
+the same for `yield* e` and for what a generator function gives. So `.result` costs the layer nothing: in a row it tells the reader
+that the value is taken after the program ran, and on a key it is where the read happens.
+
+## 7. When a row is wrong
+
+| What goes wrong | What catches it |
+|---|---|
+| the file cannot be read as TOML, or has an unknown field or word | the parser: a problem with file and line; the rows that could be read are used |
+| the row names a function the library does not have | `broken` (§3.3) |
+| the row says a value flows where it does not | **the tripwire**: a function the layer draws at a site must fit the type the engine gives that site. If not, the site is marked `value_type_mismatch`, counted, and the engine's answer is kept beside it (D61) |
+| the row is right today and the library changes | `broken`, or the tripwire |
+| the row is never used | `stubs check` says which rows no call used |
+
+A wrapped def is compared by the type of its **holder**: for `const record = Effect.fn("x")(function* (e: string) {…})` the check uses
+the type of `record` (a function that returns an Effect), not the type of the generator inside. It is the holder's value that flows.
+`[check]` in W2: where the tripwire reads a def's type today.
+
+What a stub cannot hurt, whatever it says: a def's name, range or parent; a site the engine resolved; another project.
+
+## 8. Where the code lives
+
+```
+languages/typescript/
+├── stubs/                         the shipped files: react.toml, effect.toml, lib.toml (the bundled libraries), …
+└── crates/
+    ├── typescript-analysis/src/
+    │   ├── stubs/                 no engine in here (rule 4): written as if it were core's
+    │   │   ├── model.rs           Stubs, Row, Target, Sentence, Place, Step, Problem
+    │   │   ├── place.rs           "arg0.return -> return" → Sentence
+    │   │   ├── parse.rs           TOML text → rows and problems
+    │   │   └── shipped.rs         include_str! of the shipped files
+    │   └── sem/stubs.rs           a row → the library's declarations; a call → its row; the derived classes
+    └── typescript-cli/src/main.rs reads the user's files; the `stubs` commands
+```
+
+| Rule of `CLAUDE.md` | How it is kept |
+|---|---|
+| 1, no product words | the folder a user's stubs are in is a path given to the CLI or by the driver; the analyzer names no folder |
+| 2, text in, data out | the library crate never opens a file. The CLI reads the user's files and passes `(origin, text)` pairs; the shipped files are in the binary |
+| 3, chosen public API | `lib.rs` exports `Stubs`, `StubProblem` and nothing of the format's inside; both `#[non_exhaustive]` |
+| 4, one engine module | `stubs/` imports no engine; `sem/stubs.rs` does the matching and gives back ids, never a node |
+| 5, `core/` and the rule of two | the format starts in `typescript-analysis`. It moves to `core/` in S5, when Python reads its six rows with it |
+| 8, never fail | parsing gives `(Stubs, Vec<StubProblem>)`: there is always a `Stubs`, possibly empty |
+| 9, same input, same output | rows sorted by (module, name); problems by (file, line); a set of declarations is only asked "is it in", never iterated for output |
+| a summary is a function of its key and the code (`12-context-layer/03-design.md` §8) | the stubs are part of "the code": their digest is in the session's stamp, so a changed stub is a changed input |
+
+> **🦀 `include_str!`.** `include_str!("../../../stubs/react.toml")` is replaced at build time by the file's text, as a `&'static str`.
+> So the shipped stubs travel inside the binary and nothing is read from disk at run time. If the file is missing, the build fails.
+
+> **🦀 Why a pair and not a `Result`.** `Result<Stubs, Error>` would force "all or nothing": one bad row and the user has no stubs.
+> Returning `(Stubs, Vec<StubProblem>)` gives the good rows **and** the list of what was skipped. Rule 8's `Option` is for analysis
+> steps; this is reading the user's input, where the user needs to be told what is wrong and where.
+
+**A new dependency.** `toml` is in `languages/python/Cargo.lock` and `languages/rust/Cargo.lock`, not in TypeScript's or core's. S1 adds
+it to the TypeScript workspace at the version Rust's lockfile has; S5 adds it to `core/`. If you would rather not have it in `core/`,
+the other choice is JSON with `serde_json` (in every lockfile), at the price of no comments. Question Q-ST4.
+
+## 9. The commands
+
+| Command | Does | Step |
+|---|---|---|
+| `typescript-cli stubs check <dir> <file> [--stubs <dir>]…` | reads the stub files; prints every problem; for each row: matched (where), idle or broken; with `--used`, how many calls used it | S1 (the reading), S2 (the matching), S3 (`--used`) |
+| `typescript-cli stubs missing <dir> <file>` | lists the library functions that are given a project function or whose value is called, and have no row and no derived class; most used first | S2 |
+| `typescript-cli calls … [--stubs <dir>]… [--no-shipped-stubs]` | the analysis with the user's stubs; without the shipped ones, for tests and for comparing | S1 |
+
+`stubs missing` is how a user finds out what to write. It is CodeQL's model editor as one command.
+
+## 10. How it is tested
+
+- **A fixture per shipped row** (`CLAUDE.md`: every behaviour has a fixture). The fixture has a small fake package under
+  `node_modules/`, as `sem/tests.rs` `with_node_modules` has today, so no test downloads a library.
+- **A test that the shipped files load with no problem**, and one that every shipped row is `matched` against the fake packages.
+- **Against the real library, by hand at a release**: `stubs check` on the Effect probe and on V-NOC must show no `broken` row. The real
+  packages are not in git.
+- **The format**: one test per kind of problem (bad TOML, unknown field, unknown word, a step after the wrong kind of place, two rows
+  for one function), each with the expected file and line.
+- **No library name in the code**: every name is in a `.toml` file. `check-all.sh --static` can check that `effect`, `react` and
+  `zustand` appear in no `.rs` file outside tests. `[check]` in S1.
+- **Stubs off is today**: with `--no-shipped-stubs` and no user file, every snapshot is unchanged.
+
+Next: [04 step S0](04-s0-measure-and-spikes.md)
