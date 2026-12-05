@@ -1,9 +1,9 @@
 // EXPECT
-//   6 | lib | Tools.d.ts | tap | 0 | 1 | F0 N1 O1 H2 C0 M1 Y2 P1
-//   1 | lib | Tools.d.ts | lazy | 0 | 3 | F0 N0 O0 H0 C1 M0 Y0 P0
-//   1 | lib | Tools.d.ts | lazy | 1 | 3 | F0 N0 O0 H0 C0 M0 Y0 P0
-//   1 | lib | Tools.d.ts | sink | 0 | 3 | F0 N0 O0 H0 C0 M0 Y0 P0
-//   1 | typescript:lib | lib.es5.d.ts | Number.toFixed | 0 | 3 | F0 N0 O0 H0 C0 M0 Y0 P0
+//   6 | lib | Tools.d.ts | tap | 0 | 1 | F0 N1 O1 H2 C0 M1 Y2 P1 | lib Tools.tap,lib ns.tap,lib tap,lib/Tools tap
+//   1 | lib | Tools.d.ts | lazy | 0 | 3 | F0 N0 O0 H0 C1 M0 Y0 P0 | lib Tools.lazy,lib lazy,lib ns.lazy,lib/Tools lazy
+//   1 | lib | Tools.d.ts | lazy | 1 | 3 | F0 N0 O0 H0 C0 M0 Y0 P0 | lib Tools.lazy(),lib lazy(),lib ns.lazy(),lib/Tools lazy()
+//   1 | lib | Tools.d.ts | sink | 0 | 3 | F0 N0 O0 H0 C0 M0 Y0 P0 | lib Tools.sink,lib ns.sink,lib sink,lib/Tools sink
+//   1 | typescript:lib | lib.es5.d.ts | Number.toFixed | 0 | 3 | F0 N0 O0 H0 C0 M0 Y0 P0 | typescript:lib Number.toFixed
 import { tap, lazy, sink } from "lib";
 
 class K {}

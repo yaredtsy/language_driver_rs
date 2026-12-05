@@ -692,6 +692,8 @@ struct Counters {
 #[derive(Default)]
 struct Agg {
     sites: usize,
+    dash_sites: usize,
+    rows: BTreeSet<String>,
     classes: BTreeSet<Class>,
     flags: [usize; 8],
 }
@@ -707,30 +709,201 @@ fn flag_string(counts: &[usize; 8]) -> String {
         .join(" ")
 }
 
+/// Every spelling `module name` of every signature declaration of the exports of the modules the project's files import, and of the bare packages.
+fn build_row_index(
+    ctx: &Ctx,
+    checker: &mut Checker,
+    index: &mut HashMap<P<Node>, BTreeSet<String>>,
+) -> usize {
+    let mut modules: BTreeSet<String> = BTreeSet::new();
+    let mut packages: BTreeSet<String> = BTreeSet::new();
+    for &file in ctx.program.get_source_files() {
+        if !is_project_census_file(ctx.program, file) {
+            continue;
+        }
+        for &spec in file.imports() {
+            let text = spec.text();
+            if text.starts_with('.') || text.starts_with('/') {
+                continue;
+            }
+            let Some(r) = ctx
+                .program
+                .get_resolved_module_from_module_specifier(file, spec)
+            else {
+                continue;
+            };
+            if !r.is_resolved() {
+                continue;
+            }
+            if let Some(pkg) = package_in_node_modules(r.resolved_file_name) {
+                modules.insert(text.to_string());
+                packages.insert(pkg);
+            }
+        }
+    }
+    modules.extend(packages);
+    let mut walked = 0;
+    for module in &modules {
+        let Module::File(file, _) = find_module(
+            ctx.program,
+            ctx.host,
+            ctx.options.clone(),
+            &ctx.containing,
+            module,
+            &ctx.seen,
+        ) else {
+            continue;
+        };
+        let Some(exports) = module_exports(checker, file) else {
+            continue;
+        };
+        walked += 1;
+        let mut exports: Vec<_> = exports.into_iter().collect();
+        exports.sort_by_key(|e| e.name());
+        for e in exports {
+            if e.name() == "export=" {
+                continue;
+            }
+            let mut stack = Vec::new();
+            collect_row_names(
+                checker,
+                e,
+                e.name().to_string(),
+                0,
+                &mut stack,
+                module,
+                index,
+            );
+        }
+    }
+    walked
+}
+
+fn collect_row_names(
+    checker: &mut Checker,
+    sym: P<Symbol>,
+    name: String,
+    depth: usize,
+    stack: &mut Vec<P<Symbol>>,
+    module: &str,
+    index: &mut HashMap<P<Node>, BTreeSet<String>>,
+) {
+    let sym = resolve_alias(checker, sym);
+    let sym = checker.get_merged_symbol_exported(sym);
+    for d in signature_declarations(checker, sym) {
+        index
+            .entry(d)
+            .or_default()
+            .insert(format!("{module} {name}"));
+    }
+    if depth >= 4 || stack.contains(&sym) {
+        return;
+    }
+    stack.push(sym);
+    let mut children: Vec<(String, P<Symbol>)> = Vec::new();
+    for table in [sym.exports(), sym.members()].into_iter().flatten() {
+        table.for_each(|n, c| {
+            if n != "prototype" && n != "export=" && n != "__proto__" {
+                children.push((n.to_string(), c));
+            }
+        });
+    }
+    children.sort_by(|a, b| a.0.cmp(&b.0));
+    for (n, c) in children {
+        collect_row_names(
+            checker,
+            c,
+            format!("{name}.{n}"),
+            depth + 1,
+            stack,
+            module,
+            index,
+        );
+    }
+    stack.pop();
+}
+
 fn census(args: &[String]) {
     let dir = args.first().expect("census <dir> [--out file]");
     let out = args
         .iter()
         .position(|a| a == "--out")
         .and_then(|i| args.get(i + 1));
-    with_program(dir, |root, program, checker, _| {
+    let check_rows = args.iter().any(|a| a == "--check-rows");
+    with_program(dir, |root, program, checker, host| {
         let t = Instant::now();
+        let ctx = make_ctx(root, program, host);
         let mut lines = String::new();
         let mut agg: BTreeMap<Key, Agg> = BTreeMap::new();
         let mut counters = Counters::default();
         let mut class_sites: BTreeMap<Class, usize> = BTreeMap::new();
         let (mut fn_sites, mut cm_sites, mut external_sites) = (0usize, 0usize, 0usize);
         let mut no_decl_list: BTreeMap<String, usize> = BTreeMap::new();
+        let mut all: Vec<Seen> = Vec::new();
         scan_sites(
             root,
             program,
             checker,
-            |_, seen| match seen {
+            |_, seen| all.push(seen),
+            &mut counters,
+        );
+
+        let t_rows = Instant::now();
+        let mut index: HashMap<P<Node>, BTreeSet<String>> = HashMap::new();
+        let modules_walked = build_row_index(&ctx, checker, &mut index);
+        let index_time = t_rows.elapsed();
+        // the bundled libraries: the global path, as `resolve` finds it
+        let mut bundled_cache: HashMap<String, HashSet<P<Node>>> = HashMap::new();
+        let mut spellings_of = |checker: &mut Checker, s: &Site| -> BTreeSet<String> {
+            let Some(base) = s.base_decl else {
+                return BTreeSet::new();
+            };
+            if s.package == BUNDLED {
+                let mut candidates = vec![s.name.clone()];
+                if let Some(stripped) = s.name.strip_suffix("Constructor") {
+                    candidates.push(stripped.to_string());
+                }
+                let mut out = BTreeSet::new();
+                for c in candidates {
+                    let sigs = bundled_cache.entry(c.clone()).or_insert_with(|| {
+                        match match_pair(&ctx, checker, BUNDLED, &c) {
+                            Pair::Found { sigs, .. } => sigs.into_iter().collect(),
+                            _ => HashSet::new(),
+                        }
+                    });
+                    if sigs.contains(&base) {
+                        out.insert(format!(
+                            "{BUNDLED} {c}{}",
+                            "()".repeat(s.syn_depth as usize)
+                        ));
+                    }
+                }
+                return out;
+            }
+            index
+                .get(&base)
+                .map(|names| {
+                    names
+                        .iter()
+                        .map(|n| format!("{n}{}", "()".repeat(s.syn_depth as usize)))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let mut site_rows: Vec<(P<Node>, u32, BTreeSet<String>)> = Vec::new();
+        for seen in &all {
+            match seen {
                 Seen::NoDeclaration { site, callee } => {
                     let _ = writeln!(lines, "no-declaration\t{site}\t{callee}");
-                    *no_decl_list.entry(callee).or_default() += 1;
+                    *no_decl_list.entry(callee.clone()).or_default() += 1;
                 }
                 Seen::Outside(s) => {
+                    let rows = spellings_of(checker, s);
+                    let row_text = if rows.is_empty() {
+                        "-".to_string()
+                    } else {
+                        rows.iter().cloned().collect::<Vec<_>>().join(",")
+                    };
                     let flag_text: String = FLAGS
                         .iter()
                         .zip(s.flags)
@@ -739,7 +912,7 @@ fn census(args: &[String]) {
                         .collect();
                     let _ = writeln!(
                         lines,
-                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                         s.site,
                         s.callee,
                         s.package,
@@ -747,7 +920,8 @@ fn census(args: &[String]) {
                         s.name,
                         s.depth,
                         s.class.label(),
-                        flag_text
+                        flag_text,
+                        row_text
                     );
                     external_sites += 1;
                     *class_sites.entry(s.class).or_default() += 1;
@@ -757,55 +931,76 @@ fn census(args: &[String]) {
                     if s.flags[4] || s.flags[5] {
                         cm_sites += 1;
                     }
-                    let a = agg.entry((s.package, s.file, s.name, s.depth)).or_default();
+                    let a = agg
+                        .entry((s.package.clone(), s.file.clone(), s.name.clone(), s.depth))
+                        .or_default();
                     a.sites += 1;
                     a.classes.insert(s.class);
+                    if rows.is_empty() {
+                        a.dash_sites += 1;
+                    }
+                    if let Some(b) = s.base_decl {
+                        site_rows.push((b, s.syn_depth, rows.clone()));
+                    }
+                    a.rows.extend(rows);
                     for (i, on) in s.flags.iter().enumerate() {
                         if *on {
                             a.flags[i] += 1;
                         }
                     }
                 }
-            },
-            &mut counters,
-        );
+            }
+        }
         let mut summary = String::new();
         let mut rows: Vec<(&Key, &Agg)> = agg.iter().collect();
         rows.sort_by(|a, b| b.1.sites.cmp(&a.1.sites).then_with(|| a.0.cmp(b.0)));
-        let _ = writeln!(
-            summary,
-            "== summary: sites | package | file | name | depth | class | flags"
-        );
-        for (k, a) in &rows {
+        let line_of_agg = |k: &Key, a: &Agg| {
             let classes = a
                 .classes
                 .iter()
                 .map(|c| c.label())
                 .collect::<Vec<_>>()
                 .join("/");
-            let _ = writeln!(
-                summary,
-                "{} | {} | {} | {} | {} | {} | {}",
+            let row = if a.rows.is_empty() {
+                "-".to_string()
+            } else {
+                a.rows.iter().cloned().collect::<Vec<_>>().join(",")
+            };
+            format!(
+                "{} | {} | {} | {} | {} | {} | {} | {}",
                 a.sites,
                 k.0,
                 k.1,
                 k.2,
                 k.3,
                 classes,
-                flag_string(&a.flags)
-            );
+                flag_string(&a.flags),
+                row
+            )
+        };
+        let _ = writeln!(
+            summary,
+            "== summary: sites | package | file | name | depth | class | flags | row"
+        );
+        for (k, a) in &rows {
+            let _ = writeln!(summary, "{}", line_of_agg(k, a));
         }
-        let mut per_package: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+        let mut per_package: BTreeMap<&str, (usize, usize, usize, usize)> = BTreeMap::new();
         for (k, a) in &rows {
             let e = per_package.entry(k.0.as_str()).or_default();
             e.0 += a.sites;
             e.1 += 1;
+            e.2 += a.dash_sites;
+            e.3 += usize::from(a.rows.is_empty());
         }
         let mut pk: Vec<_> = per_package.into_iter().collect();
         pk.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(b.0)));
-        let _ = writeln!(summary, "\n== per package: package | sites | declarations");
-        for (p, (s, d)) in pk {
-            let _ = writeln!(summary, "{p} | {s} | {d}");
+        let _ = writeln!(
+            summary,
+            "\n== per package: package | sites | declarations | sites with `-` | declarations with `-`"
+        );
+        for (p, (s, d, ds, dd)) in pk {
+            let _ = writeln!(summary, "{p} | {s} | {d} | {ds} | {dd}");
         }
         let _ = writeln!(summary, "\n== totals");
         let _ = writeln!(summary, "sites in project files: {}", counters.sites);
@@ -839,16 +1034,71 @@ fn census(args: &[String]) {
             "no-declaration: {} (of which unnamed declaration: {}); declaration in the project: {}",
             counters.no_declaration, counters.unnamed, counters.project
         );
+        let dash_sites: usize = rows.iter().map(|(_, a)| a.dash_sites).sum();
+        let dash_decls = rows.iter().filter(|(_, a)| a.rows.is_empty()).count();
+        let _ = writeln!(
+            summary,
+            "row `-`: {dash_sites} sites, {dash_decls} summary lines (declarations)"
+        );
+        let _ = writeln!(summary, "\n== top 10 summary lines with row `-`");
+        for (k, a) in rows.iter().filter(|(_, a)| a.rows.is_empty()).take(10) {
+            let _ = writeln!(summary, "{}", line_of_agg(k, a));
+        }
         let mut nd: Vec<_> = no_decl_list.into_iter().collect();
         nd.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         let _ = writeln!(summary, "\n== no-declaration by callee text (top 20)");
         for (c, n) in nd.iter().take(20) {
             let _ = writeln!(summary, "{n} | {c}");
         }
+        if check_rows {
+            let mut cache: HashMap<String, Option<(HashSet<P<Node>>, u32)>> = HashMap::new();
+            let (mut checked, mut failed) = (0usize, 0usize);
+            let mut examples: Vec<String> = Vec::new();
+            for (base, depth, spellings) in &site_rows {
+                if spellings.is_empty() {
+                    continue;
+                }
+                checked += 1;
+                let mut bad = None;
+                for sp in spellings {
+                    let entry = cache.entry(sp.clone()).or_insert_with(|| {
+                        let (module, name) = sp.split_once(' ')?;
+                        match match_pair(&ctx, checker, module, name) {
+                            Pair::Found { sigs, depth, .. } => {
+                                Some((sigs.into_iter().collect(), depth))
+                            }
+                            _ => None,
+                        }
+                    });
+                    let ok = entry
+                        .as_ref()
+                        .is_some_and(|(sigs, d)| sigs.contains(base) && d == depth);
+                    if !ok {
+                        bad = Some(sp.clone());
+                        break;
+                    }
+                }
+                if let Some(sp) = bad {
+                    failed += 1;
+                    if examples.len() < 10 {
+                        examples.push(sp);
+                    }
+                }
+            }
+            let _ = writeln!(
+                summary,
+                "\n== check-rows: {checked} sites with a spelling; not matched by a spelling printed for them: {failed}"
+            );
+            for e in examples {
+                let _ = writeln!(summary, "   e.g. {e}");
+            }
+        }
         let _ = writeln!(
             summary,
-            "\ncensus time: {:?}; signature + climb alone {:?} ({:?} a site)",
+            "\ncensus time: {:?} (row index {:?}, {modules_walked} modules walked, {} declarations indexed); signature + climb alone {:?} ({:?} a site)",
             t.elapsed(),
+            index_time,
+            index.len(),
             counters.lookup,
             counters.lookup / counters.sites.max(1) as u32
         );
@@ -963,30 +1213,139 @@ fn kind_line(d: P<Node>) -> String {
     )
 }
 
+/// What a pair of a list needs besides the program: the specifiers the program's files wrote, and a file to resolve from.
+struct Ctx<'a> {
+    program: &'a Program,
+    host: &'a ConfigHost,
+    options: P<CompilerOptions>,
+    containing: String,
+    seen: HashMap<String, String>,
+}
+
+fn make_ctx<'a>(root: &str, program: &'a Program, host: &'a ConfigHost) -> Ctx<'a> {
+    let mut seen: HashMap<String, String> = HashMap::new();
+    for cache in program.get_resolved_modules().values() {
+        for (key, r) in cache.iter() {
+            if r.is_resolved() {
+                seen.entry(key.name.to_string())
+                    .or_insert_with(|| r.resolved_file_name.to_string());
+            }
+        }
+    }
+    let containing = program
+        .get_source_files()
+        .iter()
+        .map(|f| f.file_name().to_string())
+        .find(|n| {
+            !n.contains("/node_modules/") && !n.starts_with("bundled:") && !n.ends_with(".d.ts")
+        })
+        .unwrap_or_else(|| format!("{root}/index.ts"));
+    Ctx {
+        program,
+        host,
+        options: program.options(),
+        containing,
+        seen,
+    }
+}
+
+enum Pair {
+    Idle(String),
+    Broken,
+    Found {
+        how: String,
+        decls: Vec<P<Node>>,
+        sigs: Vec<P<Node>>,
+        depth: u32,
+    },
+}
+
+/// The exports of a module file, `export = X` looked through.
+fn module_exports(checker: &mut Checker, file: P<tsrs_ast::SourceFile>) -> Option<Vec<P<Symbol>>> {
+    let module_symbol = file.symbol()?;
+    let mut exports = checker.get_exports_of_module_exported(module_symbol);
+    if let Some(eq) = exports.iter().find(|s| s.name() == "export=").copied() {
+        let target = resolve_alias(checker, eq);
+        exports = checker.get_exports_of_module_exported(target);
+    }
+    Some(exports)
+}
+
+fn sorted_by_place(mut nodes: Vec<P<Node>>) -> Vec<P<Node>> {
+    nodes.sort_by_key(|d| (file_of(*d).file_name().to_string(), d.pos().source_offset()));
+    nodes.dedup();
+    nodes
+}
+
+/// One pair `module name` (the name may end in `()` per call after the first): the state of the row and the declarations it names.
+fn match_pair(ctx: &Ctx, checker: &mut Checker, module: &str, name: &str) -> Pair {
+    let mut base = name.trim();
+    let mut depth = 0u32;
+    while let Some(b) = base.strip_suffix("()") {
+        base = b;
+        depth += 1;
+    }
+    let path: Vec<&str> = base.split('.').collect();
+    let (how, symbols) = match find_module(
+        ctx.program,
+        ctx.host,
+        ctx.options.clone(),
+        &ctx.containing,
+        module,
+        &ctx.seen,
+    ) {
+        Module::Idle(why) => return Pair::Idle(why),
+        Module::Bundled => {
+            let Some(global) = checker.get_global_symbol_exported(path[0], SymbolFlags::All, None)
+            else {
+                return Pair::Broken;
+            };
+            (
+                "the bundled libraries".to_string(),
+                walk(checker, vec![global], &path),
+            )
+        }
+        Module::File(file, how) => {
+            let Some(exports) = module_exports(checker, file) else {
+                return Pair::Idle("the file is not a module".into());
+            };
+            (how, walk(checker, exports, &path))
+        }
+    };
+    let decls = sorted_by_place(
+        symbols
+            .iter()
+            .flat_map(|s| s.declarations().iter().copied())
+            .collect(),
+    );
+    if decls.is_empty() {
+        return Pair::Broken;
+    }
+    let sigs = sorted_by_place(
+        symbols
+            .iter()
+            .flat_map(|sym| signature_declarations(checker, *sym))
+            .collect(),
+    );
+    Pair::Found {
+        how,
+        decls,
+        sigs,
+        depth,
+    }
+}
+
 fn resolve(args: &[String]) {
     let dir = args.first().expect("resolve <dir> <list>");
     let list = std::fs::read_to_string(args.get(1).expect("list")).expect("list file");
     with_program(dir, |root, program, checker, host| {
-        let options = program.options();
+        let ctx = make_ctx(root, program, host);
+        let (options, containing, seen) = (
+            ctx.options.clone(),
+            ctx.containing.clone(),
+            ctx.seen.clone(),
+        );
         let args = args.to_vec();
-        // every specifier written in a file of the program, to its file
-        let mut seen: HashMap<String, String> = HashMap::new();
-        for cache in program.get_resolved_modules().values() {
-            for (key, r) in cache.iter() {
-                if r.is_resolved() {
-                    seen.entry(key.name.to_string())
-                        .or_insert_with(|| r.resolved_file_name.to_string());
-                }
-            }
-        }
-        let containing = program
-            .get_source_files()
-            .iter()
-            .map(|f| f.file_name().to_string())
-            .find(|n| {
-                !n.contains("/node_modules/") && !n.starts_with("bundled:") && !n.ends_with(".d.ts")
-            })
-            .unwrap_or_else(|| format!("{root}/index.ts"));
         // the sites outside the project: (terminal, depth) -> count
         let mut counters = Counters::default();
         let mut by_decl: HashMap<(P<Node>, u32), usize> = HashMap::new();
@@ -1027,68 +1386,26 @@ fn resolve(args: &[String]) {
             }
             pairs += 1;
             let (module, name) = line.split_once(' ').expect("module name");
-            let mut base = name.trim();
-            let mut depth = 0u32;
-            while let Some(b) = base.strip_suffix("()") {
-                base = b;
-                depth += 1;
-            }
             println!("== {module} {name}");
-            let path: Vec<&str> = base.split('.').collect();
-            let symbols: Vec<P<Symbol>> =
-                match find_module(program, host, options.clone(), &containing, module, &seen) {
-                    Module::Idle(why) => {
-                        println!("   idle ({why})");
-                        continue;
-                    }
-                    Module::Bundled => {
-                        println!("   module: the bundled libraries");
-                        let Some(global) =
-                            checker.get_global_symbol_exported(path[0], SymbolFlags::All, None)
-                        else {
-                            println!("   broken (no global `{}`)", path[0]);
-                            continue;
-                        };
-                        walk(checker, vec![global], &path)
-                    }
-                    Module::File(file, how) => {
-                        println!("   module: {how}");
-                        let Some(module_symbol) = file.symbol() else {
-                            println!("   idle (the file is not a module)");
-                            continue;
-                        };
-                        let mut exports = checker.get_exports_of_module_exported(module_symbol);
-                        // `export = X`: the exports are the ones of X
-                        if let Some(eq) = exports.iter().find(|s| s.name() == "export=").copied() {
-                            let target = resolve_alias(checker, eq);
-                            exports = checker.get_exports_of_module_exported(target);
-                            let t_members = target.members();
-                            if let Some(table) = t_members {
-                                let _ = table;
-                            }
-                        }
-                        walk(checker, exports, &path)
-                    }
-                };
-            let mut decls: Vec<P<Node>> = symbols
-                .iter()
-                .flat_map(|s| s.declarations().iter().copied())
-                .collect();
-            decls.sort_by_key(|d| (file_of(*d).file_name().to_string(), d.pos().source_offset()));
-            decls.dedup();
-            if decls.is_empty() {
-                println!("   broken (the module is there and `{base}` is not)");
-                continue;
-            }
+            let (how, decls, sig_sorted, depth) = match match_pair(&ctx, checker, module, name) {
+                Pair::Idle(why) => {
+                    println!("   idle ({why})");
+                    continue;
+                }
+                Pair::Broken => {
+                    println!("   broken (the module is there and `{name}` is not)");
+                    continue;
+                }
+                Pair::Found {
+                    how,
+                    decls,
+                    sigs,
+                    depth,
+                } => (how, decls, sigs, depth),
+            };
+            println!("   module: {how}");
             let mut sites = 0usize;
             let mut sig_sites = 0usize;
-            let sig_decls: HashSet<P<Node>> = symbols
-                .iter()
-                .flat_map(|sym| signature_declarations(checker, *sym))
-                .collect();
-            let mut sig_sorted: Vec<_> = sig_decls.iter().copied().collect();
-            sig_sorted
-                .sort_by_key(|d| (file_of(*d).file_name().to_string(), d.pos().source_offset()));
             for d in &sig_sorted {
                 if let Some(n) = by_syn.get(&(*d, depth)) {
                     sig_sites += n;
@@ -1098,7 +1415,6 @@ fn resolve(args: &[String]) {
             for d in &decls {
                 println!("   declaration: {}", kind_line(*d));
                 let t = Instant::now();
-                // a declaration is matched at the depth the name says; a variable of function type is its own terminal
                 if let Some(n) = by_decl.get(&(*d, depth)) {
                     sites += n;
                     matched.insert((*d, depth));
