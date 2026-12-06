@@ -44,8 +44,8 @@ functions are not defs today, and are exactly what these libraries are given:
 | `create<S>()((set) => ({ load: () => … }))`, and a slice `(set) => ({ clearFocus: (id) => … })` | **no**: D21 (2) names these stores and keeps them out | every store of V-NOC (9, the supervisor's count) |
 | `useMutation({ mutationFn: (x) => api.save(x) })` | **no**: an arrow in an argument literal. Its calls are drawn under the function that writes it | not counted |
 
-So a site count below is the most a condition can give. How many sites end at a def is a measure S0 still owes for C11 and C12
-([04](04-s0-measure-and-spikes.md) §6.1), and whether such functions become defs is question **Q-ST5**
+So a site count below is the most a condition can give. For C11 the count of sites that end at a def is in
+[09](09-s4-keys-and-services.md) §2a (34% on T3's server, a floor), and whether such functions become defs is question **Q-ST5**
 ([11](11-steps-and-decisions.md) §3). It is a question about names, so it is not answered in this plan.
 
 **Sizes.** Unless a row says otherwise, a size is a **text count made on 2026-12-05**: a pattern such as `Effect.fn(` matched in every
@@ -91,7 +91,7 @@ This is the service of Q-WF6, and React's context is the same shape.
 | | Condition | Example | Seen, size | Answer |
 |---|---|---|---|---|
 | **C10** | bind: a value is stored under a key | `Layer.effect(Key, program)`, `Layer.succeed(Key, obj)`, `Layer.sync(Key, () => obj)`, the curried `Layer.effect(Key)(program)`; React `createContext(default)` and `<Ctx.Provider value={v}>` | T3 server `Layer.effect` 269. V-NOC `createContext`: not counted | **R+** (`key(…)`), S4 |
-| **C11** | read: the value under a key is taken out | `const a = yield* Key`, `useContext(Ctx)` | T3 server: about 6,400 member calls on a variable that came from `yield*` of a tag, library services included (W0). T3 web `useContext` 38, V-NOC 4 | **R+**, S4. How many of these calls end at a def is **not measured** (§1): a member written in place in the bound object is not one |
+| **C11** | read: the value under a key is taken out | `const a = yield* Key`, `useContext(Ctx)` | T3 server: about 6,400 member calls on a variable that came from `yield*` of a tag, library services included (W0). T3 web `useContext` 38, V-NOC 4 | **R+**, S4. Measured 2026-12-06 on T3's server: of 3,707 such calls on a project key, 1,277 end at a def, 989 at a member written in place (Q-ST5), 894 pass through a value not yet followed ([09](09-s4-keys-and-services.md) §2a) |
 | **C12** | the shape's own constructor returns its argument | `Analytics.of({ record, flush })` | one per service implementation | **R** (`flow`); its type is `(self: Shape) => Shape`, which is not a type parameter, so it is not derived |
 | **C13** | which binding a read gets when the request starts below the provider | a request that starts at `onTurn` never passes `Effect.provide(layer)` | of the 239 tags declared on T3's server: 229 have a binding **in the tag's own file**, 8 only in another file, 2 nowhere; 192 also have one in a test file. `packages`: 66 of 92 in the tag's file. `infra`: 43 of 53 | a rule, not a row: question **Q-ST1** ([09](09-s4-keys-and-services.md) §3) |
 | **C14** | bind in one context only | `Effect.provideService(program, Key, obj)`, `program.pipe(Effect.provide(testLayer))` | T3 server `Effect.provideService` 465, `Layer.provide` 455 | **N** in this plan: it is the exact provider of a context (V4 of [`13-wrapped-functions/05`](../13-wrapped-functions/05-the-options.md) §5), later if ever |

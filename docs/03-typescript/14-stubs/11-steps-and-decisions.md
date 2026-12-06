@@ -55,7 +55,7 @@ user-written; data in TOML; a bad row is skipped and reported; the format is fix
 | **Q-ST2** | Is the format of [03](03-the-design.md) §1–§2 the one to fix, with the words S0's spike 3 adds or drops? | asked again with spike 3's list in hand; do not answer before | S1 |
 | **Q-ST3** | The order: S1, S2 and W2 **before** TC6 (your order of 2026-12-04 was W1's tag, then TC6)? | yes for S0 now and W2 before TC6: W2 needs no TC6 and gives the film two of its three missing steps. S1 and S2 are small | the order only |
 | **Q-ST4** | May `core/` depend on the `toml` crate at S5, or does the parser stay a small crate beside it? | `core/`; it is one well-known crate, already in two lockfiles | S5 step 3 |
-| **Q-ST5** (new, 2026-12-06) | A function held by a property of an object literal that **no `const` holds** is not a def today (D21 (2), kept by D76; `qualnames.md` calls it "a later decision"): `return Svc.of({ run: Effect.fn("x")(function* () {…}) })`, `create()((set) => ({ load: () => … }))`. May it become one? | not answered here: it is a question about names (rule 10), and belongs to the wrapped-functions plan. First the count of [04](04-s0-measure-and-spikes.md) §6.1. If that count is large, this is a step of its own **before** S4, with its own design | C15 wholly; the part of S4 that ends at such a member |
+| **Q-ST5** (new, 2026-12-06) | A function held by a property of an object literal that **no `const` holds** is not a def today (D21 (2), kept by D76; `qualnames.md` calls it "a later decision"): `return Svc.of({ run: Effect.fn("x")(function* () {…}) })`, `create()((set) => ({ load: () => … }))`. May it become one? | **worth a design of its own**, in the wrapped-functions plan, not here. The count is in ([09](09-s4-keys-and-services.md) §2a): 989 of T3's 3,707 key-read calls end at such a member, and every store action of V-NOC is one. Two facts for that design: a **method** in the same place (`return { run() {…} }`) is already a def, named under the function it is written in (D21 (3)), so the name rule exists; and a def handed over inside a literal already gets its `[Passed]` edge (D22 step 4, which closed Q-TS2). Not known: which literals (every one, or only one a def gives back), and how many new defs V-NOC's React code would get that nobody calls by name. Both are counts that design starts with. `typescript-v0.5.0` is not tagged: if these defs open a scope as D79's do, that release is the cheap one to rename in | C15 wholly; 27% of S4 on T3 |
 
 Not asked here, and still open in its own plan: W4 (an edge for `yield* program`).
 
@@ -70,8 +70,8 @@ Not asked here, and still open in its own plan: W4 (an edge for `yield* program`
 - **How `stubs missing` spells the declaring module** when the project never imported it by name ([03](03-the-design.md) §3.3a).
 - **Class R** (returns what its argument returns, by type) is new and not counted.
 - **What `yield* Key` is to the checker**, and whether a `[[type]]` row can be matched. Spike 4 B.
-- **How many reads of a key end at a def** ([09](09-s4-keys-and-services.md) §2a). One T3 file was run and its member is not one;
-  the 544 and 2,118 are text counts.
+- **How many reads of a key end at a def once TC6 and S3 follow a bind's value**: 894 of T3's 3,707 calls pass through a value
+  that sitting 2c did not follow ([09](09-s4-keys-and-services.md) §2a). The 34% that end at a def today is a floor.
 - **The words on the hard cases**: zustand (C15), `useMutation` (C16). C15 was tried by hand on 2026-12-06 and gives no edge
   ([02](02-the-conditions.md) §1). They are written, and the layer cannot yet read `return.return`
   or `return.param0` ([08](08-s3-values-through-a-library.md) §3 design 2).

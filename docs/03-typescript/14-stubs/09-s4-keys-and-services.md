@@ -66,9 +66,24 @@ is "an anonymous function of `make`". A call of a known anonymous function is `U
 row `callback-two-arrows`; read there, not run for a key): a truer reason than `function_typed_value`, and no edge. By text, T3's server has 544 lines of the form `name: Effect.fn…(` and 2,118 of the form
 `const name = Effect.fn…(`, outside tests.
 
-So the 3,708 key-read calls of S0's ground are the most this step can give on T3, not what it gives. The measure is
-[04](04-s0-measure-and-spikes.md) §6.1; the question whether such members become defs is Q-ST5
-([11](11-steps-and-decisions.md) §3). **Q-ST1 is asked with that count beside it.**
+So the key-read calls of S0's ground are the most this step can give on T3, not what it gives. **Measured on 2026-12-06** (S0 sitting
+2c, `d76514c`, T3's server with Node's types linked; the supervisor's table): of 3,707 key-read calls, the member each ends at in the
+binds of the key's own file.
+
+| The call ends at | Sites | | What it waits for |
+|---|---|---|---|
+| a def (by name 1,255; a member of a `const` literal 22) | **1,277** | 34% | nothing: this step draws it |
+| a function written in place (wrapped 709, arrow 280) | **989** | 27% | Q-ST5 |
+| a bind whose value was not followed, or own-file binds that disagree | 894 | 24% | TC6 (the value of a project call), S3 (the value of a program); how many then end at a def is not known |
+| nothing to draw (data, no such member, an interface's signature, a library's declaration) | 467 | 13% | |
+| no bind in the key's own file | 80 | 2% | Q-ST1's other choices |
+
+What the table says:
+
+- **The step is worth building**: at least 1,277 edges on T3's server, each one the step `caller → service member` that is open today.
+- **Rule (a) of Q-ST1 fits the code**: 98% of the calls have a bind in the key's own file.
+- **TC6 and S3 are needed first**, as planned: a quarter of the calls pass through a value those two steps compute.
+- **Q-ST5 is a quarter of the ground**, on top of every zustand store of V-NOC. It has its own row in [11](11-steps-and-decisions.md) §3.
 
 ## 3. What a read gives: Q-ST1
 
