@@ -50,6 +50,12 @@ A **declaration of the project** that a library uses as the name of a stored val
 
 `P` must be a name the checker resolves to one declaration. The key **is** that declaration: (file, position). No value is compared.
 
+**Measured in S0** ([`engine/15-stubs.md`](../../../languages/typescript/engine/15-stubs.md), spike 4): a declaration is a key because a
+**bind row names it** at some call, not because of its shape. The shape rule "a class extending a library call" also takes
+`Schema.TaggedError` classes (960 on T3's server). A bind writes the key as a property access too (`Layer.mock(Ns.Key)(…)`, most test
+binds), so `P` is a name or a property access that resolves to one declaration. A read by `yield*` is told from `yield*` of a program by
+the operand's base chain (`Key` of `effect/Context`), not by `[Symbol.iterator]`, which is `Effect`'s for both.
+
 ## 2a. Before anything else: does the member have a name?
 
 Added 2026-12-06. This step draws `onTurn → record` only when `record`, the member of the bound object, is a **def**. On the Effect

@@ -51,6 +51,13 @@ The bundled libraries (`module = "typescript:lib"`) have no module: step 1 is "t
 kept beside the program (`01-what-tsrs-gives.md` §5: no tsrs type outlives its region). `[check]` with spike 2 that a declaration's
 position is stable for the life of a loaded program.
 
+**Sized in S0** ([`engine/15-stubs.md`](../../../languages/typescript/engine/15-stubs.md), spike 2): the `[check]` of how `stubs missing`
+spells a declaring file nobody imported by name (`03` §3.3a). On V-NOC 668 library sites (126 names) have no known specifier that
+resolves to the declaring file, against 2,383 that do: `@tanstack/react-query` declares in `build/modern/*.d.ts`, zod in
+`v4/classic/schemas.d.cts`, zustand in `esm/vanilla.d.mts`, all imported as the package. On T3's server 11,016 (75 names), almost all
+`Pipeable.pipe`, an inherited member from a module the project never imports. The spike did not build the fallback (the public module
+that re-exports the file); S2 must, and its test is these names.
+
 ## 3. A call → its row
 
 Changed on 2026-12-05 after spike 2 ([03](03-the-design.md) §3.2 has the measurement): **by the name that is called, not by the

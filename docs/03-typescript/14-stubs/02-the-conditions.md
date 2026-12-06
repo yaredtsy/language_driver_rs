@@ -136,4 +136,48 @@ stubs cover":
 and one line under it: **of the project's open sites, how many fall under D, R, R+, W, L, N, and how many under no condition**.
 "None of these" is the important row: every site in it is read by a person, and becomes a new condition or a reason.
 
+### 9.1 Filled by S0 (2026-12-06)
+
+Measured with the checker, not text: the spike's `ground` matched site by site with the analyzer's own edges (`sweep-w1`, layer off),
+non-test files under the analysis root. The whole method, and every number below, is in
+[`languages/typescript/engine/15-stubs.md`](../../../languages/typescript/engine/15-stubs.md). **The analyzer's open sites** (unresolved
+`function_typed_value`): T3's server 6,246, V-NOC 473; library-made leaves (D56): 5,245 and 619. "Ends at a def" is the plan author's
+rule of §1: only a site whose value ends at a def can become an edge. The sizes in §2–§8 above stay text sizes; these replace them
+where they differ.
+
+**T3's server** (with `@types/node`; 17,736 spike-open sites under `apps/server`; 5,431 more in workspace packages the analyzer does not sweep):
+
+| Spike origin | Sites | Analyzer today | Condition | Ends at a def | Difference, and why |
+|---|---|---|---|---|---|
+| wrapped | 4,418 | 4,266 library-made `Effect.fn()()`, 152 external | C2 (D) | 4,266 (the holders are W1 defs) | 152: holders in packages outside the root |
+| key-read | 3,140 (3,707 with the packages) | 2,884 open, 256 external | C11 (R+, S4) | 1,277 of 3,707 | 989 written in place (Q-ST5), 549 not followed (TC6, S3), 345 mixed, 407 other |
+| lib-result | 1,174 | 968 library-made, 76 open, 62 any | C5, C6, C8 (R+, S3) | 0 on the 5 tried of each row | C8 needs the chain word (C9); values are data |
+| project-result | 548 | 206 open, 167 any, 144 external | L (TC6) | not measured | |
+| parameter | 1,451 | 864 open, 396 any, 151 external | not a stubs case: a parameter nobody passed stays open (D60) | — | |
+| this | 16 | 9 open, 7 any | L (TC5) | — | |
+| import | 1,651 | 237 resolved, 1,272 external (project code outside the root), 140 open | 1,790 `new` of a class with a library base (resolved); 294 imported holders (C2, W2) | — | |
+| other | 5,338 | 1,776 resolved, 1,792 open, 1,569 any | resolved constructs 2,035; `sql` of a library service 1,403 (N, D16); the rest by §9.2 | — | |
+| **total** | **17,736** | **2,013 resolved, 5,239 library-made, 2,180 external, 5,971 open, 2,202 any, 131 other** | | | |
+| the checkout's gap (outside the percentages) | 1,460 | unresolved module aliases: `@effect/vitest` 1,140, `effect-acp/errors` 81, `@opencode/client/effect` 65, `unified` 40, … | C24 for this checkout only | — | |
+
+**V-NOC** (1,230 spike-open sites, all under the root):
+
+| Spike origin | Sites | Analyzer today | Condition | Ends at a def | Difference, and why |
+|---|---|---|---|---|---|
+| wrapped | 128 | 93 open, 29 library-made, 6 any | C1 (D) 93; C3 (R) 29 | 93; memo/forwardRef 5 of 5 tried | |
+| lib-result | 639 | 586 library-made, 53 open | C15 zustand (323 in all), C21 `useState` setters 246 (D56: a library leaf, nothing for a stub to add) | 0 (C15: store actions are not defs, Q-ST5) | |
+| project-result | 40 | 35 open, 4 library-made, 1 any | L (TC6) | not measured | |
+| parameter | 312 | 201 open, 107 external (library-typed parameters), 3 any, 1 none | not a stubs case (D60) | — | |
+| this | 7 | 7 open | L (TC5) | — | |
+| import | 48 | 43 resolved, 5 open | — | — | |
+| other | 56 | 23 open, 21 no edge (`import(…)`, C23), 6 resolved, 6 any | C23 21 | — | |
+| key-read | 0 | | | | |
+| **total** | **1,230** | **49 resolved, 619 library-made, 107 external, 417 open, 16 any, 22 none** | | | |
+
+### 9.2 What no condition names
+
+Twenty sites of T3's residual `other` (every 87th of 1,741), read: 9 are the layer's own work (an alias, a member read, a conditional
+of project functions), 5 a bundled-library method on a value of union type, 2 the value of a project program (TC6, S3), 2 the
+checkout's gap, 1 a call result the spike did not class, 1 an already resolved construct. No new condition.
+
 Next: [03 the design](03-the-design.md)

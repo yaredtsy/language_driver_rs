@@ -81,7 +81,7 @@ checker's resolved signature and its declaration. If the declaration is outside 
 | name | the **exported** declaration the signature belongs to, with the namespaces and interfaces around it: `gen`, `Service.of`, `React.useCallback`. Climb from the signature's node through type literals, call signatures and function types to the variable, function, method or property that is exported |
 | depth | 0 for a call of the export itself; 1 for a call of what it returned (`fn("x")(f)`); and so on |
 | class | 1, 2, R or 3 by [03](03-the-design.md) §5 |
-| flags | any of: **F** an argument is a function written in place · **N** an argument is a name of a project function, class or wrapped def · **O** an argument is an object literal · **H** the call is the initializer of a `const` or a property · **C** its value is called · **M** a member of its value is read · **Y** it is under `yield*` or `await` · **P** it is an argument of another call |
+| flags | any of: **F** an argument is a function written in place · **N** an argument is a name of a project function, class or wrapped def · **O** an argument is an object literal · **H** the call is the initializer of a `const` or a property · **C** its value is called · **M** a member of its value is read (C and M are read at the site, by syntax: a value held by a name and used later is not followed; H marks the holding) · **Y** it is under `yield*` or `await` · **P** it is an argument of another call |
 
 and a line `no-declaration` with the callee's text for a call whose signature has none.
 
