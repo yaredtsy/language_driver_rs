@@ -55,6 +55,7 @@ user-written; data in TOML; a bad row is skipped and reported; the format is fix
 | **Q-ST2** | Is the format of [03](03-the-design.md) §1–§2 the one to fix, with the words S0's spike 3 adds or drops? | asked again with spike 3's list in hand; do not answer before | S1 |
 | **Q-ST3** | The order: S1, S2 and W2 **before** TC6 (your order of 2026-12-04 was W1's tag, then TC6)? | yes for S0 now and W2 before TC6: W2 needs no TC6 and gives the film two of its three missing steps. S1 and S2 are small | the order only |
 | **Q-ST4** | May `core/` depend on the `toml` crate at S5, or does the parser stay a small crate beside it? | `core/`; it is one well-known crate, already in two lockfiles | S5 step 3 |
+| **Q-ST5** (new, 2026-12-06) | A function held by a property of an object literal that **no `const` holds** is not a def today (D21 (2), kept by D76; `qualnames.md` calls it "a later decision"): `return Svc.of({ run: Effect.fn("x")(function* () {…}) })`, `create()((set) => ({ load: () => … }))`. May it become one? | not answered here: it is a question about names (rule 10), and belongs to the wrapped-functions plan. First the count of [04](04-s0-measure-and-spikes.md) §6.1. If that count is large, this is a step of its own **before** S4, with its own design | C15 wholly; the part of S4 that ends at such a member |
 
 Not asked here, and still open in its own plan: W4 (an edge for `yield* program`).
 
@@ -69,7 +70,10 @@ Not asked here, and still open in its own plan: W4 (an edge for `yield* program`
 - **How `stubs missing` spells the declaring module** when the project never imported it by name ([03](03-the-design.md) §3.3a).
 - **Class R** (returns what its argument returns, by type) is new and not counted.
 - **What `yield* Key` is to the checker**, and whether a `[[type]]` row can be matched. Spike 4 B.
-- **The words on the hard cases**: zustand (C15), `useMutation` (C16). They are written, and the layer cannot yet read `return.return`
+- **How many reads of a key end at a def** ([09](09-s4-keys-and-services.md) §2a). One T3 file was run and its member is not one;
+  the 544 and 2,118 are text counts.
+- **The words on the hard cases**: zustand (C15), `useMutation` (C16). C15 was tried by hand on 2026-12-06 and gives no edge
+  ([02](02-the-conditions.md) §1). They are written, and the layer cannot yet read `return.return`
   or `return.param0` ([08](08-s3-values-through-a-library.md) §3 design 2).
 - **T3 Code with Effect linked** (S0 §2.1) is not tried. That T3 pins `effect` 4.2.0 is read in its `pnpm-workspace.yaml`.
 - **Every size in [02](02-the-conditions.md)** is a text count unless it names a spike.

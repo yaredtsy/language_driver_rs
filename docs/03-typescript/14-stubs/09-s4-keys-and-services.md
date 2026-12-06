@@ -50,6 +50,26 @@ A **declaration of the project** that a library uses as the name of a stored val
 
 `P` must be a name the checker resolves to one declaration. The key **is** that declaration: (file, position). No value is compared.
 
+## 2a. Before anything else: does the member have a name?
+
+Added 2026-12-06. This step draws `onTurn → record` only when `record`, the member of the bound object, is a **def**. On the Effect
+probe it is (`const record = Effect.fn("record")(function* …)`, then `return { record }`). T3 Code also writes members in place:
+
+```ts
+return LayoutCommandApprovals.of({
+  isApproved: Effect.fn("LayoutCommandApprovals.isApproved")(function* (input) { … }),
+});
+```
+
+`isApproved` is not in the outline (run on that file with `cli-w1-4a outline`: only `make`). A read of that key followed to its end
+is "an anonymous function of `make`". A call of a known anonymous function is `Unresolved(anonymous_function_called)` (`policy.md`,
+row `callback-two-arrows`; read there, not run for a key): a truer reason than `function_typed_value`, and no edge. By text, T3's server has 544 lines of the form `name: Effect.fn…(` and 2,118 of the form
+`const name = Effect.fn…(`, outside tests.
+
+So the 3,708 key-read calls of S0's ground are the most this step can give on T3, not what it gives. The measure is
+[04](04-s0-measure-and-spikes.md) §6.1; the question whether such members become defs is Q-ST5
+([11](11-steps-and-decisions.md) §3). **Q-ST1 is asked with that count beside it.**
+
 ## 3. What a read gives: Q-ST1
 
 A request starts at a def: `onTurn`. Its tree never passes `Effect.provide(layer)`, which is in `start`, above it. So at

@@ -30,6 +30,24 @@ row here.
 | **L** | not a stub: project code, which the layer reads (named phase) |
 | **N** | never, or not a value |
 
+**A row needs a def at its end** (added 2026-12-06, after the first row of spike 3 was tried by hand). A stub adds an edge, never a
+def ([01](01-the-idea.md) §4, rule 1). So every **R** and **R+** below holds only where the function the value ends at **is a def**
+by the outline's rules (D21, D76). Where it is an anonymous function, a row followed to its end changes the site's reason from
+`function_typed_value` to `anonymous_function_called` (`policy.md`, row `callback-two-arrows`; D58; read there, not run for these
+cases) and draws nothing. Which
+functions are not defs today, and are exactly what these libraries are given:
+
+| Written as | A def today | Seen in |
+|---|---|---|
+| `const record = Effect.fn("x")(function* () {…})`, then `return { record }` | yes (D76) | the Effect probe; T3 server: 2,118 lines `const … = Effect.fn…(` (text) |
+| `return Svc.of({ isApproved: Effect.fn("x")(function* () {…}) })` | **no**: the literal is an argument, no `const` holds it (D21 (2)) | T3 server: 544 lines `name: Effect.fn…(` (text). Run on `workspace/LayoutCommandApprovals.ts` with `cli-w1-4a outline`: `make` is a def, `isApproved` is not |
+| `create<S>()((set) => ({ load: () => … }))`, and a slice `(set) => ({ clearFocus: (id) => … })` | **no**: D21 (2) names these stores and keeps them out | every store of V-NOC (9, the supervisor's count) |
+| `useMutation({ mutationFn: (x) => api.save(x) })` | **no**: an arrow in an argument literal. Its calls are drawn under the function that writes it | not counted |
+
+So a site count below is the most a condition can give. How many sites end at a def is a measure S0 still owes for C11 and C12
+([04](04-s0-measure-and-spikes.md) §6.1), and whether such functions become defs is question **Q-ST5**
+([11](11-steps-and-decisions.md) §3). It is a question about names, so it is not answered in this plan.
+
 **Sizes.** Unless a row says otherwise, a size is a **text count made on 2026-12-05**: a pattern such as `Effect.fn(` matched in every
 `.ts` / `.tsx` file that is not a test, a `.d.ts`, or under `node_modules`. Text cannot tell an import alias or a shadowed name, so read
 them as sizes, not counts. "spike A", "spike B" and "W0" are the checker's or the parser's counts in
@@ -73,7 +91,7 @@ This is the service of Q-WF6, and React's context is the same shape.
 | | Condition | Example | Seen, size | Answer |
 |---|---|---|---|---|
 | **C10** | bind: a value is stored under a key | `Layer.effect(Key, program)`, `Layer.succeed(Key, obj)`, `Layer.sync(Key, () => obj)`, the curried `Layer.effect(Key)(program)`; React `createContext(default)` and `<Ctx.Provider value={v}>` | T3 server `Layer.effect` 269. V-NOC `createContext`: not counted | **R+** (`key(…)`), S4 |
-| **C11** | read: the value under a key is taken out | `const a = yield* Key`, `useContext(Ctx)` | T3 server: about 6,400 member calls on a variable that came from `yield*` of a tag, library services included (W0). T3 web `useContext` 38, V-NOC 4 | **R+**, S4 |
+| **C11** | read: the value under a key is taken out | `const a = yield* Key`, `useContext(Ctx)` | T3 server: about 6,400 member calls on a variable that came from `yield*` of a tag, library services included (W0). T3 web `useContext` 38, V-NOC 4 | **R+**, S4. How many of these calls end at a def is **not measured** (§1): a member written in place in the bound object is not one |
 | **C12** | the shape's own constructor returns its argument | `Analytics.of({ record, flush })` | one per service implementation | **R** (`flow`); its type is `(self: Shape) => Shape`, which is not a type parameter, so it is not derived |
 | **C13** | which binding a read gets when the request starts below the provider | a request that starts at `onTurn` never passes `Effect.provide(layer)` | of the 239 tags declared on T3's server: 229 have a binding **in the tag's own file**, 8 only in another file, 2 nowhere; 192 also have one in a test file. `packages`: 66 of 92 in the tag's file. `infra`: 43 of 53 | a rule, not a row: question **Q-ST1** ([09](09-s4-keys-and-services.md) §3) |
 | **C14** | bind in one context only | `Effect.provideService(program, Key, obj)`, `program.pipe(Effect.provide(testLayer))` | T3 server `Effect.provideService` 465, `Layer.provide` 455 | **N** in this plan: it is the exact provider of a context (V4 of [`13-wrapped-functions/05`](../13-wrapped-functions/05-the-options.md) §5), later if ever |
@@ -85,8 +103,8 @@ answers an external leaf today.
 
 | | Condition | Example | Seen, size | Answer |
 |---|---|---|---|---|
-| **C15** | a store: actions written in a function the library calls, read back through a selector | zustand: `const useStore = create<S>()((set, get) => ({ load: () => … }))`, then `useStore((s) => s.load)` or `useStore.getState().load()` | V-NOC: `useProjectStore` 128, `useVersioningStore` 88 and five smaller stores. Spike B's 68 found sites are store actions and props objects (not split), and 7 of its 15 misses are `getState().f()` | **R+**: the rows can be written ([03](03-the-design.md) §2.4), and the layer must then give a value to the **parameter of an anonymous function** (TC7, not scheduled). The hard case S0 uses to test the words |
-| **C16** | an options object holds the function, and a member of the result calls it | `const m = useMutation({ mutationFn: save }); m.mutate(x)` | V-NOC `useMutation` 33, `useQuery` 5 | **R+** (`wraps` between two members), S3 |
+| **C15** | a store: actions written in a function the library calls, read back through a selector | zustand: `const useStore = create<S>()((set, get) => ({ load: () => … }))`, then `useStore((s) => s.load)` or `useStore.getState().load()` | V-NOC: `useProjectStore` 128, `useVersioningStore` 88 and five smaller stores. Spike B's 68 found sites are store actions and props objects (not split), and 7 of its 15 misses are `getState().f()` | **N today.** The row was written and tried by hand on 5 V-NOC sites (2026-12-06, the supervisor): **0 edges**. Three sites select data. Two reach an action, and the action is an arrow in an object literal that a function returns: not a def (§1, D21 (2)). The words are enough but for one (a store called with and without a selector). Waits for Q-ST5; then it also needs S3, TC6 for a slice's return value, a spread in an object literal, and a value for the **parameter of an anonymous function** (TC7, not scheduled) |
+| **C16** | an options object holds the function, and a member of the result calls it | `const m = useMutation({ mutationFn: save }); m.mutate(x)` | V-NOC `useMutation` 33, `useQuery` 5 | **R+** (`wraps` between two members), S3. An edge only where `mutationFn` is the name of a def; an arrow written in place is not one (§1) |
 | **C17** | a value per place the library owns | `Ref.make(x)` / `Ref.get(ref)`; `useRef(f).current()` | T3 server `Ref.get` 543, `Ref.update` 269. T3 web `useRef` 258 | **N** for now: it is TC9 ("a value per place", not planned) |
 | **C18** | a handle filled by one component and called by another | `useImperativeHandle(ref, () => ({ run }))`, then `ref.current.run()` | V-NOC: 4 of spike B's 15 misses | **W**: the key is a value passed through props, not a declaration |
 

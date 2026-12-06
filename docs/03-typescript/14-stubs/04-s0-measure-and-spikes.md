@@ -226,6 +226,26 @@ name. Also `Analytics.of({ record })`: the declaration it resolves to.
 in a test. The binds by callee and by shape of the value. For B: the two declarations and the two types, as the checker prints them,
 and one sentence: can a `[[type]]` row be matched, and by what.
 
+### 6.1 Added on 2026-12-06: does a read end at a def?
+
+Spike 4 printed the shape of the **value** a key is bound to (T3's server: an object literal 2,487 times, the name of a wrapped def
+282). It did not look at the **members** of that object, and a call `analytics.record(x)` ends at a member. The first row of spike 3
+showed why that matters: where the member is not a def, a row followed to its end draws nothing ([02](02-the-conditions.md) §1).
+
+One more sitting of the `keys` program (2c), on T3's server and on the Effect probe:
+
+- For every bind outside a test whose value is, or returns, an object literal (through `Key.of({…})`, `return {…}` of the function
+  given to the bind, `Layer.succeed(Key, {…})`): one line per member, with **what the member is**:
+  `name of a def` (a shorthand `record`, or `record: record`) · `def by D21 or D76` (cannot happen in an argument literal: print it if it does) ·
+  `arrow in place` · `wrapped function in place` (`run: Effect.fn("x")(function* () {…})`) · `method` (`run() {…}`, a def by the engine's
+  rule) · `other` (data, a call, a spread: print the kind).
+- For every key-read site of the ground (`ground`'s origin `key-read`, 3,708 on T3's server): the member that is called, and the kind
+  of that member in the bind of the key's own file (Q-ST1's rule (a)). `no such member` and `no bind in the own file` are answers.
+- Totals: key-read sites by the kind of member they end at. **The count that ends at `name of a def` or `method` is what S4 can draw
+  today.** The rest waits for Q-ST5.
+
+The same for V-NOC needs no program: every store is written one way (the supervisor's hand trial).
+
 ## 7. Spike 5: the ground
 
 **Question.** Of the sites that are open today, how many would each condition close?

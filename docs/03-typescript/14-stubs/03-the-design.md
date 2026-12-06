@@ -145,6 +145,12 @@ flow   = [
 ]
 ```
 
+> **Tried by hand on 2026-12-06 (spike 3's first row): this row gives no edge on V-NOC.** The store's actions are arrows in an object
+> literal that a function returns, so they are not defs, and a stub never makes one ([02](02-the-conditions.md) §1). The row also
+> needs one thing the words do not have: `useStore(selector)` and `useStore()` are two forms of the call of a **made** function, so
+> the two sentences that end at `return.return` cannot stand side by side. That is a form of a step, not of a row (§3.2 point 1 is
+> about forms of the row's own call). Neither word is in format v0. The sketch stays here as the hard case.
+
 ```toml
 # react-query (C16)
 [[function]]
