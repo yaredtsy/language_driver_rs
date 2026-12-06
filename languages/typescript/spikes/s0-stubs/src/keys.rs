@@ -237,6 +237,9 @@ fn count_lines(title: &str, counts: &BTreeMap<String, usize>, out: &mut String) 
 }
 
 pub fn keys(args: &[String]) {
+    if args.iter().any(|a| a == "--members") {
+        return crate::members::members(args);
+    }
     let probe_flag = args.iter().any(|a| a == "--probe");
     let dir = args
         .iter()
@@ -701,7 +704,7 @@ pub fn keys(args: &[String]) {
 }
 
 /// The node a parenthesised or cast expression stands for, going up from `inner`: the outermost wrapper.
-fn strip_up(parent: P<Node>, inner: P<Node>) -> P<Node> {
+pub(crate) fn strip_up(parent: P<Node>, inner: P<Node>) -> P<Node> {
     let mut cur = inner;
     let mut up = Some(parent);
     while let Some(p) = up {

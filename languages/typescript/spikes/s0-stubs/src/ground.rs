@@ -7,36 +7,39 @@ use super::*;
 use crate::keys::{callee_label, canon_of_name, extends_expr, is_project_file, key_of_expr};
 
 /// What the checker's resolved signature of a site is.
-enum Judged {
+pub(crate) enum Judged {
     Resolved(&'static str),
     Open(String),
 }
 
-struct Origin {
-    name: &'static str,
-    detail: String,
+pub(crate) struct Origin {
+    pub(crate) name: &'static str,
+    pub(crate) detail: String,
+    /// for `key-read`: the index into `Keys::labels`
+    pub(crate) key: Option<usize>,
 }
 
 fn origin(name: &'static str, detail: impl Into<String>) -> Origin {
     Origin {
         name,
         detail: detail.into(),
+        key: None,
     }
 }
 
 /// The key symbols of sitting 2a's rule (a) that have at least one bind by its bind list, with a label each.
-struct Keys {
-    of: HashMap<P<Symbol>, usize>,
-    labels: Vec<String>,
+pub(crate) struct Keys {
+    pub(crate) of: HashMap<P<Symbol>, usize>,
+    pub(crate) labels: Vec<String>,
 }
 
-fn bound_keys(
+pub(crate) fn candidates(
     root: &str,
     ctx: &Ctx,
     namer: &mut Namer,
     checker: &mut Checker,
     files: &[P<tsrs_ast::SourceFile>],
-) -> Keys {
+) -> (HashMap<P<Symbol>, usize>, Vec<String>, Vec<P<Node>>) {
     let mut cand: HashMap<P<Symbol>, usize> = HashMap::new();
     let mut labels: Vec<String> = Vec::new();
     let mut classes: Vec<P<Node>> = Vec::new();
@@ -72,6 +75,17 @@ fn bound_keys(
             classes.push(c);
         }
     }
+    (cand, labels, classes)
+}
+
+pub(crate) fn bound_keys(
+    root: &str,
+    ctx: &Ctx,
+    namer: &mut Namer,
+    checker: &mut Checker,
+    files: &[P<tsrs_ast::SourceFile>],
+) -> Keys {
+    let (cand, labels, classes) = candidates(root, ctx, namer, checker, files);
     let mut bound = vec![false; labels.len()];
     for &file in files {
         let mut nodes = Vec::new();
@@ -156,7 +170,7 @@ fn bound_keys(
     Keys { of, labels }
 }
 
-fn judge(ctx: &Ctx, checker: &mut Checker, n: P<Node>) -> Judged {
+pub(crate) fn judge(ctx: &Ctx, checker: &mut Checker, n: P<Node>) -> Judged {
     let Some(d) = checker.get_resolved_signature_exported(n).declaration() else {
         if n.kind() == Kind::NewExpression
             && let Some(name) = callee_name_node(n)
@@ -211,7 +225,7 @@ fn judge(ctx: &Ctx, checker: &mut Checker, n: P<Node>) -> Judged {
 }
 
 /// The callee of a site, as the expression written.
-fn callee_expr(site: P<Node>) -> Option<P<Node>> {
+pub(crate) fn callee_expr(site: P<Node>) -> Option<P<Node>> {
     match site.kind() {
         Kind::CallExpression | Kind::NewExpression => site.expression(),
         Kind::TaggedTemplateExpression => Some(site.as_tagged_template_expression().tag()),
@@ -221,7 +235,7 @@ fn callee_expr(site: P<Node>) -> Option<P<Node>> {
 }
 
 /// `a` in `a.b.c()`, `a` in `a()`, `a` in `a().b()`.
-fn leftmost(site: P<Node>) -> Option<(P<Node>, bool)> {
+pub(crate) fn leftmost(site: P<Node>) -> Option<(P<Node>, bool)> {
     let first = strip_expr(callee_expr(site)?);
     let direct = first.kind() == Kind::Identifier;
     let mut cur = first;
@@ -239,7 +253,7 @@ fn leftmost(site: P<Node>) -> Option<(P<Node>, bool)> {
 }
 
 /// From a name taken out of a pattern up to the declaration that owns the pattern.
-fn root_of(mut d: P<Node>) -> P<Node> {
+pub(crate) fn root_of(mut d: P<Node>) -> P<Node> {
     while d.kind() == Kind::BindingElement {
         match d.parent().and_then(|p| p.parent()) {
             Some(pp) => d = pp,
@@ -256,10 +270,10 @@ fn class_label(checker: &mut Checker, call: P<Node>) -> String {
     }
 }
 
-struct Env<'a> {
-    ctx: &'a Ctx<'a>,
-    keys: &'a Keys,
-    module_file: &'a HashMap<String, String>,
+pub(crate) struct Env<'a> {
+    pub(crate) ctx: &'a Ctx<'a>,
+    pub(crate) keys: &'a Keys,
+    pub(crate) module_file: &'a HashMap<String, String>,
 }
 
 fn base_text(env: &Env, namer: &mut Namer, checker: &mut Checker, call: P<Node>) -> Base {
@@ -298,7 +312,9 @@ fn from_variable(
         && let Some(operand) = init.expression()
         && let Some(k) = key_of_expr(checker, operand, &env.keys.of)
     {
-        return Some(origin("key-read", env.keys.labels[k].clone()));
+        let mut o = origin("key-read", env.keys.labels[k].clone());
+        o.key = Some(k);
+        return Some(o);
     }
     let mut peeled = init;
     loop {
@@ -326,7 +342,12 @@ fn from_variable(
     None
 }
 
-fn origin_of(env: &Env, namer: &mut Namer, checker: &mut Checker, site: P<Node>) -> Origin {
+pub(crate) fn origin_of(
+    env: &Env,
+    namer: &mut Namer,
+    checker: &mut Checker,
+    site: P<Node>,
+) -> Origin {
     let Some((left, direct)) = leftmost(site) else {
         return origin("other", "no callee");
     };

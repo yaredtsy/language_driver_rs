@@ -16,3 +16,4 @@ tsrs_checker   = { git = "https://github.com/oxc-project/tsrs.git", rev = "13a31
 tsrs_module    = { git = "https://github.com/oxc-project/tsrs.git", rev = "13a31a4cac36b980db090a91ec12a3c3686de14d" }
 tsrs_tsoptions = { git = "https://github.com/oxc-project/tsrs.git", rev = "13a31a4cac36b980db090a91ec12a3c3686de14d" }
 tsrs_vfs       = { git = "https://github.com/oxc-project/tsrs.git", rev = "13a31a4cac36b980db090a91ec12a3c3686de14d" }
+typescript-syntax = { path = "../../crates/typescript-syntax" }
