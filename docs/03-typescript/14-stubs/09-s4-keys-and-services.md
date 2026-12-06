@@ -90,6 +90,11 @@ What the table says:
 - **Rule (a) of Q-ST1 fits the code**: 98% of the calls have a bind in the key's own file.
 - **TC6 and S3 are needed first**, as planned: a quarter of the calls pass through a value those two steps compute.
 - **Q-ST5 is a quarter of the ground**, on top of every zustand store of V-NOC. It has its own row in [11](11-steps-and-decisions.md) §3.
+- **Designed on 2026-12-06 as step W1c** of the wrapped-functions plan
+  ([`13-wrapped-functions/10`](../13-wrapped-functions/10-w1c-members-written-in-place.md)). Joined to the outline's positions, the 989
+  are: a wrapped member 709 (600 of them inside `return Svc.of({…})`), an arrow in a returned literal 173, an arrow inside
+  `Svc.of({…})` 107. The rule proposed there names the first two groups: 804 to 871 of the 989, so this step's floor would be at
+  least 2,081 of 3,707 calls (56%). The 107 stay open; a row cannot help them.
 
 ## 3. What a read gives: Q-ST1
 

@@ -15,12 +15,14 @@ wrapped functions
 └── the steps, written to be built
       ├── W0  measure, two spikes ──── what the first rule names; two questions to the engine ── 07-w0-measure-and-spikes.md
       ├── W1  the outline ──────────── the rule, the code places, the fixtures, the proof ────── 08-w1-the-outline.md
-      └── W1b who owns the calls ───── the hand-over, the policy rows, the proof, the tag ────── 09-w1b-ownership.md
+      ├── W1b who owns the calls ───── the hand-over, the policy rows, the proof, the tag ────── 09-w1b-ownership.md
+      └── W1c a member written in place ─ `run: wrap(fn)` and `return { load: () => … }`: not decided ─ 10-w1c-members-written-in-place.md
 ```
 
 Read 01 to 06 in order for the picture. 07 to 09 are the working files: each says what changes, how it is tested, and what is
 measured. **W2 and W3 continue in [`14-stubs/`](../14-stubs/README.md)** (2026-12-05, D82): W2 is its file 07, and W3 (services) is its
-step S4, redesigned. W4 has no working file yet.
+step S4, redesigned. W4 has no working file yet. **W1c** ([10](10-w1c-members-written-in-place.md), 2026-12-06) is a proposal that
+waits for the owner: it answers the stubs plan's Q-ST5, and asks that `typescript-v0.5.0` wait for it.
 
 ## The whole picture on one screen
 
@@ -93,7 +95,7 @@ On V-NOC's own frontend and on vscode the same shapes are rare. So this is a gap
 
 | | |
 |---|---|
-| built | nothing |
-| measured | the shapes on four codebases; our analyzer on a small Effect program with Effect's real types |
+| built | W1 and W1b (the outline names a wrapped function; its calls are its own), not tagged: [`languages/typescript/engine/14-wrapped.md`](../../../languages/typescript/engine/14-wrapped.md). Still owed before the tag: Python fills `wrappers`, the tag notes |
+| measured | the shapes on four codebases; our analyzer on a small Effect program with Effect's real types; for W1c, where a function held by an object's property sits, on five codebases |
 | read, not run | the engine's own outline names callbacks; the engine has "go to implementations" |
-| yours | the seven questions of [06](06-recommendation.md) §4. Two of them touch rule 10 (frozen names) and D65 (no library table) |
+| yours | of the seven questions of [06](06-recommendation.md) §4, Q-WF5 is still open (asked in [`14-stubs/11`](../14-stubs/11-steps-and-decisions.md) §3). New on 2026-12-06: Q-WF8, Q-WF9 and Q-WF10 in [10](10-w1c-members-written-in-place.md) §14 |

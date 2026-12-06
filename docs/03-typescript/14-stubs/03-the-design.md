@@ -3,7 +3,7 @@
 ```
 the design
 ├── 1. a stub file
-├── 2. the words ──────────────── places, steps, the three sentences; the rows of five real cases
+├── 2. the words ──────────────── places, steps, the three sentences; the rows of five real cases; what is fixed, and when
 ├── 3. how a row finds its function ── by the declaration, never by the text of the call
 ├── 4. which row wins
 ├── 5. derived rows ───────────── what the types say, as three classes and a fourth
@@ -16,6 +16,7 @@ the design
 
 **The format in §1 and §2 is a first version, called v0.** It is fixed only after S0 has written the rows of real libraries with it
 ([04](04-s0-measure-and-spikes.md) §4). Once users write stubs, the format is stored in their repositories, as qualnames are.
+S0 is done: §2.6 says what it found, and proposes to fix the format in two parts.
 
 ## 1. A stub file
 
@@ -204,6 +205,45 @@ or, for `key(return)`, when the call is the initializer of a `const`. Anywhere e
 call is counted (`key_not_a_name`). So a key is always a place in the code that can be pointed at, never a computed value.
 
 What a read gives when the request never passed a bind is a rule of its own: [09](09-s4-keys-and-services.md) §3.
+
+### 2.6 What is fixed, and when
+
+Proposed on 2026-12-06, after S0. The owner's answer to Q-ST2 decides it.
+
+Spike 3 tried the rows on real sites, five for each row that could draw
+([`languages/typescript/engine/15-stubs.md`](../../../languages/typescript/engine/15-stubs.md), "Spike 3"). What that says about each
+part of the format:
+
+| Part | Run on real code? | Proposed |
+|---|---|---|
+| the file: TOML, `format`, `package`, `[[function]]`, `module`, `name` with its dots and its `()` | yes: spike 2's eleven cases; the 100 most used Effect names of T3 resolved | **fixed now** |
+| how a row finds its function (§3.2, §3.3a); which row wins (§4); an unknown field is an error; `flow = []` switches a derived row off | yes: by the name, with the numbers of §3.2 | **fixed now** |
+| the sentences `flow = ["arg0 -> return"]` and `wraps = ["return wraps arg0"]` | yes: the only sentences that drew an edge on their five sites (`memo` and `forwardRef` written; `useCallback`, `useEffectEvent` and `Effect.fn()` derived, the same two sentences) | **fixed now**. W2 reads these two and no other |
+| the steps `.return`, `.param0`, `.result`, `.member(name)`; `outer.arg0`; `key(…)`; `keeps`; a `[[type]]` row | written for real rows. **No row that uses one drew an edge** on the sites tried: each waits for S3, for S4, or for a def that does not exist | **read by the parser, not fixed yet.** Each is fixed at the tag of the step that reads it: S3 for the steps, `outer` and `keeps`; S4 for `key(…)` and `[[type]]` |
+
+**Why not all at once.** Spike 3 worked by one rule: a row that can be said and draws nothing is not ground. The same holds for a
+word. S3 and S4 are outlines with design items left open, and what `.result` or `key(return)` means exactly is what those designs
+decide. Fixing those words today would promise users something no code has read.
+
+**What it costs.** Nothing in S1's code: the parser reads the whole grammar of [05](05-s1-the-format-and-the-parser.md) §4 as planned,
+and the shipped rows are inside the binary, so they change with it. Two things are added:
+
+- `stubs check` says of a row whose sentence no step of this version reads: "read; not used by this version". A user who writes a
+  `key(…)` row before S4 must be told that it does nothing, whatever is decided here.
+- The user's guide marks each word "fixed" or "may change".
+
+**The three things spike 3 could not say stay out.** None sits on a row that draws an edge today, and two of them may never need a word:
+
+| Missing | Where it showed | Why it waits |
+|---|---|---|
+| **the chain**: `x.pipe(f, g)` is `g(f(x))` | every `map` / `flatMap` row on T3 sits inside a `pipe` | `pipe`'s own types say it: `pipe<A, B, C>(this: A, ab: (_: A) => B, bc: (_: B) => C): C` (read in `effect` 4.2.0, `Pipeable.d.ts`). So the chain is a candidate for a **derived** class, as class R is, and then no row writes it. Not tried. S3's design round decides |
+| **a form of a step**: `store(sel)` against `store()` | zustand: 242 and 11 sites on V-NOC | the made function's type has both forms: `(): S` and `<U>(selector: (state: S) => U): U` (read in zustand's `react.d.ts`), and the second is class R at that call. So a call of the made function may be answered from its own resolved signature, with no word. Not tried. And the row draws nothing until a store's actions are defs ([`13-wrapped-functions/10`](../13-wrapped-functions/10-w1c-members-written-in-place.md)) |
+| **a form of the row's own call**: `Effect.map(self, f)` against `Effect.map(f)` | 116 names on T3 | every one tried draws nothing outside a chain. Decided with the chain |
+
+**The rule that makes waiting safe: a file that is valid today means the same in every later version.** A new word, a new field or a
+new derived class may add meaning. It may not change what an existing row says. So a row with no word for a form is about every
+form (§3.2 point 1), for good. An older analyzer that meets a newer file reports the unknown word or field with its line and skips
+that row or that file (§7): loud, never half-read. `format` changes only if this rule ever has to be broken.
 
 ## 3. How a row finds its function
 

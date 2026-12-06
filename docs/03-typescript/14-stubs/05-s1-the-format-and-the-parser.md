@@ -134,6 +134,9 @@ CLI (`typescript-cli`, the only place that opens a file):
 - `--stubs <dir>` on `calls` and on the new `stubs` commands, repeatable: every `*.toml` directly in the folder, read in name order.
 - `--no-shipped-stubs`.
 - `stubs check <dir> <file> [--stubs <dir>]…`: in S1 it prints the problems and the number of rows read, per file. S2 adds the matching.
+- If Q-ST2 is answered as [03](03-the-design.md) §2.6 proposes: `stubs check` prints "read; not used by this version" for a row with a
+  sentence that no step of this version reads. Which sentences a version reads is **one** table in `stubs/model.rs`, empty in S1 and
+  filled by W2, S3 and S4. The same table gives the guide of step 5 its "fixed" and "may change" marks.
 
 ## 7. Fixtures and tests
 

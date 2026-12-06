@@ -50,6 +50,10 @@ In full:
 2. **The wrapping call is the whole value.** The call that takes the function is the outermost call of the holder's initializer:
    `wrap(f)`, `wrap(opts)(f)`. For `wrap(f).pipe(g)` the name holds what `pipe` returned, so the rule does not apply; counted
    `wrapped_call_not_outermost`.
+   **If a wrapper inside a wrapper names its function** (Q-WF9,
+   [`13-wrapped-functions/10`](../13-wrapped-functions/10-w1c-members-written-in-place.md) §7; asked 2026-12-06): for `memo(forwardRef(f))` the rule
+   must hold for **every** wrapper between the name and the function, each by its own row. `create()(devtools(f))` then stays a leaf,
+   because `create()` has no such row. Not designed; a `[design]` item for this step if the answer is yes.
 3. **The row of the wrapping call says so** ([06](06-s2-finding-the-function.md) `row_at`):
 
 | The row has | Means | The site |
