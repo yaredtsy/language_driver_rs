@@ -146,7 +146,7 @@ fn every_wrapped_def_is_led_to_by_the_body_it_is_written_in() {
     );
 }
 
-const LED_TO: usize = 13;
+const LED_TO: usize = 14;
 const IN_A_CLASS_BODY: usize = 2;
 
 /// The rows `wrapped-call` and `wrapped-jsx`: the wrapping call's own result is a library-made function, counted once, as before W1.

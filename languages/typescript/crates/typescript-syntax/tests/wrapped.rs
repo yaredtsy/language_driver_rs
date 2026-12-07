@@ -69,7 +69,9 @@ Class C
 Function named
 Function awaiting
 Function locals
+Function s wrappers=a.pipe>ns.map
 ";
+    // the last line: `a.pipe(ns.map((x) => run(x)))` was no shape at W1 (08 §5) and is one since D88 (a wrapper inside a wrapper)
     let text = read("tests/fixtures/ts/wrapped.ts");
     assert_eq!(shape(&outline(&text, Dialect::Ts, STYLE)), want);
 }
@@ -121,7 +123,7 @@ fn old_outline(text: &str, dialect: Dialect) -> Outline {
     old
 }
 
-/// The set is frozen at W1 (and W1c step 1, which added `members_in_place`): only the code before W1 could write a `former/` file, so a fixture added later has none and is not in it. Each file
+/// The set is frozen at W1 (and W1c steps 1 and 2, which added `members_in_place` and `nested_wrappers`): only the code before W1 could write a `former/` file, so a fixture added later has none and is not in it. Each file
 /// names its fixture (`former/<dir>/<fixture>.outline`).
 #[test]
 fn former_names_give_the_old_outline() {
@@ -149,5 +151,39 @@ fn former_names_give_the_old_outline() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 53, "the frozen set has 53 files");
+    assert_eq!(checked, 55, "the frozen set has 55 files");
+}
+
+/// W1c step 2 (D88): the outline of `nested_wrappers` written by hand before the code, `wrappers` outermost first.
+#[test]
+fn the_nested_fixtures_have_the_outline_of_the_plan() {
+    let ts = "\
+Function run
+Interface S
+  Method S.inc
+Function s wrappers=create>mw>inner
+  Method s.<locals>.inc
+Function C wrappers=memo>forwardRef
+Function L wrappers=mw>inner
+  Function L.<locals>.h
+Function w wrappers=wrap
+Function f
+Function qm wrappers=mw>inner marker=marked
+Class C2
+  Method C2.handle wrappers=mw>inner
+Function make
+  Method make.<locals>.run wrappers=mw>inner
+";
+    let text = read("tests/fixtures/ts/nested_wrappers.ts");
+    assert_eq!(shape(&outline(&text, Dialect::Ts, STYLE)), ts);
+    let js = "\
+Function s wrappers=create>mw>inner
+  Method s.<locals>.inc
+Function C wrappers=memo>forwardRef
+Function w wrappers=wrap
+Function make
+  Method make.<locals>.run wrappers=mw>inner
+";
+    let text = read("tests/fixtures/js/nested_wrappers.js");
+    assert_eq!(shape(&outline(&text, Dialect::Js, STYLE)), js);
 }

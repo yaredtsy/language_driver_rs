@@ -1,0 +1,26 @@
+== useCount
+-- off
+useCount
+  useCount.<locals>.inc [Passed]
+    save
+edges:
+useCount | inc | pass useCount.<locals>.inc
+useCount.<locals>.inc | save | call save
+-- on
+useCount
+  useCount.<locals>.inc [Passed]
+    save
+edges:
+useCount | inc | pass useCount.<locals>.inc
+useCount.<locals>.inc | save | call save
+== Panel
+-- off
+Panel
+edges:
+Panel | useCount | external storekit create()()
+Panel | inc | unresolved function_typed_value
+-- on
+Panel
+edges:
+Panel | useCount | external storekit create()()
+Panel | inc | unresolved function_typed_value

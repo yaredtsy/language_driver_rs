@@ -164,8 +164,8 @@ struct Holder {
 struct Wrapped {
     /// The anonymous arrow or function expression, the def's node.
     function: RawNode,
-    /// The callee of the call that the function is an argument of, without any argument list (`Effect.fn`).
-    wrapper: String,
+    /// The callees of the calls on the way down to the function, outermost first, without any argument list (`Effect.fn`; `memo`, `forwardRef`).
+    wrappers: Vec<String>,
     /// Filter (c): the function's body does something.
     does_something: bool,
 }
@@ -954,7 +954,7 @@ impl Walker<'_, '_> {
                 None,
             );
             let index = self.defs.len() - 1;
-            self.defs[index].wrappers = vec![wrapped.wrapper];
+            self.defs[index].wrappers = wrapped.wrappers;
             index
         });
         self.enter_new(holder.qualname, index);
@@ -973,26 +973,50 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// **The wrapping shape (D76), the only place that decides what "wrapped" means**: `init`, the value a holder holds, is a call (under no `await`,
-    /// `yield`, parentheses, `as` or `satisfies`); going down its spine (a call of a call's result, a method called on a call's result) the last
-    /// callee is a name or a chain of property accesses on a name that the file binds at its top level (filter (b)); and among the direct arguments
-    /// of the calls on the spine exactly one is an arrow or function expression with no name, and it is the first argument of its call (filter
-    /// (d)). Answers with that function, the callee of its call without argument lists, and filter (c).
+    /// **The wrapping shape (D76, D88), the only place that decides what "wrapped" means**: `init`, the value a holder holds, is a call (under no
+    /// `await`, `yield`, parentheses, `as` or `satisfies`). Two readings, the first that answers wins: the direct one (D76: among the direct
+    /// arguments of the calls on the spine exactly one is an anonymous function) and the nested one (D88: an argument may also be a call that
+    /// itself carries the function). See `read`. Answers with the innermost function, the wrapper texts outermost first, and filter (c).
     fn wrapped(&self, init: RawNode) -> Option<Wrapped> {
+        let (function, wrappers) = self.read(init, false).or_else(|| self.read(init, true))?;
+        let does_something = self
+            .p
+            .body(function)
+            .is_some_and(|body| self.does_something(body));
+        Some(Wrapped {
+            function,
+            wrappers,
+            does_something,
+        })
+    }
+
+    /// One reading of the call `init`. Going down its spine (a call of a call's result, a method called on a call's result) the last callee is a
+    /// name or a chain of property accesses on a name that the file binds at its top level (filter (b)); and among the arguments of the calls on
+    /// the spine exactly one **carries** the function, and it is the first argument of its call (filter (d)). An argument carries when it is an
+    /// anonymous function, or, when `nest`, when it is a call that `read` itself answers for. Answers with the function and the callee texts of
+    /// the carrying call at each level, outermost first.
+    fn read(&self, init: RawNode, nest: bool) -> Option<(RawNode, Vec<String>)> {
         if self.p.kind(init) != NodeKind::CallExpression {
             return None;
         }
-        // the calls on the spine: the function is `call`'s argument number `at`
-        let mut found: Option<(RawNode, RawNode, usize)> = None;
+        // the calls on the spine: the function is carried by `call`'s argument number `at`, the inner texts are those of a nested carrier
+        let mut found: Option<(RawNode, RawNode, usize, Vec<String>)> = None;
         let mut call = init;
         let last_callee = loop {
             for (at, argument) in self.p.arguments(call).into_iter().enumerate() {
-                if self.is_function_value(argument) {
+                let carried = if self.is_function_value(argument) {
+                    Some((argument, Vec::new()))
+                } else if nest {
+                    self.read(argument, true)
+                } else {
+                    None
+                };
+                if let Some((function, inner)) = carried {
                     if found.is_some() {
-                        // two functions name nothing
+                        // two carriers name nothing
                         return None;
                     }
-                    found = Some((argument, call, at));
+                    found = Some((function, call, at, inner));
                 }
             }
             let callee = self.p.expression(call)?;
@@ -1007,7 +1031,7 @@ impl Walker<'_, '_> {
                 _ => break callee,
             }
         };
-        let (function, its_call, at) = found?;
+        let (function, its_call, at, inner) = found?;
         // (d)
         if at != 0 {
             return None;
@@ -1028,16 +1052,9 @@ impl Walker<'_, '_> {
         {
             return None;
         }
-        let wrapper = self.callee_text(self.p.expression(its_call)?)?;
-        let does_something = self
-            .p
-            .body(function)
-            .is_some_and(|body| self.does_something(body));
-        Some(Wrapped {
-            function,
-            wrapper,
-            does_something,
-        })
+        let mut wrappers = vec![self.callee_text(self.p.expression(its_call)?)?];
+        wrappers.extend(inner);
+        Some((function, wrappers))
     }
 
     /// The text of a callee without any argument list or type argument list: an identifier is its text, a property access is
