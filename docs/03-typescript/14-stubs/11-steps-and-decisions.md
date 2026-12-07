@@ -25,7 +25,7 @@
 | | **tag**, yours | | | | |
 | **S5** | the user's guide; Python's six rows; the move to `core/` | S2 for the guide; a Python build for the rest | no | Python's suite unchanged | [10](10-s5-users-python-core.md) |
 
-**Proposed on 2026-12-06:** one step before W1's tag, **W1c** of the wrapped-functions plan
+**Decided on 2026-12-07 (D86):** one step before W1's tag, **W1c** of the wrapped-functions plan
 ([`13-wrapped-functions/10`](../13-wrapped-functions/10-w1c-members-written-in-place.md)): it names the members S4 ends at, and it
 renames, so it belongs in the release that already does. The order is the owner's (Q-WF10).
 
@@ -50,16 +50,18 @@ existing snapshot unchanged where the step says "no"; the sweep's "sites drawn a
 **Decided on 2026-12-05 (D82):** no search for implementations (Q-WF6: option 4); library behaviour is described by rows, shipped and
 user-written; data in TOML; a bad row is skipped and reported; the format is fixed only after S0.
 
-**Open:**
+**Answered on 2026-12-07** (rows kept below with the answer in front): Q-WF5 = D84, Q-ST1 = D85, Q-ST2 = D83, Q-ST3 = D86, Q-ST5 (Q-WF8) = D87. The order of §1 is D86's: W1c, W1 commit 5, tag `typescript-v0.5.0`; S1 on its own branch `ts-stubs-s1`, merged after that tag.
+
+**Open:** Q-ST4.
 
 | | Question | My answer | Blocks |
 |---|---|---|---|
-| **Q-WF5** (from the wrapped-functions plan, still open) | May a call of a wrapped name reach the wrapped def, when the wrapper's row says the name is the function (class 1, class 2, or a written row)? It applies at every precision, so the default trees change | yes. It is Python's rule for a decorator that keeps the signature | W2 |
-| **Q-ST1** | With no provider in the request, what does a read of a key give: (a) what the key's own file binds, (b) every bind in the program, (c) nothing? | (a), and the site stays open ([09](09-s4-keys-and-services.md) §3) | S4 |
-| **Q-ST2** | Is the format of [03](03-the-design.md) §1–§2 the one to fix, with the words S0's spike 3 adds or drops? | **fix it in two parts** ([03](03-the-design.md) §2.6, 2026-12-06). Fixed now: the file, how a row finds its function, which row wins, and the two sentences a row drew an edge with in spike 3. Every other word is read by the parser and fixed at the tag of the step that uses it (S3, S4). None of spike 3's three missing words is added now | S1 |
-| **Q-ST3** | The order: S1, S2 and W2 **before** TC6 (your order of 2026-12-04 was W1's tag, then TC6)? | yes for S0 now and W2 before TC6: W2 needs no TC6 and gives the film two of its three missing steps. S1 and S2 are small | the order only |
+| **Q-WF5** (answered: **D84**, yes) | May a call of a wrapped name reach the wrapped def, when the wrapper's row says the name is the function (class 1, class 2, or a written row)? It applies at every precision, so the default trees change | yes. It is Python's rule for a decorator that keeps the signature | W2 |
+| **Q-ST1** (answered: **D85**, (a)) | With no provider in the request, what does a read of a key give: (a) what the key's own file binds, (b) every bind in the program, (c) nothing? | (a), and the site stays open ([09](09-s4-keys-and-services.md) §3) | S4 |
+| **Q-ST2** (answered: **D83**, two parts) | Is the format of [03](03-the-design.md) §1–§2 the one to fix, with the words S0's spike 3 adds or drops? | **fix it in two parts** ([03](03-the-design.md) §2.6, 2026-12-06). Fixed now: the file, how a row finds its function, which row wins, and the two sentences a row drew an edge with in spike 3. Every other word is read by the parser and fixed at the tag of the step that uses it (S3, S4). None of spike 3's three missing words is added now | S1 |
+| **Q-ST3** (answered: **D86**, yes, after W1c and the tag) | The order: S1, S2 and W2 **before** TC6 (your order of 2026-12-04 was W1's tag, then TC6)? | yes for S0 now and W2 before TC6: W2 needs no TC6 and gives the film two of its three missing steps. S1 and S2 are small | the order only |
 | **Q-ST4** | May `core/` depend on the `toml` crate at S5, or does the parser stay a small crate beside it? | `core/`; it is one well-known crate, already in two lockfiles | S5 step 3 |
-| **Q-ST5** (2026-12-06; **now Q-WF8**) | A function held by a property of an object literal that **no `const` holds** is not a def today (D21 (2)): `return Svc.of({ run: Effect.fn("x")(function* () {…}) })`, `create()((set) => ({ load: () => … }))`. May it become one? | designed and counted in the wrapped-functions plan: [`13-wrapped-functions/10`](../13-wrapped-functions/10-w1c-members-written-in-place.md), step **W1c**. My answer there: wrapped members in any literal, and arrows of a literal a function gives back; not the callbacks of an argument literal. It covers 804 to 871 of the 989 calls of [09](09-s4-keys-and-services.md) §2a. It asks that `typescript-v0.5.0` wait for it, since it renames | C15's targets; 27% of S4 on T3 |
+| **Q-ST5** (2026-12-06; **now Q-WF8**, answered: **D87**, C) | A function held by a property of an object literal that **no `const` holds** is not a def today (D21 (2)): `return Svc.of({ run: Effect.fn("x")(function* () {…}) })`, `create()((set) => ({ load: () => … }))`. May it become one? | designed and counted in the wrapped-functions plan: [`13-wrapped-functions/10`](../13-wrapped-functions/10-w1c-members-written-in-place.md), step **W1c**. My answer there: wrapped members in any literal, and arrows of a literal a function gives back; not the callbacks of an argument literal. It covers 804 to 871 of the 989 calls of [09](09-s4-keys-and-services.md) §2a. It asks that `typescript-v0.5.0` wait for it, since it renames | C15's targets; 27% of S4 on T3 |
 
 Not asked here, and still open in its own plan: W4 (an edge for `yield* program`).
 

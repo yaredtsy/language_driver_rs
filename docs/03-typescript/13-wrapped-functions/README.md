@@ -98,4 +98,4 @@ On V-NOC's own frontend and on vscode the same shapes are rare. So this is a gap
 | built | W1 and W1b (the outline names a wrapped function; its calls are its own), not tagged: [`languages/typescript/engine/14-wrapped.md`](../../../languages/typescript/engine/14-wrapped.md). Still owed before the tag: Python fills `wrappers`, the tag notes |
 | measured | the shapes on four codebases; our analyzer on a small Effect program with Effect's real types; for W1c, where a function held by an object's property sits, on five codebases |
 | read, not run | the engine's own outline names callbacks; the engine has "go to implementations" |
-| yours | of the seven questions of [06](06-recommendation.md) §4, Q-WF5 is still open (asked in [`14-stubs/11`](../14-stubs/11-steps-and-decisions.md) §3). New on 2026-12-06: Q-WF8, Q-WF9 and Q-WF10 in [10](10-w1c-members-written-in-place.md) §14 |
+| yours | none open: Q-WF5 = D84; Q-WF8, Q-WF9, Q-WF10 of [10](10-w1c-members-written-in-place.md) §14 = D87, D88, D86 (2026-12-07). Next: W1c, then W1 commit 5 and the tag |

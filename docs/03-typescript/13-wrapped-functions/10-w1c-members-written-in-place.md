@@ -19,7 +19,7 @@ W1c  (typescript-syntax; the analysis follows by rules it already has)
 └── 15. what I did not check
 ```
 
-**Nothing here is built, and nothing is decided.** This file answers Q-ST5 of the stubs plan
+**Decided on 2026-12-07: D87 (Q-WF8 = C), D88 (Q-WF9 = yes), D86 (Q-WF10 = yes); nothing is built.** This file answers Q-ST5 of the stubs plan
 ([`14-stubs/11`](../14-stubs/11-steps-and-decisions.md) §3), which is a question about names and so belongs to this folder. It reopens
 one part of D21 (2), the owner's pin of 2026-11-12, so every rule below waits for the owner's answer (§14). Written 2026-12-06.
 
@@ -325,9 +325,9 @@ S1 changes no graph and no name, so it can be built while §14 waits for you; it
 
 | | Question | My answer | Blocks |
 |---|---|---|---|
-| **Q-WF8** (was Q-ST5) | Which functions held by a property of an object literal become defs, beyond D21's `const` literal: A none, B wrapped members, C wrapped members and arrows of a returned literal, D also arrows in the argument of a returned call, E every literal (§4)? With filter (c) and D78's marker, as for wrapped defs | **C** | this step; 27% of S4's ground on T3 |
-| **Q-WF9** | Does a wrapper inside a wrapper name its function too (`create()(devtools(immer(fn)))`, `memo(forwardRef(fn))`), with the scope that follows (§7)? | **yes**, now: after the tag it is a rename. If no, a store action under middleware is named by its bare key, and a later yes renames it | step 2; the names of 51 of V-NOC's new defs |
-| **Q-WF10** | Does `typescript-v0.5.0` wait for this step, so the release renames once? | **yes** | the tag |
+| **Q-WF8** (was Q-ST5; answered: **D87**, C) | Which functions held by a property of an object literal become defs, beyond D21's `const` literal: A none, B wrapped members, C wrapped members and arrows of a returned literal, D also arrows in the argument of a returned call, E every literal (§4)? With filter (c) and D78's marker, as for wrapped defs | **C** | this step; 27% of S4's ground on T3 |
+| **Q-WF9** (answered: **D88**, yes) | Does a wrapper inside a wrapper name its function too (`create()(devtools(immer(fn)))`, `memo(forwardRef(fn))`), with the scope that follows (§7)? | **yes**, now: after the tag it is a rename. If no, a store action under middleware is named by its bare key, and a later yes renames it | step 2; the names of 51 of V-NOC's new defs |
+| **Q-WF10** (answered: **D86**, yes) | Does `typescript-v0.5.0` wait for this step, so the release renames once? | **yes** | the tag |
 
 Each answer amends a row that is yours: Q-WF8 amends D21 (2) for "a return value", Q-WF9 amends D76's shape, and both rename
 existing defs under the amended rule 10 (the counts of §6 and §7 go into the tag notes).
