@@ -328,6 +328,45 @@ There is no line to pass (D62).
 **Reviewer:** the dump's commit read (one copy, a test feature, absolute offsets, target by range); every number of proofs 3 and 4
 recounted from the coder's dumps; V-NOC run by me.
 
+## W1c step 1 as built: members written in place (`fbe0a07`; reviewed 2026-12-07)
+
+**What it is** (D87). In `typescript-syntax/src/outline.rs`, one function, `Walker::member_of`, says which property of an object literal
+holds a def: `Member::Arrow` (a `const` literal's function, D21), `Member::Wrapped` (D76's shape, in any literal), `Member::GivenBack`
+(an arrow or anonymous function of a literal a function gives back). "Given back" is a `bool` parameter of `object_literal`, set only by
+`visit_given_back` (reached from the new `ReturnStatement` arm of `visit`, from `arrow` for an anonymous arrow's body, and from
+`function_body` for an arrow def's body) and by a property value of a given-back literal, including a wrapped nested literal
+(`{ … } as const` under a given-back literal, read as D21 (1)(b)). `NodeKind::ReturnStatement` is new in `sem.rs`; `expression` is
+asked only after the kind says so. The new frames go through `enter_new` and the new defs through `add(…, None)`. No analysis source.
+
+**Fixtures.** `members_in_place.{ts,js}` with their `former/` copies (the frozen set is now 53 files); the expected outlines were written
+before the run and matched. The four policy rows and the context row `member-call`, hand-written at step 0, came out as written. Moved,
+each with a reason: the six bit-off snapshots of `src/calls/keyed.rs` (+2 lines, 0 deleted each); `file_entry.rs`'s store tests (`inc`
+is now `useStore.<locals>.inc [Passed]` with `log` under it: §8 row 2); `tests/wrapped.rs` `LED_TO` 12 → 13 (`make.<locals>.run`).
+`typescript-syntax/tests/wrapped.rs` `old_outline` now asks only that the former entries are in order and unwrapped: a D87 (2) def has
+no wrapper and no former name. The frozen `former/` files and proof 2 on real code still pin the former rule byte for byte.
+
+**Proof 2, the coder's** (`cli-c-close outline` = `cli-w1c-1 outline --former`): 0 files differ of 1,677 (T3 server), 1,498
+(packages), 2,305 (web), 11,884 (vscode), 600 (the compiler). No def lost on any.
+
+**Recounted by the reviewer.** The coder's "new defs" (680 · 668 · 476 · 1,277 · 233, by its own non-test filter) is not the script's
+file list, so it does not compare with §3. Joined to the script's own rows instead (`qst5.cjs --tsv` on `t3code-effect/apps/server`,
+each row looked up in `cli-w1c-1 outline` by key and line): of the 523 wrapped members that do something, **523** are defs; of the 210
+returned arrows that do something, **208** (the 2 others are in a class's `extends Context.Reference<…>("…", { defaultValue: () => ({ … }) })`,
+a heritage clause the outline has never searched); of the 32 that do nothing, **0**; of the 1,343 arrows in an argument, array, branch
+or other place, **0**. So the rule is the script's on that tree, 731 of 733.
+
+**V-NOC** (`src/frontend/src`, 395 files, reviewer): proof 2 0 files differ; against `cli-w1-4a`, **97** new defs (§3 said 97), 0 lines
+gone: no existing def renamed and no `occurrence` moved (the stop of §12 does not apply).
+
+**Moved occurrences** (coder's, against `cli-w1-4a`): 9 server, 4 packages, 0 web, 53 vscode, 13 compiler. Each has a new def of the
+same qualname written before it (`twin` in the fixture), or on vscode 5 follow a def of that qualname renamed away. These are the
+renames rule 10 allows this release (D79, D87); the tag notes list them.
+
+**Not covered yet** (step 3): proof 3's test (`every_wrapped_def_is_led_to…`) visits only defs with `wrappers`; the D87 (2) defs are led
+to in the policy rows, not on real code.
+
+**Reviewer:** TypeScript workspace 623 passed, 0 failed, 13 ignored (my run on `fbe0a07`).
+
 ## What the spikes decide
 
 - **W2 (links by name) has its evidence.** The three classes can be read from the wrapper's declaration with public items, per call,

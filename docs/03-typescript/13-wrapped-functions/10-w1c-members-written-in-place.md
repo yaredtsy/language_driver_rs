@@ -458,7 +458,7 @@ reason is the rule; an existing def's `occurrence` moves in a file of V-NOC.
 | # | Do | Who | Proof |
 |---|---|---|---|
 | 0 | the answers of §14 as decision rows; the rows of §5 in `qualnames.md`; the three `[check]`s of §10 answered here | the owner, then the supervisor | the owner's words in the rows |
-| 1 | the rule of §5, the former names, the outline fixtures, every moved snapshot listed with its reason | coder | 1, 2 |
+| 1 | the rule of §5, the former names, the outline fixtures, every moved snapshot listed with its reason | coder | 1, 2. **Done** `fbe0a07`, reviewed 2026-12-07 ([`engine/14-wrapped.md`](../../../languages/typescript/engine/14-wrapped.md)): 731 of the script's 733 on T3's server, 97 of 97 on V-NOC, former names equal everywhere |
 | 2 | (if §7 is yes) the nested shape, as its own commit: it moves other snapshots | coder | 1, 2 |
 | 3 | the policy rows and their fixtures; proof 3's test takes the new defs | coder | 1, 3 |
 | 4 | the proofs on real code, the measure | coder, and the supervisor for V-NOC | 4 to 7 |
