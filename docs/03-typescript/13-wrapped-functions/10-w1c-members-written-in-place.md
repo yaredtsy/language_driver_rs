@@ -254,6 +254,30 @@ a def (as W2 §4 says for a holder). If one fails, the fix is in the arm that al
 
 Core, Python, Rust, Bend: no change.
 
+**The three `[check]`s, answered by reading the code at `cb92c52` (2026-12-07, step 0; not run: each has its fixture in §11).**
+
+1. **The readers in `typescript-syntax/src/sem.rs`.** A `return` has no `NodeKind` today: `Kind::ReturnStatement` falls into `Other`, and the
+   walk reaches its literal only through `children`. tsrs's `Node::expression()` does read a return's operand (`Option`, `None` for a bare
+   `return;`), **but it panics on a kind it does not handle**, and `Parsed::expression` calls it unguarded. So step 1 adds
+   `NodeKind::ReturnStatement` to `map_kind` and asks `expression` only after the kind says so. An arrow's body needs nothing new: `body()`
+   gives the expression of a body without braces, a braced body is a block (`Other`), and `Walker::unwrapped` already sees through
+   parentheses, `as`, `satisfies` and `<T>`, so "unwrapped body is an `ObjectLiteral`" is the test. "Given back" is a fact the walk carries
+   down from those two places through property values of literals; nothing else in the outline asks it.
+2. **The hand-over of a property that holds an arrow.** Already there, by the rule that serves a method: `sem/collect.rs` pushes every
+   literal for which `literal_is_handed` holds, and `handed_position(…, creating = true)` answers `true` for the operand of `return`, for an
+   arrow's body (through parentheses) and for an argument; `Sem::functions_of_literal` (`sem/handed.rs`) then takes each property whose
+   unwrapped value is in `def_of`, at its key, through nested literals. So an arrow def of §5 (2) is handed over at its key as soon as the
+   outline names it, with the key's text on the edge. A wrapped member of §5 (1) is handed over by W1b's rule (`body.nested`, `wrappers` not
+   empty, at the holder's `name_range`, which is the key): the literal path finds nothing for it (its value is a call, not in `def_of`), so
+   there is one edge, not two.
+3. **`def_of` and the tripwire.** `sem/hierarchy.rs` `callable_declarations` already maps **any** `PropertyAssignment` whose initializer is
+   a function value to that initializer (the D21 addition does not ask for a `const`), so `makeA().load()` reaches the new def at both
+   precisions once `def_of` has the arrow (row `member-call`). For a **wrapped** member (§5 (1)) the property's initializer is a call, so a
+   call of `x.run()` is unchanged by W1c: it is W2's, as row `wrapped-call` says for a holder; §8 row 3 is about arrows only. The
+   tripwire (`sem/resolve.rs` `Sem::fits`) takes the type of the symbol of the def's node: for an arrow member that is the arrow's own type,
+   as for a D21 arrow, so it fits. For a wrapped member it would be the generator's type, the case of [`14-stubs/07`](../14-stubs/07-w2-links-by-name.md)
+   §4; W1c draws no wrapped member through a value (the layer reads the property's value as a call), so it does not meet it before W2.
+
 ## 11. Fixtures and policy rows
 
 Outline fixtures (one line per case in `typescript-syntax`, named and not named):
@@ -269,7 +293,7 @@ Outline fixtures (one line per case in `typescript-syntax`, named and not named)
 | a member under an unnamed function at the top of a file | the bare key |
 | (§7) `const s = make()(mw(inner((set) => ({ inc: () => { a(); } }))))`; `const C = memo(fwd((p, r) => { a(); }))` | `s`, `wrappers: make, mw, inner`; `s.<locals>.inc`; `C` with two wrappers |
 
-Policy rows (`languages/typescript/docs/policy.md`, written before the coder blesses them):
+Policy rows (`languages/typescript/docs/policy.md`, written before the coder blesses them). **Written on 2026-12-07** (step 0): `member-wrapped`, `member-returned`, `member-argument`, `member-declared-type` in the table, `member-call` as a context row (its two halves are the two precisions). `member-store` goes into `policy.md` with step 2's prompt (the policy test fails on a row whose fixture is not there yet); its expected text is below. The table as Fable proposed it:
 
 | Row | Shows |
 |---|---|
@@ -279,6 +303,135 @@ Policy rows (`languages/typescript/docs/policy.md`, written before the coder ble
 | `member-call` | `make().load()` reaches the def, with and without `--engine-only` |
 | `member-declared-type` | a call through an interface's member stays unresolved: this step does not claim it |
 | `member-store` (context) | a store's action is a def and is handed over; the selector call stays a library leaf |
+
+**The expected snapshots, written by hand** (step 0, from the rule and today's output of the same files with `cli-w1-4a`; the probe
+files are the fixtures below). The coder writes these files, runs, and **reports any line that differs before blessing**. The spelling of an
+`External` or of a callee text is the existing rule's; a difference there is reported, not a stop. Any other difference is a stop.
+
+The fake library for `member-store` (`node_modules/storekit/index.d.ts`, with a `package.json` as `wrapkit`'s):
+
+```ts
+export declare function create<S>(): (init: (set: (patch: Partial<S>) => void) => S) => <U>(select: (state: S) => U) => U;
+export declare function mw<T>(f: T): T;
+export declare function inner<T>(f: T): T;
+```
+
+`policy/member-wrapped.txt`, from `src/member_wrapped.ts` (`make() { return Analytics.of({ run: fn("run")(function* (e: string) { send(e); }) }); }`):
+
+```
+== make
+make
+  make.<locals>.run [Passed]
+    send
+edges:
+make | Analytics.of | external wrapkit of
+make | run | pass make.<locals>.run
+make | fn | external wrapkit fn
+make | fn("run") | unresolved no_declaration
+make.<locals>.run | send | call send
+== make.<locals>.run
+make.<locals>.run
+  send
+edges:
+make.<locals>.run | send | call send
+```
+
+`policy/member-returned.txt`:
+
+```
+== make
+make
+  make.<locals>.load [Passed]
+    a
+  make.<locals>.nested.deep [Passed]
+    b
+edges:
+make | load | pass make.<locals>.load
+make | deep | pass make.<locals>.nested.deep
+make.<locals>.load | a | call a
+make.<locals>.nested.deep | b | call b
+== makeSet
+makeSet
+  makeSet.<locals>.inc [Passed]
+    a
+edges:
+makeSet | inc | pass makeSet.<locals>.inc
+makeSet.<locals>.inc | a | call a
+```
+
+`policy/member-argument.txt` (the same before and after W1c):
+
+```
+== make
+make
+  a
+  b
+edges:
+make | register | external wrapkit register
+make | a | call a
+make | Analytics.of | external wrapkit of
+make | b | call b
+```
+
+`policy/member-declared-type.txt`:
+
+```
+== caller
+caller
+  makeL
+    makeL.<locals>.load [Passed]
+      a
+edges:
+caller | makeL | call makeL
+caller | makeL().load | unresolved function_typed_value
+makeL | load | pass makeL.<locals>.load
+makeL.<locals>.load | a | call a
+```
+
+`context/member-call.txt` (project `fixtures/context/member-call`, `src/main.ts`; the "on" half is the same text):
+
+```
+== caller
+-- off
+caller
+  makeA
+    makeA.<locals>.load [Passed]
+      a
+  makeA.<locals>.load
+    a
+edges:
+caller | makeA | call makeA
+caller | makeA().load | call makeA.<locals>.load
+makeA | load | pass makeA.<locals>.load
+makeA.<locals>.load | a | call a
+-- on
+(as off)
+```
+
+`context/member-store.txt` (step 2; project `fixtures/context/member-store` with `storekit`; `src/main.ts`:
+`export const useCount = create<Count>()(mw(inner((set) => ({ n: 0, inc: () => { save(1); } }))));` and
+`export function Panel() { const inc = useCount((s) => s.inc); inc(); }`; entries `useCount`, `Panel`; both halves alike):
+
+```
+== useCount
+-- off
+useCount
+  useCount.<locals>.inc [Passed]
+    save
+edges:
+useCount | inc | pass useCount.<locals>.inc
+useCount.<locals>.inc | save | call save
+== Panel
+-- off
+Panel
+edges:
+Panel | useCount | external storekit create()()
+Panel | inc | unresolved function_typed_value
+```
+
+`Panel`'s half is today's answer (probed): a call of the store is a library-made `External` (row `wrapped-call` until W2), and `inc()`
+is a call's result. After step 1 alone, before step 2, the action is the def `inc` at the top of the file (the arrow around it is
+anonymous); step 2 renames it `useCount.<locals>.inc`, and `--renames` lists it.
 
 ## 12. The proof
 
