@@ -1,10 +1,11 @@
 //! W1 (D76-D81), the proofs the policy snapshots cannot give.
 //!
-//! **Proof 2, every wrapped def is led to.** For every def of every source file of every fixture project whose `wrappers` is not empty, the body it is
+//! **Proof 2 (and W1c proof 3), every def this release adds is led to.** For every def of every source file of every fixture project that has no former
+//! name (`former_names`: the code before W1 did not have it: a wrapped def, a member written in place, a nested holder), the body it is
 //! written in (the def around it, or the file) has a passed edge to it. The coverage scan (`sem/coverage.rs`) cannot say this: it takes every def as an
 //! entry, so a def that nothing leads to still has its calls drawn, and the tree from the code that owns it would silently lack it.
 //!
-//! A wrapped def written in a **class body** (a class property holding a wrapping call) is listed apart and asserted nowhere: nothing leads to it, as nothing
+//! A def written in a **class body** (a class property holding a wrapping call) is listed apart and asserted nowhere: nothing leads to it, as nothing
 //! leads to an arrow field (D81, rows `class-body` and `wrapped-class-property`); the construction draws the initializer's own sites and the def is an entry
 //! of its own.
 //!
@@ -17,7 +18,7 @@ use std::path::{Path, PathBuf};
 use analyzer_testkit::graph::check_invariants;
 use common::{call_graph, engine_options};
 use typescript_analysis::{Cancel, DefKind, EdgeTo, Entry, Project, breakdown};
-use typescript_syntax::{Dialect, outline};
+use typescript_syntax::{Dialect, former_names, outline};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
@@ -61,7 +62,7 @@ fn sources(dir: &Path, below: &str, found: &mut Vec<String>) {
 }
 
 #[test]
-fn every_wrapped_def_is_led_to_by_the_body_it_is_written_in() {
+fn every_def_without_a_former_name_is_led_to_by_the_body_it_is_written_in() {
     let mut led_to = Vec::new();
     let mut in_a_class_body = Vec::new();
     for root in projects() {
@@ -82,9 +83,15 @@ fn every_wrapped_def_is_led_to_by_the_body_it_is_written_in() {
                     .filter(|earlier| earlier.qualname == outline.defs[index].qualname)
                     .count()
             };
+            // the defs the rule before W1 had; every other def is one this release adds (D76, D87, D88)
+            let former: Vec<usize> =
+                former_names(&text, Dialect::from_path(&file).unwrap(), common::STYLE)
+                    .iter()
+                    .map(|f| f.def)
+                    .collect();
             let mut project: Option<Project> = None;
             for (index, def) in outline.defs.iter().enumerate() {
-                if def.wrappers.is_empty() {
+                if former.contains(&index) {
                     continue;
                 }
                 let named = format!("{label} {file} {}", def.qualname);
@@ -146,7 +153,7 @@ fn every_wrapped_def_is_led_to_by_the_body_it_is_written_in() {
     );
 }
 
-const LED_TO: usize = 14;
+const LED_TO: usize = 21;
 const IN_A_CLASS_BODY: usize = 2;
 
 /// The rows `wrapped-call` and `wrapped-jsx`: the wrapping call's own result is a library-made function, counted once, as before W1.

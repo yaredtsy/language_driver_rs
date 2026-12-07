@@ -173,5 +173,5 @@ var q = wrap(() => {
 const { r } = wrap(() => {
   run();
 });
-// no shape: the function is an argument of an argument
+// nested wrapper (D88): wrappers are a.pipe and ns.map
 const s = a.pipe(ns.map((x: number) => run(x)));
