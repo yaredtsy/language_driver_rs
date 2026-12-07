@@ -400,6 +400,49 @@ files: 24 · 1 · 166 · 0 · 0 (web: 159 of them step 1's bare store actions, n
 
 **Reviewer:** TypeScript workspace 624 passed, 0 failed, 13 ignored (my run on `18b4998`).
 
+## W1c steps 3 and 4: every new def led to, the proofs on real code (`ee5334d`; reviewed 2026-12-07)
+
+**Step 3** (`ee5334d`, tests only). The proof 3 test is now `every_def_without_a_former_name_is_led_to_by_the_body_it_is_written_in`:
+it visits every def `former_names` does not list for its file, which is exactly what this release adds (W1's wrapped defs, D87's two
+kinds, D88's nested holders), with no syntax guess. `LED_TO` 14 → 21 (`member-call` `makeA.<locals>.load`, `member-store`
+`useCount.<locals>.inc`, `file-entry` `useStore.<locals>.inc`, `member_declared_type` `makeL.<locals>.load`, `member_returned`
+`make.<locals>.load`, `make.<locals>.nested.deep`, `makeSet.<locals>.inc`); `IN_A_CLASS_BODY` 2, unchanged; none not led to. The fixture
+comment above `a.pipe(ns.map(…))` now says it is a nested wrapper (same length, no offset moved). Workspace 624 / 0 / 13.
+
+**Step 4**, W1 (`sweep-w1`, `lib-w1`, built at `0920271`; `coverage.rs` unchanged since, `sweep.rs` only the dump, already in `sweep-w1`)
+against W1c (`sweep-w1c`, `lib-w1c` at `ee5334d`). Layer off, depth 1, `TS_SWEEP_FILE_CODE=1`. **T3's server ran with its dependencies**
+for the first time (root `corpus/t3code-effect/apps/server`, file `src/bin.ts`, `node_modules` at the repo root; peak about 1 GB).
+V-NOC by the reviewer (file `src/pages/Dashboard.tsx`).
+
+| | effect-probe | compiler | T3 server | V-NOC |
+|---|---|---|---|---|
+| proof 4: call-like nodes scanned, before = after | 28 | 50,750 | 341,285 | 7,656 |
+| proof 4: missed, before / after | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| proof 5: call lines, before = after | 28 | 50,764 | 344,674 | 6,570 |
+| proof 5: call lines whose target changed (§8 row 3) | 0 | 13 | 948 | 1 |
+| passed lines, before → after (none removed) | 9 → 9 | 5,771 → 5,905 | 9,078 → 10,979 | 587 → 696 |
+| defs (graphs made) | 12 → 12 | 12,174 → 12,296 | 19,983 → 21,643 | 2,047 → 2,153 |
+| distinct defs the added passed lines reach | 0 | 122 | 1,660 | 106 |
+| contexts | 20 → 20 | 46,785 → 47,117 | 44,667 → 48,742 | 4,041 → 4,261 |
+| time, all graphs | 13 → 5 ms | 1.10 → 0.95 s | 14.0 → 13.6 s | |
+
+**Only the owner moved.** Every changed call line (recounted by the reviewer with `comm` on the sorted splits, compiler and T3) keeps its
+file and offsets and goes from `unresolved function_typed_value` to a def: §8 row 3, a call the engine resolves to the property. The
+compiler's 13 are `nodeBuilder.typeToTypeNode(…)` and its siblings in `checker.ts`, reaching the arrows of the literal `createNodeBuilder`
+returns; T3's include `expo.stop(sessionId)` → `stop:` in `ExpoApi.ts`; V-NOC's one is `toggleCoverage()` in `NodeCodeView.tsx`, reaching
+the arrow `useCoverageHighlight` returns. **Every new def is led to**: distinct targets of the added passed lines equal the new defs on
+every project (122, 1,660, 106), none reached by a passed line before. `decl_not_in_outline` and `engine_kind_unhandled` 0 everywhere.
+
+**Proof 6, read by hand** (reviewer, `cli-w1-4a` against `cli-w1c-2`). V-NOC `TaskDetailPanel`, depth 2: identical (130 lines): a
+component reaches a store action through a selector, which this step does not claim (§9; S3's). V-NOC `useTabStore.ts`: before, `no def
+named useTabStore`; after, `useTabStore` ▸ its six actions `[Passed]` ▸ their calls (`handleNodeSelection` ▸ `codeApi.getLineage`,
+`resolveLineageFromPath`). T3 `src/workspace/LayoutCommandApprovals.ts`: `make.<locals>.isApproved [Passed]` (`wrappers: Effect.fn`, in
+`return LayoutCommandApprovals.of({…})`) is drawn under `make`, and `commandHash` ▸ `failed` moved from `make` under it; passed 4 → 5.
+
+**Proof 7, cost** (coder). The outline of vscode `src` (11,881 files, three runs, median): 28.15 s → 28.28 s, 205,045 → 207,984 lines.
+Cold request on T3's server, layer on, depth 3: `src/server.ts` 2.45 s / 621 MB → 2.49 s / 610 MB (tables 52 → 206, frontier 4 → 86: more
+defs reached); `src/auth/EnvironmentAuth.ts` 0.26 s / 464 MB → 0.27 s / 465 MB. No cost seen. Not run: proof 5 with the layer on.
+
 ## What the spikes decide
 
 - **W2 (links by name) has its evidence.** The three classes can be read from the wrapper's declaration with public items, per call,
