@@ -1,0 +1,25 @@
+== caller
+-- off
+caller
+  makeA
+    makeA.<locals>.load [Passed]
+      a
+  makeA.<locals>.load
+    a
+edges:
+caller | makeA | call makeA
+caller | makeA().load | call makeA.<locals>.load
+makeA | load | pass makeA.<locals>.load
+makeA.<locals>.load | a | call a
+-- on
+caller
+  makeA
+    makeA.<locals>.load [Passed]
+      a
+  makeA.<locals>.load
+    a
+edges:
+caller | makeA | call makeA
+caller | makeA().load | call makeA.<locals>.load
+makeA | load | pass makeA.<locals>.load
+makeA.<locals>.load | a | call a

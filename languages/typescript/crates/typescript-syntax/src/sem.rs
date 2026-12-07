@@ -70,6 +70,8 @@ pub(crate) enum NodeKind {
     JsxSelfClosingElement,
     ImportDeclaration,
     ImportEqualsDeclaration,
+    /// `return x;`: `expression` is the operand, `None` for a bare `return;`. Asked only of this kind: tsrs panics on a kind it does not handle.
+    ReturnStatement,
     Other,
 }
 
@@ -202,6 +204,7 @@ fn map_kind(kind: Kind) -> NodeKind {
         Kind::JsxSelfClosingElement => NodeKind::JsxSelfClosingElement,
         Kind::ImportDeclaration => NodeKind::ImportDeclaration,
         Kind::ImportEqualsDeclaration => NodeKind::ImportEqualsDeclaration,
+        Kind::ReturnStatement => NodeKind::ReturnStatement,
         _ => NodeKind::Other,
     }
 }

@@ -1,0 +1,9 @@
+== make
+make
+  a
+  b
+edges:
+make | register | external wrapkit register
+make | a | call a
+make | Analytics.of | external wrapkit of
+make | b | call b

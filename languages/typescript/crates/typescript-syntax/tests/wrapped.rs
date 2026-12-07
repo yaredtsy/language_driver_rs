@@ -98,14 +98,12 @@ fn the_js_fixture_has_the_outline_of_the_plan() {
 fn old_outline(text: &str, dialect: Dialect) -> Outline {
     let new = outline(text, dialect, STYLE);
     let former = former_names(text, dialect, STYLE);
-    // the entries are the defs whose `wrappers` is empty, in order
-    let plain: Vec<usize> = (0..new.defs.len())
-        .filter(|&i| new.defs[i].wrappers.is_empty())
-        .collect();
-    assert_eq!(
-        former.iter().map(|f| f.def).collect::<Vec<_>>(),
-        plain,
-        "former_names lists the defs with no wrapper, in order"
+    // the entries are the defs the code before W1 had: not a wrapped def (D76), not a member written in place (D87), in order
+    let plain: Vec<usize> = former.iter().map(|f| f.def).collect();
+    assert!(
+        plain.windows(2).all(|w| w[0] < w[1])
+            && plain.iter().all(|&i| new.defs[i].wrappers.is_empty()),
+        "former_names lists defs in order, none of them wrapped"
     );
     let at = |new_index: usize| plain.iter().position(|&i| i == new_index);
     let mut old = new.clone();
@@ -123,7 +121,7 @@ fn old_outline(text: &str, dialect: Dialect) -> Outline {
     old
 }
 
-/// The set is frozen at W1: only the code before W1 could write a `former/` file, so a fixture added later has none and is not in it. Each file
+/// The set is frozen at W1 (and W1c step 1, which added `members_in_place`): only the code before W1 could write a `former/` file, so a fixture added later has none and is not in it. Each file
 /// names its fixture (`former/<dir>/<fixture>.outline`).
 #[test]
 fn former_names_give_the_old_outline() {
@@ -151,5 +149,5 @@ fn former_names_give_the_old_outline() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 51, "the frozen set has 51 files");
+    assert_eq!(checked, 53, "the frozen set has 53 files");
 }

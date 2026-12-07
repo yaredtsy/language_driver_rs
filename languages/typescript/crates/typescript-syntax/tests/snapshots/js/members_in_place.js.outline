@@ -1,0 +1,5 @@
+Function returned [0..56] name [9..17]
+  Method returned.<locals>.load [31..51] name [31..35]
+Function concise [57..105] name [63..70]
+  Method concise.<locals>.inc [82..101] name [82..85]
+Function argument [106..162] name [115..123]

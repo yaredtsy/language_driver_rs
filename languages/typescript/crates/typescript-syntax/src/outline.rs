@@ -170,6 +170,16 @@ struct Wrapped {
     does_something: bool,
 }
 
+/// What a property of an object literal holds, when it holds a def (`Walker::member_of`).
+enum Member {
+    /// An arrow or function expression, in a literal a `const` holds (D21).
+    Arrow,
+    /// The wrapping shape (D76), in any literal (D87 (1)).
+    Wrapped(Wrapped),
+    /// An arrow or function expression, in a literal that is given back (D87 (2)).
+    GivenBack,
+}
+
 struct Walker<'p, 'a> {
     p: &'p Parsed<'a>,
     text: &'p str,
@@ -311,7 +321,19 @@ impl Walker<'_, '_> {
             NodeKind::ClassDeclaration | NodeKind::ClassExpression => self.class(n),
             NodeKind::FunctionExpression => self.function_expression(n),
             NodeKind::VariableStatement => self.variable_statement(n),
-            NodeKind::ObjectLiteral => self.object_literal(n, None, None),
+            NodeKind::ObjectLiteral => self.object_literal(n, None, None, false),
+            // `return { … }` and `(…) => ({ … })`: the literal is given back (D87 (2)); everything else under them is searched as before
+            NodeKind::ReturnStatement => {
+                let operand = self.p.expression(n);
+                for child in self.p.children(n) {
+                    if Some(child) == operand {
+                        self.visit_given_back(child);
+                    } else {
+                        self.visit(child);
+                    }
+                }
+            }
+            NodeKind::ArrowFunction => self.arrow(n),
             NodeKind::InterfaceDeclaration => self.interface(n),
             NodeKind::EnumDeclaration => self.leaf(n, DefKind::Enum),
             NodeKind::TypeAliasDeclaration => self.leaf(n, DefKind::Type),
@@ -319,7 +341,7 @@ impl Walker<'_, '_> {
             NodeKind::ExportAssignment => match self.p.expression(n) {
                 // `export default { load() {} }`: the literal is named like a default function
                 Some(e) if self.p.kind(e) == NodeKind::ObjectLiteral => {
-                    self.object_literal(e, Some("default".to_owned()), None);
+                    self.object_literal(e, Some("default".to_owned()), None, false);
                 }
                 Some(e) => self.visit(e),
                 None => {}
@@ -392,7 +414,47 @@ impl Walker<'_, '_> {
     /// Look for defs inside a function's body. Parameters are not searched.
     fn function_body(&mut self, f: RawNode) {
         if let Some(body) = self.p.body(f) {
-            self.visit(body);
+            if self.p.kind(f) == NodeKind::ArrowFunction {
+                self.visit_given_back(body);
+            } else {
+                self.visit(body);
+            }
+        }
+    }
+
+    /// An arrow that is not a def of its own (or whose def was made by the caller): search it as `visit` always did, with one difference: a body
+    /// that is an object literal is given back.
+    fn arrow(&mut self, n: RawNode) {
+        let body = self.p.body(n);
+        for child in self.p.children(n) {
+            if Some(child) == body {
+                self.visit_given_back(child);
+            } else {
+                self.visit(child);
+            }
+        }
+    }
+
+    /// **Where "given back" is decided (D87 (2)), with `visit`'s `ReturnStatement` arm and `arrow`**: `n` is the operand of a `return` or the body of an
+    /// arrow. When it is an object literal (through `as`, `satisfies`, `<T>`, parentheses) the literal is given back; anything else is searched as
+    /// `visit` does.
+    fn visit_given_back(&mut self, n: RawNode) {
+        match self.p.kind(n) {
+            NodeKind::ObjectLiteral => self.object_literal(n, None, None, true),
+            NodeKind::AsExpression
+            | NodeKind::SatisfiesExpression
+            | NodeKind::TypeAssertion
+            | NodeKind::ParenthesizedExpression => {
+                let inner = self.p.expression(n);
+                for child in self.p.children(n) {
+                    if Some(child) == inner {
+                        self.visit_given_back(child);
+                    } else {
+                        self.visit(child);
+                    }
+                }
+            }
+            _ => self.visit(n),
         }
     }
 
@@ -609,13 +671,13 @@ impl Walker<'_, '_> {
                         .as_ref()
                         .filter(|_| self.p.is_const(d))
                         .map(|name| self.scope_of(name));
-                    self.object_literal(init, name, scope);
+                    self.object_literal(init, name, scope, false);
                 }
                 // `const api = { … } as const`: its methods are named without the variable, as they always were (frozen); its arrows are named with it
                 (Some(init), Some(nm)) if self.p.is_const(d) && self.wraps_object_literal(init) => {
                     let literal = self.unwrapped(init);
                     let scope = self.name_text(nm).map(|name| self.scope_of(&name));
-                    self.object_literal(literal, None, scope);
+                    self.object_literal(literal, None, scope, false);
                 }
                 (Some(init), _) => {
                     // `const record = Effect.fn("x")(function* () { … })`: the wrapping shape (D76). Only a `const` with a plain name holds it
@@ -657,7 +719,7 @@ impl Walker<'_, '_> {
             }
             _ if self.p.kind(init) == NodeKind::ObjectLiteral => {
                 let name = self.p.name(n).and_then(|nm| self.name_text(nm));
-                self.object_literal(init, name, None);
+                self.object_literal(init, name, None, false);
             }
             _ => {
                 // `handle = useCallback(() => { … }, [])`: the wrapping shape, held by a class property (D76)
@@ -682,9 +744,16 @@ impl Walker<'_, '_> {
 
     /// The methods and accessors of an object literal are defs (the engine resolves calls to them). The literal is named by the variable
     /// or property that holds it, so `api.load`; an anonymous one adds nothing. `scope` is where its arrow and function properties are defs
-    /// (D21): the name of the literal, when it is the initializer of a `const` or nested in one, and `None` everywhere else, where a property
-    /// holding an arrow is not a def.
-    fn object_literal(&mut self, n: RawNode, name: Option<String>, scope: Option<Scope>) {
+    /// (D21): the name of the literal, when it is the initializer of a `const` or nested in one, and `None` everywhere else. `given_back` is
+    /// whether a function gives the literal back, or a literal that is (D87 (2)); only `visit_given_back` and a property value of such a literal
+    /// set it.
+    fn object_literal(
+        &mut self,
+        n: RawNode,
+        name: Option<String>,
+        scope: Option<Scope>,
+        given_back: bool,
+    ) {
         if let Some(name) = &name {
             self.enter_container(name);
         }
@@ -694,7 +763,9 @@ impl Walker<'_, '_> {
                     self.method_group(&[m]);
                 }
                 NodeKind::GetAccessor | NodeKind::SetAccessor => self.accessor(m),
-                NodeKind::PropertyAssignment => self.property_assignment(m, scope.as_ref()),
+                NodeKind::PropertyAssignment => {
+                    self.property_assignment(m, scope.as_ref(), given_back);
+                }
                 _ => self.visit(m),
             }
         }
@@ -703,37 +774,57 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// `key: value` in an object literal: a nested literal is named by the key; an arrow or function expression is a def when the literal has a
-    /// `scope`; anything else is searched for named expressions.
-    fn property_assignment(&mut self, n: RawNode, scope: Option<&Scope>) {
+    /// **The one place that says which property of an object literal holds a def** (D21, D87). `init` is the property's value, whose key names a
+    /// def. A function a `const` literal holds (`scope`): `Arrow`. A wrapping shape (D76), in any literal: `Wrapped`. An arrow or anonymous function
+    /// of a literal that is given back: `GivenBack`.
+    fn member_of(&self, init: RawNode, scope: Option<&Scope>, given_back: bool) -> Option<Member> {
+        if scope.is_some() && self.is_function_value(init) {
+            Some(Member::Arrow)
+        } else if let Some(wrapped) = self.wrapped(init) {
+            Some(Member::Wrapped(wrapped))
+        } else if given_back && self.is_function_value(init) {
+            Some(Member::GivenBack)
+        } else {
+            None
+        }
+    }
+
+    /// `key: value` in an object literal: a nested literal is named by the key; `member_of` says whether the value is a def; anything else is
+    /// searched for named expressions.
+    fn property_assignment(&mut self, n: RawNode, scope: Option<&Scope>, given_back: bool) {
         let Some(init) = self.p.initializer(n) else {
             return;
         };
         let key = self.p.name(n);
         let key_text = key.and_then(|k| self.name_text(k));
+        let key_def = key.filter(|&k| self.names_a_def(k));
         // a nested literal's arrows are named under this key; a computed key has no stable name, so nothing under it is a def
         let nested_scope = scope
             .zip(key_text.as_deref())
-            .filter(|_| key.is_some_and(|k| self.names_a_def(k)))
+            .filter(|_| key_def.is_some())
             .map(|(scope, key)| Scope {
                 name: format!("{}.{key}", scope.name),
                 former: format!("{}.{key}", scope.former),
             });
+        let nested_back = given_back && key_def.is_some();
         if self.p.kind(init) == NodeKind::ObjectLiteral {
-            self.object_literal(init, key_text, nested_scope);
-        } else if let Some(scope) = scope
-            && let Some(key) = key.filter(|&k| self.names_a_def(k))
-            && self.is_function_value(init)
-        {
-            self.property_arrow(n, key, init, scope);
-        } else if let Some(scope) = scope
-            && let Some(key) = key.filter(|&k| self.names_a_def(k))
-            && self.wrapped_property(n, key, init, scope)
-        {
-            // `load: wrap(() => { … })`: the wrapping shape, held by a property of a `const` literal (D76); done
-        } else if nested_scope.is_some() && self.wraps_object_literal(init) {
+            self.object_literal(init, key_text, nested_scope, nested_back);
+            return;
+        }
+        let member = key_def.and_then(|key| Some((key, self.member_of(init, scope, given_back)?)));
+        if let Some((key, member)) = member {
+            match member {
+                Member::Arrow => {
+                    if let Some(scope) = scope {
+                        self.property_arrow(n, key, init, scope);
+                    }
+                }
+                Member::Wrapped(wrapped) => self.wrapped_property(n, key, init, wrapped, scope),
+                Member::GivenBack => self.given_back_arrow(n, key, init),
+            }
+        } else if (nested_scope.is_some() || nested_back) && self.wraps_object_literal(init) {
             // a wrapped nested literal: its methods are named as they always were, anonymously
-            self.object_literal(self.unwrapped(init), None, nested_scope);
+            self.object_literal(self.unwrapped(init), None, nested_scope, nested_back);
         } else {
             self.visit(init);
         }
@@ -766,6 +857,41 @@ impl Walker<'_, '_> {
         self.leave();
     }
 
+    /// `load: () => { … }` in a literal that is given back (D87 (2)): named as a method written in the same place is (the containers of the
+    /// literals around it are frames already). A def when its body does something (filter (c)) or the property carries a marker (D78); the scope
+    /// opens either way. No former name: the naming rule before W1 had neither the def nor the frame.
+    fn given_back_arrow(&mut self, n: RawNode, key: RawNode, init: RawNode) {
+        let Some(text) = self.name_text(key) else {
+            return;
+        };
+        let qualname = self.qualname_of(&text);
+        let range = self.p.span(n);
+        let marked = self
+            .p
+            .body(init)
+            .is_some_and(|body| self.does_something(body))
+            || self.has_marker(range.start);
+        let index = marked.then(|| {
+            self.add(
+                Entry {
+                    name: text,
+                    kind: DefKind::Method,
+                    is_function: true,
+                    range,
+                    name_range: self.p.span(key),
+                    params: self.p.params(init),
+                    node: self.p.span(init),
+                },
+                qualname.clone(),
+                None,
+            );
+            self.defs.len() - 1
+        });
+        self.enter_new(qualname, index);
+        self.visit(init);
+        self.leave();
+    }
+
     /// The name of the literal that the variable `name` holds, where its arrows are defs (D21).
     fn scope_of(&self, name: &str) -> Scope {
         Scope {
@@ -774,20 +900,30 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// `load: wrap(() => { … })` in an object literal that has a scope: a method named under the literal, when the value has the wrapping shape.
-    /// Whether it did (and so whether it was walked).
-    fn wrapped_property(&mut self, n: RawNode, key: RawNode, init: RawNode, scope: &Scope) -> bool {
+    /// `load: wrap(() => { … })` in an object literal (D76, D87 (1)): a method named under the literal when it has a `scope` (`api.load`), and as a
+    /// method written in the same place is otherwise (`make.<locals>.load`).
+    fn wrapped_property(
+        &mut self,
+        n: RawNode,
+        key: RawNode,
+        init: RawNode,
+        wrapped: Wrapped,
+        scope: Option<&Scope>,
+    ) {
         let Some(text) = self.name_text(key) else {
-            return false;
+            return;
         };
         let holder = Holder {
-            qualname: format!("{}.{text}", scope.name),
+            qualname: match scope {
+                Some(scope) => format!("{}.{text}", scope.name),
+                None => self.qualname_of(&text),
+            },
             name: text,
             kind: DefKind::Method,
             range: self.p.span(n),
             name_range: self.p.span(key),
         };
-        self.wrapped_holder(init, holder)
+        self.hold(init, wrapped, holder);
     }
 
     /// The holder `holder` holds `init`. When `init` has the wrapping shape (D76, D79): open a `.<locals>.` scope named by the holder, with its
@@ -796,6 +932,12 @@ impl Walker<'_, '_> {
         let Some(wrapped) = self.wrapped(init) else {
             return false;
         };
+        self.hold(init, wrapped, holder);
+        true
+    }
+
+    /// The holder `holder` holds `init`, which has the wrapping shape `wrapped`: see `wrapped_holder`.
+    fn hold(&mut self, init: RawNode, wrapped: Wrapped, holder: Holder) {
         let marked = wrapped.does_something || self.has_marker(holder.range.start);
         let index = marked.then(|| {
             self.add(
@@ -818,7 +960,6 @@ impl Walker<'_, '_> {
         self.enter_new(holder.qualname, index);
         self.visit(init);
         self.leave();
-        true
     }
 
     /// Does the JSDoc block above byte `start` carry a marker of the outline's style? The reading `outline_with_nodes` gives a def afterwards.

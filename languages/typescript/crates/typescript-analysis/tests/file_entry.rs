@@ -42,10 +42,11 @@ fn tree_of(file: &str) -> String {
 
 #[test]
 fn a_store_draws_the_calls_of_its_anonymous_actions_under_the_module() {
-    // `useStore` is a wrapped def (W1): `log` and `set` are in it, so `log` is drawn under `useStore [Passed]`; `set` is a parameter, unresolved, not drawn.
+    // `useStore` is a wrapped def (W1) and `inc` an arrow of the literal its arrow gives back (W1c, D87 (2)): `inc` is a def, `[Passed]` in `useStore`, and `log`
+    // is drawn under it; `set` is a parameter, unresolved, not drawn.
     assert_eq!(
         tree_of("src/store.ts"),
-        "src/store.ts\n  useStore [Passed]\n    log\n  create\n"
+        "src/store.ts\n  useStore [Passed]\n    useStore.<locals>.inc [Passed]\n      log\n  create\n"
     );
 }
 
@@ -274,8 +275,9 @@ fn the_edges_of_the_module_are_read_at_the_files_own_offsets() {
             "src/store.ts | useStore | pass useStore",
             "src/store.ts | create | call create",
             "create | init | unresolved function_typed_value",
-            "useStore | set | unresolved function_typed_value",
-            "useStore | log | call log",
+            "useStore | inc | pass useStore.<locals>.inc",
+            "useStore.<locals>.inc | set | unresolved function_typed_value",
+            "useStore.<locals>.inc | log | call log",
         ]
     );
 }
