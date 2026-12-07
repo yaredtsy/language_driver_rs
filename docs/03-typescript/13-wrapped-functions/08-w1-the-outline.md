@@ -176,7 +176,7 @@ first; bless only to compare.
 | `const n = setTimeout(() => run(), 1)` (a global, not imported) | none |
 | `const o = pick((s) => s.tasks)` (no call inside) | none |
 | `let p = wrap(() => { run(); })`, `var q = …`, `const { r } = wrap(…)` | none |
-| `const s = a.pipe(ns.map((x) => run(x)))` (the function is an argument of an argument) | none |
+| `const s = a.pipe(ns.map((x) => run(x)))` (the function is an argument of an argument) | none at W1. **Since D88 (W1c step 2, `18b4998`): Function `s`, wrappers `a.pipe, ns.map`**: a wrapper inside a wrapper |
 | `.tsx`: `const Fwd = forwardRef((props, ref) => <div />)`, `const Page = lazy(() => import("./Page"))` | `Fwd`; `Page` (a def: `import(…)` is a call, said in the snapshot's comment) |
 | `.js`: `const { wrap } = require("lib"); const t = wrap(() => { run(); })` | Function `t` |
 | a marker in the JSDoc block above `const a = wrap(…)` | read as `a`'s marker; `plan_marker` on `a` writes it there |

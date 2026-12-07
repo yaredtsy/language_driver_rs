@@ -367,6 +367,39 @@ to in the policy rows, not on real code.
 
 **Reviewer:** TypeScript workspace 623 passed, 0 failed, 13 ignored (my run on `fbe0a07`).
 
+## W1c step 2 as built: a wrapper inside a wrapper (`18b4998`; reviewed 2026-12-07)
+
+**What it is** (D88). `Walker::wrapped` reads twice: `read(init, false)`, D76's direct reading unchanged, and only when it gives nothing
+`read(init, true)`, where an argument of the spine also carries the function when it is a call that `read` itself answers for (once per
+argument, so linear in the expression). Exactly one carrier, argument 0, every level's last callee bound at the top of the file.
+`Wrapped::wrappers` is a list, outermost first, and `Def::wrappers` is set from it. Holders, frames and former names unchanged; no analysis
+source.
+
+**Fixtures.** `nested_wrappers.{ts,js}` with `former/` copies blessed against `fbe0a07` (frozen set 55); the hand-written outline is pinned
+with its wrappers in `typescript-syntax/tests/wrapped.rs` (the snapshot format does not print them). Every case as written, including
+`wrap(fn, other(g))` → `wrappers: wrap` (the direct reading wins, `qualnames.md`). The row `member-store` passed as written in both halves;
+on `fbe0a07` it failed at the entry (no def `useCount`: nothing wrapped, and the action under a wrapped arrow was not a def either).
+Moved: the six bit-off snapshots (+4 lines each, 0 deleted); `LED_TO` 13 → 14 (`useCount`).
+
+**One W1 expectation changed, decided by D88.** `const s = a.pipe(ns.map((x) => run(x)))` was "none" at W1 (08 §5) because the function is
+an argument of an argument; it is now Function `s`, `wrappers: a.pipe, ns.map`. That is the nested reading as D88 was counted: the
+script's 108 on T3's server include such chains (`TrimmedNonEmptyString.pipe > Schema.check > Schema.makeFilter` 3, `Ref.get > Effect.map`
+3, `Effect.yieldNow.pipe > …` 2). 08 §5's row now says so. The fixture's comment above it still says "no shape" (fix with step 3).
+
+**Proofs, the coder's.** Workspace before (old `outline.rs`, new tests) 604 / 20 failed / 13, after 624 / 0 / 13. `cli-c-close outline` =
+`cli-w1c-2 outline --former` on 1,677 · 1,498 · 2,305 · 11,884 · 600 files, 0 differ. Against `cli-w1c-1`: every line gone lies inside a
+new nested holder, and no `wrappers:` line outside one changed. New `const` holders, non-test (§7 in brackets): server 103 (108), packages
+41 (41), web 21 (21), vscode 3 (3), compiler 0; with class properties and literal members, all files: 202 · 69 · 27 · 9 · 0. Renames, all
+files: 24 · 1 · 166 · 0 · 0 (web: 159 of them step 1's bare store actions, now under their store). Top chains: `Layer.unwrap > Effect.gen`
+26, `Layer.effectDiscard > Effect.gen`, `Ref.get.pipe > Effect.map` 13, `create > persist` 8 (web).
+
+**V-NOC** (reviewer, 395 files): former names equal, 0 differ. Against `cli-w1c-1`: **9** new holders, exactly §7's nine stores
+(`create, devtools` 6, `create, devtools, immer` 3); **67** lines gone, all Methods, each back as `<store>.<locals>.<name>` in its file:
+**16** renamed from the rule before W1 (the methods of `useWalkthroughStore`; §7 said 16) and **51** of step 1's bare actions (§7 said 51).
+`--renames` 23 → 39.
+
+**Reviewer:** TypeScript workspace 624 passed, 0 failed, 13 ignored (my run on `18b4998`).
+
 ## What the spikes decide
 
 - **W2 (links by name) has its evidence.** The three classes can be read from the wrapper's declaration with public items, per call,
