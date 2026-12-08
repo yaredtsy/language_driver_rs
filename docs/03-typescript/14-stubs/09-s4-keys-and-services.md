@@ -117,6 +117,45 @@ The **exact** provider of a context (the bind the request really passed, `Effect
 S0's spike 4 replaces the text counts with the checker's, and adds the shape of the bound value: (a) is only as good as the layer's
 reading of that shape (a name of a wrapped def and an object literal are read by W2 and S3; a chain is C9).
 
+### 3a. Can the program's own start be found and used?
+
+Asked by the owner on 2026-12-08: the services are set up in `main`; a request that starts at `main` passes the setup, a request
+that starts at some function does not. Can the setup be found and used anyway?
+
+**Rule (a), decided as D85, is already a setup found without `main`**: it is found per service, not per program. Next to
+`class Analytics` its file says `Layer.effect(Analytics, make)`, and that bind is what a read of `Analytics` gives when the request
+passed none. The bind is found by its row, by declaration, wherever the request starts.
+
+Where (a) is not enough, measured in S0 (T3's server, 3,707 calls of a service member, §2a):
+
+| The key's own file | Sites | A read then gives |
+|---|---|---|
+| binds it, and the binds agree | 3,282 (89%) | that bind |
+| has binds that disagree, or one that was not followed | 345 (9%) | every one of them, and the site open; how many truly disagree is not known |
+| has no bind (the implementation is chosen elsewhere: one interface, several providers) | 80 (2%) | nothing; the site open |
+
+For those two rows, only the program's start knows which implementation runs. It can be found without a guess, because **the start
+is a call of a library function**, and a row can name it: `Layer.launch(layer)`, `NodeRuntime.runMain(program)`,
+`Effect.provide(program, layer)`. By text, outside tests, T3's server has one `Layer.launch` (`src/server.ts`) and one `runMain`
+(`src/binCli.ts`).
+
+What stands between that call and "the bind of each key", also by text on T3's server: the wiring is not written at the start. It is
+a tree of layers put together in many files: `Layer.provide(` 375 lines in 63 files, `Layer.provideMerge(` 167 in 27,
+`Layer.mergeAll(` 96 in 30, nearly all inside `.pipe(…)`. Reading it is following values through library calls (S3) and through
+the chain, which format v0 cannot say ([03](03-the-design.md) §2.6).
+
+**So: possible, and a later step, not part of S4.** Two ways to use a start once it can be read, both kept for that step's design:
+
+| | How | For | Against |
+|---|---|---|---|
+| the request names it | "the tree of `onTurn`, with what `runServer` provides": the driver passes a second def, the layer reads its binds first | exact, and the person's own statement, as a user's stub is; one request shape serves tests too ("with what this test provides") | the driver and its user must know the start |
+| the analyzer finds it | the rows that start a program mark the starts; a key that (a) leaves open takes the bind of the start, when exactly one start outside tests binds it | nothing to configure | it reads a file far from the request for every such key, which is what D60 and choice (b) were turned down for; a script and a server are two starts |
+
+Either way it only **fills what (a) leaves open**, and the site keeps its open mark. Before it is designed, S4's own
+measure says how many sites that is with the real layer: at most 425 of 3,707 on T3 by the table above. **Not checked:** whether a
+library with a container (`container.bind(X).to(Y)`, a module's `providers: […]`) keeps its binds beside the key at all; there (a)
+may give little and this step would be the main road.
+
 ## 4. How the layer computes it
 
 ```
