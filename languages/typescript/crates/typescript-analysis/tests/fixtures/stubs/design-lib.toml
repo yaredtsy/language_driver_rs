@@ -1,0 +1,7 @@
+format  = 1
+package = "typescript:lib"
+
+[[function]]
+module = "typescript:lib"
+name   = "JSON.stringify"
+keeps  = ["arg0"]

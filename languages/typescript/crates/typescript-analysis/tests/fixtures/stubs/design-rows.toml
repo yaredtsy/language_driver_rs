@@ -1,0 +1,71 @@
+format  = 1
+package = "design"
+
+[[function]]
+module = "react"
+name   = "memo"
+flow   = ["arg0 -> return"]
+
+[[function]]
+module = "react"
+name   = "forwardRef"
+wraps  = ["return wraps arg0"]
+
+[[function]]
+module = "effect/Effect"
+name   = "gen"
+flow   = ["arg0.return.result -> return.result"]
+
+[[function]]
+module = "effect/Effect"
+name   = "sync"
+flow   = ["arg0.return -> return.result"]
+
+[[function]]
+module = "effect/Context"
+name   = "Service.of"
+flow   = ["arg0 -> return"]
+
+[[function]]
+module = "zustand"
+name   = "create()"
+flow   = [
+  "arg0.return -> return.return",
+  "arg0.return -> return.param0.param0",
+  "return.param0.return -> return.return",
+  "arg0.return -> return.member(getState).return",
+]
+
+[[function]]
+module = "@tanstack/react-query"
+name   = "useMutation"
+wraps  = ["return.member(mutate) wraps arg0.member(mutationFn)"]
+
+[[function]]
+module = "effect/Layer"
+name   = "effect"
+flow   = ["arg1.result -> key(arg0)"]
+
+[[function]]
+module = "effect/Layer"
+name   = "effect()"
+flow   = ["arg0.result -> key(outer.arg0)"]
+
+[[type]]
+module = "effect/Context"
+name   = "Key"
+flow   = ["key(this) -> this.result"]
+
+[[function]]
+module = "react"
+name   = "createContext"
+flow   = ["arg0 -> key(return)"]
+
+[[function]]
+module = "react"
+name   = "useContext"
+flow   = ["key(arg0) -> return"]
+
+[[function]]
+module = "react"
+name   = "noSentence"

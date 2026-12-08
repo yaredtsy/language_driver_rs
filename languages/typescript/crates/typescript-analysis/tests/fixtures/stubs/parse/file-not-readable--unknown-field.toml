@@ -1,0 +1,7 @@
+# expect: 7:1 FileNotReadable
+format = 1
+package = "p"
+[[function]]
+module = "m"
+name = "fn"
+flows = ["arg0 -> return"]

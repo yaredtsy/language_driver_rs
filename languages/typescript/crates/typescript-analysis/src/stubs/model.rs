@@ -79,10 +79,54 @@ pub(crate) enum Sentence {
     Keeps(Place),
 }
 
-/// What was wrong with one sentence. The variants are named by what is wrong.
+/// Where a row came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// Compiled into the analyzer.
+    Shipped,
+    /// Given by the user.
+    User,
+}
+
+/// Which file and line a row was read from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Origin {
+    pub(crate) file: Box<str>,
+    /// The line of the row's `[[function]]` / `[[type]]` header, counted from 1.
+    pub(crate) line: u32,
+    pub(crate) source: Source,
+}
+
+/// One row of a stub file: what is said about one function or type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Row {
+    pub(crate) target: Target,
+    pub(crate) origin: Origin,
+    pub(crate) flow: Vec<Flow>,
+    pub(crate) wraps: Vec<Wraps>,
+    pub(crate) keeps: Vec<Place>,
+}
+
+/// What was wrong in a stub file, and where. `line` and `column` count from 1; a column counts characters.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub(crate) struct StubProblem {
+    pub(crate) origin: String,
+    pub(crate) line: u32,
+    pub(crate) column: u32,
+    pub(crate) what: StubProblemKind,
+}
+
+/// What was wrong with one sentence, or with the file. The variants are named by what is wrong.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub(crate) enum StubProblemKind {
+    /// The text is not TOML, or has a field this format does not know, or lacks one it requires. `toml`'s own message.
+    FileNotReadable { message: Box<str> },
+    /// `format` is not 1: a newer file is never half-read.
+    UnsupportedFormat { found: i64 },
+    /// A `name` that is not `segment ( "." segment )* ( "()" )*`.
+    BadRowName,
     /// The text does not follow the grammar; reading stopped at this byte of the sentence.
     NotASentence { offset: usize },
     /// `this` in a `[[function]]` row whose name has no dot: there is no receiver.

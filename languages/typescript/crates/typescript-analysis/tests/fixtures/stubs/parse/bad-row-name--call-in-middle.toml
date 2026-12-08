@@ -1,0 +1,7 @@
+# expect: 6:8 BadRowName
+format = 1
+package = "p"
+[[function]]
+module = "m"
+name = "f().g"
+

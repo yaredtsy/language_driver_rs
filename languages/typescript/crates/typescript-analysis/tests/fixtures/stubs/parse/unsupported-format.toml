@@ -1,0 +1,7 @@
+# expect: 2:10 UnsupportedFormat
+format = 2
+package = "p"
+[[function]]
+module = "m"
+name = "fn"
+flow = ["arg0 -> return"]

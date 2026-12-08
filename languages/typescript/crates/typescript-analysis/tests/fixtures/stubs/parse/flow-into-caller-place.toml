@@ -1,0 +1,15 @@
+# expect: 11:9 FlowIntoCallerPlace
+format = 1
+package = "p"
+[[function]]
+module = "m"
+name = "a"
+flow = ["arg0 -> return"]
+[[function]]
+module = "m"
+name = "b"
+flow = ["return -> arg0"]
+[[function]]
+module = "m"
+name = "c"
+flow = ["arg0 -> return"]
