@@ -152,7 +152,7 @@ opens a `.<locals>.` frame named by the holder whether or not there is a def (D7
 - **Wrapper text** is rebuilt from the nodes, so a method called on a call's result reads as a member of that call's callee:
   `schema.object({}).refine(fn)` → `schema.object.refine`, `z.object({…}).superRefine(fn)` → `z.object.superRefine`.
 - **Tests**: `tests/wrapped.rs` pins the three fixtures' outlines with `wrappers` and markers (the testkit's `format_outline`, in core,
-  does not print `wrappers`: printing it waits for commit 5, which builds Python anyway). `former_names_give_the_old_outline` compares
+  does not print `wrappers`: printing it waits for commit 5, which builds Python anyway; commit 5 is out of v0.5.0 by D89). `former_names_give_the_old_outline` compares
   `former_names` with `tests/snapshots/former/`, the old code's outline of the 51 fixtures that existed at W1, a frozen set.
 
 **Engine items:** none new. The rule reads `kind`, `arguments`, `expression`, `name`, `body`, `children`, `span`, `slice`, `params`,

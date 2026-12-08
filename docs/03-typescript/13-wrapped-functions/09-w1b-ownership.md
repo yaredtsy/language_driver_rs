@@ -166,7 +166,7 @@ wrapper yet and nothing can move:
 | 3 | §2.1 and §2.2: the walk's flag and the by-name answer read `Def.wrappers` | `typescript-analysis` | nothing: no def has a wrapper. The code is not yet reached by a test, and the next commit is what tests it |
 | 4a | the rule (08 §2, with D78, D79, D80), `former_names` and `outline --former` / `--renames`, the outline fixtures of 08 §5, and every existing snapshot the rule moves, each listed with its reason | `typescript-syntax`, `typescript-cli`, snapshots of `typescript-analysis` | the outline, and the existing trees of files with a wrapped function |
 | 4b | the rows of §3 (written into `policy.md` by the reviewer just before), their fixture project `tests/fixtures/wrapped` and two context fixtures, their snapshots, the test of §4 proof 2, a file-entry test of a top-level wrapped def | `typescript-analysis` tests | the new rows |
-| 5 | Python fills `wrappers` from decorators | `python-syntax` | Python's outline snapshots gain the field; no name moves |
+| 5 | Python fills `wrappers` from decorators. **Not in `typescript-v0.5.0`** (D89): a later Python release | `python-syntax` | Python's outline snapshots gain the field; no name moves |
 
 Commit 4 is two commits (split 2026-12-04, before its prompt): one sitting could not hold the rule, the former names, every moved snapshot and nine new rows, and the renames on real code (proof 3 of 08) are reviewed before new rows are blessed. 4a keeps every test green by blessing the existing snapshots the rule moves; the new rows of `policy.md` name fixtures that 4b adds, so they go into `policy.md` just before 4b. After 4b the reviewer removes one guard of commit 3 at a time and sees a row fail, since commit 3 had no test of its own.
 
