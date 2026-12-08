@@ -1,0 +1,15 @@
+Function run [227..277] name [244..247] (args)
+Interface S [304..334] name [314..315]
+  Method S.inc [320..332] name [320..323]
+Function s [416..535] name [422..423] (set)
+  Method s.<locals>.inc [482..517] name [482..485]
+Function C [551..629] name [557..558] (p, r)
+Function L [698..767] name [704..705]
+  Function L.<locals>.h [732..747] name [741..742]
+Function w [887..942] name [893..894]
+Function f [1148..1213] name [1157..1158] (local)
+Function qm [1414..1444] name [1420..1422] marker="marked"
+Class C2 [1466..1537] name [1472..1474]
+  Method C2.handle [1479..1535] name [1479..1485]
+Function make [1583..1694] name [1592..1596]
+  Method make.<locals>.run [1619..1685] name [1619..1622]

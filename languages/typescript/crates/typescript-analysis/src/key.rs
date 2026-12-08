@@ -4,6 +4,7 @@
 //! zeros. Every other key's digest is core's `digest` of its canonical form, made once, when the key is first met (`docs/02-tree-rules/08-the-digest-and-scenario-levels.md` §1).
 
 use indexmap::IndexSet;
+use rustc_hash::FxHashSet;
 use serde::Serialize;
 
 use analyzer_core::graph::{StableDef, digest};
@@ -356,7 +357,7 @@ pub(crate) struct Keys {
     table: IndexSet<KeyData>,
     digests: Vec<[u8; 16]>,
     /// The digests made so far, to see that no two keys share one (a set, so the check costs one lookup, not a pass over `digests`). Kept in every build.
-    seen: std::collections::HashSet<[u8; 16]>,
+    seen: FxHashSet<[u8; 16]>,
     /// How many keys of this request were given a digest another key already had (`seen_before`): `Graph::new` would merge their contexts. Zero unless the
     /// canonical form lost a difference; the request counts it as `key_digest_collision`.
     collisions: u64,
@@ -375,7 +376,7 @@ impl Keys {
         Keys {
             table,
             digests: vec![[0; 16]],
-            seen: std::collections::HashSet::new(),
+            seen: FxHashSet::default(),
             collisions: 0,
         }
     }

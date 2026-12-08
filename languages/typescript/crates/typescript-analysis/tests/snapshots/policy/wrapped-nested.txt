@@ -1,0 +1,41 @@
+== outer
+outer
+  outer.<locals>.make [Passed]
+    a
+    outer.<locals>.make.<locals>.send [Passed]
+      b
+      outer.<locals>.make.<locals>.send.<locals>.helper
+        c
+edges:
+outer | make | pass outer.<locals>.make
+outer | fn | external wrapkit fn
+outer | fn("make") | unresolved no_declaration
+outer.<locals>.make | a | call a
+outer.<locals>.make | send | pass outer.<locals>.make.<locals>.send
+outer.<locals>.make | wrap | external wrapkit wrap
+outer.<locals>.make.<locals>.send | b | call b
+outer.<locals>.make.<locals>.send | helper | call outer.<locals>.make.<locals>.send.<locals>.helper
+outer.<locals>.make.<locals>.send.<locals>.helper | c | call c
+== outer.<locals>.make
+outer.<locals>.make
+  a
+  outer.<locals>.make.<locals>.send [Passed]
+    b
+    outer.<locals>.make.<locals>.send.<locals>.helper
+      c
+edges:
+outer.<locals>.make | a | call a
+outer.<locals>.make | send | pass outer.<locals>.make.<locals>.send
+outer.<locals>.make | wrap | external wrapkit wrap
+outer.<locals>.make.<locals>.send | b | call b
+outer.<locals>.make.<locals>.send | helper | call outer.<locals>.make.<locals>.send.<locals>.helper
+outer.<locals>.make.<locals>.send.<locals>.helper | c | call c
+== outer.<locals>.make.<locals>.send
+outer.<locals>.make.<locals>.send
+  b
+  outer.<locals>.make.<locals>.send.<locals>.helper
+    c
+edges:
+outer.<locals>.make.<locals>.send | b | call b
+outer.<locals>.make.<locals>.send | helper | call outer.<locals>.make.<locals>.send.<locals>.helper
+outer.<locals>.make.<locals>.send.<locals>.helper | c | call c

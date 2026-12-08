@@ -37,6 +37,10 @@ pub struct Def {
     /// Just the name, for "reveal in editor".
     pub name_range: Span,
     pub params: Vec<String>,
+    /// The calls this function is written inside, outermost first, as the text of each callee without its arguments:
+    /// `["Effect.fn"]`, `["forwardRef"]`; in Python the decorators, `["app.route", "login_required"]`. Empty for a plain def.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub wrappers: Vec<String>,
     /// The marker text found on this def, exactly as written.
     pub marker: Option<String>,
     /// A parse error lies inside this def.
@@ -61,6 +65,7 @@ impl Def {
             range,
             name_range,
             params: Vec::new(),
+            wrappers: Vec::new(),
             marker: None,
             syntax_error: false,
         }
@@ -128,6 +133,16 @@ mod tests {
         );
         d.parent = parent;
         d
+    }
+
+    #[test]
+    fn wrappers_are_written_only_when_there_are_some() {
+        let mut d = def("f", None, 0);
+        let plain = serde_json::to_value(&d).unwrap();
+        assert!(plain.get("wrappers").is_none(), "{plain}");
+        d.wrappers = vec!["wrap".to_owned()];
+        let wrapped = serde_json::to_string(&d).unwrap();
+        assert!(wrapped.contains(r#""wrappers":["wrap"]"#), "{wrapped}");
     }
 
     #[test]

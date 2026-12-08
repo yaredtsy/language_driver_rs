@@ -304,3 +304,56 @@ fn wire_and_graph_cannot_both_be_asked() {
     );
     assert_eq!(out.status.code(), Some(2));
 }
+
+fn write_wrapped(dir: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("ts-cli-{dir}-{}.ts", std::process::id()));
+    std::fs::write(
+        &path,
+        "import { wrap } from \"./lib\";\ndeclare function run(): void;\nconst a = wrap(() => {\n  run();\n  function inner() {}\n});\nconst api = { load: () => { function h() {} } };\nfunction plain() {}\n",
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn outline_shows_wrappers_and_the_former_views_show_the_old_rule() {
+    let file = write_wrapped("views");
+    let path = file.to_str().unwrap();
+    let text = |args: &[&str]| {
+        let out = cli(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    // a wrapped def ends its line with its wrapper, and what is inside it is named under it
+    let current = text(&["outline", path]);
+    assert_eq!(
+        current,
+        "Function run  2:1-2:30\n\
+         Function a  3:1-6:4  wrappers: wrap\n  Function a.<locals>.inner  5:3-5:22\n\
+         Method api.load  7:15-7:46\n  Function api.load.<locals>.h  7:29-7:44\n\
+         Function plain  8:1-8:20\n"
+    );
+    // the old rule: no wrapped def, the old names and parents, the same format
+    let former = text(&["outline", path, "--former"]);
+    assert!(!former.contains("wrappers"), "{former}");
+    assert!(former.contains("\nFunction inner  5:3-5:22\n"), "{former}");
+    assert!(former.contains("\nFunction api.h  7:29-7:44\n"), "{former}");
+    assert!(!former.contains("Function a "), "{former}");
+    // the renames: each old def the old rule named otherwise, in source order
+    assert_eq!(
+        text(&["outline", path, "--renames"]),
+        "inner -> a.<locals>.inner\napi.h -> api.load.<locals>.h\n"
+    );
+    assert_eq!(
+        cli(&["outline", path, "--former", "--renames"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(cli(&["files", "d", "f", "--former"]).status.code(), Some(2));
+    std::fs::remove_file(file).unwrap();
+}

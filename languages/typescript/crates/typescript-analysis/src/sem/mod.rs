@@ -54,12 +54,12 @@ mod uncovered;
 mod view;
 
 use collect::{Body, Collector};
-pub(crate) use handed::Handed;
+pub(crate) use handed::{HandOvers, Handed};
 use project::{
     INFERRED, Owner, find_owner, inferred_config, place_between, relative_to, to_engine_path,
     under_root,
 };
-pub(crate) use resolve::{Fits, FunctionOrigin, Init, Resolved, Why};
+pub(crate) use resolve::{Fits, FunctionOrigin, Init, Resolved, SiteFacts, Why};
 pub(crate) use stamps::Stamps;
 pub(crate) use uncovered::Uncovered;
 pub(crate) use view::{UNHANDLED_KEY, counted};
@@ -108,6 +108,17 @@ pub(crate) struct FileDefs {
     /// the same text is named by where it is (D34), so a def's id is the same in every request, whatever else the request reaches. `false` for a def with no
     /// marker.
     pub(crate) owns_marker: Vec<bool>,
+}
+
+impl FileDefs {
+    /// The def the outline made of a function written inside the call that the holder named at `name` holds (`Def::wrappers` not empty): `make` for
+    /// the name `make` in `const make = gen(function* () { … })`. The holder's name is the def's `name_range`.
+    pub(crate) fn wrapped_def_named_at(&self, name: Span) -> Option<usize> {
+        self.outline
+            .defs
+            .iter()
+            .position(|def| !def.wrappers.is_empty() && def.name_range == name)
+    }
 }
 
 /// The defs of one file made so far, one per marker style (a marker is read by its label, so another label is another outline). A file is read in

@@ -120,7 +120,7 @@ fn body_of<'p>(
     }
     // What the body hands over is a site too (D22): the def's context, at the name, marked passed. It is walked like a call, so what it calls is in the
     // graph, and the edge says it is not one. Placed among the calls by where the name is.
-    let hand_overs = lang.sem.handed_over(f, lang.style);
+    let hand_overs = lang.handed_over(f);
     let start = lang.sem.range_of(f, lang.style).start;
     for held in &hand_overs.handed {
         if let Some(at) = held.at {
@@ -160,7 +160,8 @@ fn resolve<'p>(
     site_index: usize,
     env: Option<&Env>,
 ) -> (Vec<Target<TypeScript<'p>>>, bool) {
-    let (found, facts) = lang.sem.callee_with_facts(f, site_index, lang.style);
+    let answer = lang.callee_with_facts(f, site_index);
+    let (found, facts) = (&answer.0, answer.1);
     if facts.getter_result {
         lang.note_uncovered(&[Uncovered::GetterResultCall]);
     }
@@ -176,7 +177,7 @@ fn resolve<'p>(
     }
     let spoken = match env {
         Some(env) if lang.knows(Caps::PARAMS) => {
-            resolve_from_env(lang, env, f, site_index, &found, facts.jsx)
+            resolve_from_env(lang, env, f, site_index, found, facts.jsx)
         }
         _ => None,
     };
@@ -493,7 +494,7 @@ fn members<'p>(
                 Some(func) => {
                     // the tripwire: the checker agrees that the function fits the callee's type, or the layer says it could not ask (inside generic code).
                     // A failure is drawn, counted, and marked at the site with its own reason (D61); it does not open the value.
-                    match lang.sem.fits(f, site_index, func, lang.style) {
+                    match lang.fits(f, site_index, func) {
                         Fits::Yes => {}
                         Fits::Unchecked => lang.note_walk(VALUE_TYPE_UNCHECKED),
                         Fits::No => {

@@ -1,0 +1,9 @@
+== caller
+caller
+edges:
+caller | record | external wrapkit fn()()
+== record
+record
+  send
+edges:
+record | send | call send

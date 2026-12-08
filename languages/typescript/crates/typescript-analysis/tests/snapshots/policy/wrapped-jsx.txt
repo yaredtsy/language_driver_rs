@@ -1,0 +1,14 @@
+== Page
+Page
+  Page.<locals>.Fwd [Passed]
+    measure
+edges:
+Page | Fwd | pass Page.<locals>.Fwd
+Page | forwardRef | external wrapkit forwardRef
+Page | Fwd | external wrapkit forwardRef()
+Page.<locals>.Fwd | measure | call measure
+== Page.<locals>.Fwd
+Page.<locals>.Fwd
+  measure
+edges:
+Page.<locals>.Fwd | measure | call measure

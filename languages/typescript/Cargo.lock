@@ -768,6 +768,7 @@ dependencies = [
  "bitflags",
  "indexmap",
  "memory-stats",
+ "rustc-hash",
  "serde",
  "serde_json",
  "smallvec",

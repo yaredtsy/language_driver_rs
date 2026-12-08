@@ -23,6 +23,11 @@ const MAX_ROUNDS: usize = 32;
 pub(crate) trait World {
     /// The table of `def`'s body; `None` when it has none.
     fn flow(&self, def: DefId) -> Option<Arc<Flow>>;
+    /// The nearest def of the outline that holds `def` (`Flow::around`): `None` for a def at the top of its file. A fact of the outline, so a world that has
+    /// no table to read it from need not make one; the default body reads it from the table, for the worlds that are made of tables.
+    fn around(&self, def: DefId) -> Option<DefId> {
+        self.flow(def).and_then(|flow| flow.around)
+    }
     /// A join passed the cap of a value set: the world counts it (`value_widened_set`). No default body, so a world cannot forget to count.
     fn widened(&self);
     /// Whether the layer runs with all of `caps` (a phase whose bit is off is the phase before it).
@@ -83,6 +88,10 @@ struct Quiet<'w>(&'w dyn World);
 impl World for Quiet<'_> {
     fn flow(&self, def: DefId) -> Option<Arc<Flow>> {
         self.0.flow(def)
+    }
+
+    fn around(&self, def: DefId) -> Option<DefId> {
+        self.0.around(def)
     }
 
     fn widened(&self) {}

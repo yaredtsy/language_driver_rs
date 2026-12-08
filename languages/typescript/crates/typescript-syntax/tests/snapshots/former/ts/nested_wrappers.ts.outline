@@ -1,0 +1,7 @@
+Function run [227..277] name [244..247] (args)
+Interface S [304..334] name [314..315]
+  Method S.inc [320..332] name [320..323]
+Function h [732..747] name [741..742]
+Function f [1148..1213] name [1157..1158] (local)
+Class C2 [1466..1537] name [1472..1474]
+Function make [1583..1694] name [1592..1596]

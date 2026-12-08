@@ -678,7 +678,8 @@ fn a_marker_on_a_property_arrow_does_not_touch_its_neighbours_or_the_names_insid
         .map(|d| d.qualname.clone())
         .collect();
     assert_eq!(before, after);
-    assert_eq!(before, ["api.load", "api.inner", "api.other"]);
+    // D80: the arrow opens a scope, so what is inside it is named under it
+    assert_eq!(before, ["api.load", "api.load.<locals>.inner", "api.other"]);
     // the neighbour has no marker
     let other = outline(&marked, Dialect::Ts, STYLE)
         .defs

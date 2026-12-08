@@ -28,6 +28,7 @@ tsrs_checker      = { workspace = true }
 tsrs_tsoptions    = { workspace = true }
 tsrs_vfs          = { workspace = true }
 indexmap          = { workspace = true }
+rustc-hash        = { workspace = true }
 bitflags          = { workspace = true }
 smallvec          = { workspace = true }
 serde             = { workspace = true }

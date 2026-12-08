@@ -54,6 +54,34 @@ pub fn outline(text: &str, dialect: Dialect, style: MarkerStyle<'_>) -> Outline 
     outline::outline(text, dialect, style)
 }
 
+/// For each def of `outline(text, …)` that the naming rule before `typescript-v0.5.0` also had (every def whose `wrappers` is empty), in the order of
+/// `outline(text, …).defs`: what that rule called it. The renames of D79 and D80 are exactly the entries whose qualname or parent differ from the
+/// outline's. A pure function of the text, for the proof that nothing else moved.
+pub fn former_names(text: &str, dialect: Dialect, style: MarkerStyle<'_>) -> Vec<FormerName> {
+    outline::former_names(text, dialect, style)
+}
+
+/// What the naming rule before `typescript-v0.5.0` gave one def.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FormerName {
+    /// Index into `outline(text, …).defs`.
+    pub def: usize,
+    pub qualname: String,
+    /// Index into `outline(text, …).defs` of the def the old rule gave as parent.
+    pub parent: Option<usize>,
+}
+
+impl FormerName {
+    pub(crate) fn new(def: usize, qualname: String, parent: Option<usize>) -> Self {
+        Self {
+            def,
+            qualname,
+            parent,
+        }
+    }
+}
+
 /// `outline`, and for each def the byte span of the syntax node it names, in the order of `Outline::defs`. That node is the one whose body is the def's
 /// body (the function, method, accessor, constructor, arrow or function expression, or the class), or the declaration of a def with no body (an
 /// interface and its method signatures, an enum, a type alias, a namespace). It is not always where `Def::range` starts: an overloaded def's range runs
@@ -145,7 +173,7 @@ impl std::error::Error for Skip {}
 pub fn marker(text: &str, dialect: Dialect, def: &Def, style: MarkerStyle<'_>) -> Option<String> {
     match style.placement {
         Placement::Docstring => sem::with_parsed(text, dialect, |p| {
-            if !outline::has_def(p, def) {
+            if !outline::has_def(p, text, style, def) {
                 return None;
             }
             marker::marker_of(text, &p.above(def.range.start), style.label)
@@ -167,7 +195,7 @@ pub fn plan_marker(
     }
     sem::with_parsed(text, dialect, |p| {
         // the edit is placed by the def's offsets: they must be this text's
-        if !outline::has_def(p, def) {
+        if !outline::has_def(p, text, style, def) {
             return Err(Skip::UnknownDef);
         }
         let errors: Vec<Span> = p

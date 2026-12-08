@@ -722,6 +722,34 @@ fn entries_of<'s>(sem: &'s Sem, file: &str, text: &str) -> Vec<(String, Func<'s>
     entries
 }
 
+/// `around_of` is a fact of the outline: for every def of these fixtures, and the file's own code, it is what the def's table says `around` is. Three
+/// fixtures: a closure over `self`, a field arrow, and three levels of nesting (`outer` > `middle` > `inner`), so `Some` and `None` are both met.
+#[test]
+fn around_of_agrees_with_the_table() {
+    let mut some = 0;
+    let mut none = 0;
+    for fixture in ["capture-self", "field-arrow-captures", "capture-two-levels"] {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/context")
+            .join(fixture);
+        let sem = Sem::open(&root, Path::new("src/main.ts")).unwrap();
+        let text = std::fs::read_to_string(root.join("src/main.ts")).unwrap();
+        for (name, func) in entries_of(&sem, "src/main.ts", &text) {
+            let id = sem.def_id(func);
+            let flow = sem
+                .flow(id, STYLE)
+                .unwrap_or_else(|| panic!("{fixture}: no table for {name}"));
+            assert_eq!(sem.around_of(id, STYLE), flow.around, "{fixture}: {name}");
+            if flow.around.is_some() {
+                some += 1;
+            } else {
+                none += 1;
+            }
+        }
+    }
+    assert!(some > 0 && none > 0, "some {some}, none {none}");
+}
+
 /// The tables of every def of `file` in `root`, in outline order, then the file's own code, as `== <qualname>` and `show_table`.
 fn tables_of(root: &Path, file: &str) -> String {
     let sem = Sem::open(root, Path::new(file)).unwrap();

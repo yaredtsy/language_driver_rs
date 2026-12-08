@@ -1,0 +1,46 @@
+== routes
+-- off
+routes
+  routes.<locals>.GET [Passed]
+    audit
+  withAuth
+    check
+  routes.<locals>.GET [Passed]
+    audit
+edges:
+routes | GET | pass routes.<locals>.GET
+routes | withAuth | call withAuth
+routes | GET | pass routes.<locals>.GET
+routes.<locals>.GET | audit | call audit
+withAuth | check | call check
+withAuth | handler | unresolved function_typed_value
+-- on
+routes
+  routes.<locals>.GET [Passed]
+    audit
+  withAuth
+    check
+    routes.<locals>.GET
+      audit
+  routes.<locals>.GET [Passed]
+    audit
+edges:
+routes | GET | pass routes.<locals>.GET
+routes | withAuth | call withAuth @6f5c8b6f
+routes | GET | pass routes.<locals>.GET
+routes.<locals>.GET | audit | call audit
+withAuth @6f5c8b6f | check | call check
+withAuth @6f5c8b6f | handler | call routes.<locals>.GET
+== withAuth
+-- off
+withAuth
+  check
+edges:
+withAuth | check | call check
+withAuth | handler | unresolved function_typed_value
+-- on
+withAuth
+  check
+edges:
+withAuth | check | call check
+withAuth | handler | unresolved function_typed_value

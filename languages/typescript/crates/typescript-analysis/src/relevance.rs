@@ -3,7 +3,7 @@
 //!
 //! Neutral, as `needs` is: it imports nothing from `sem` and asks only `World`, so a test answers it with tables made by hand.
 
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 
 use crate::eval::World;
 use crate::flow::{DefId, Expr, Flow, FlowKind, Part};
@@ -49,7 +49,7 @@ pub(crate) fn relevant(world: &dyn World, def: DefId) -> Box<[bool]> {
         marks.atoms(&held.value);
     }
     // a nested def named anywhere in the table is given what it needs: a variable of this def that it needs is read by the code it makes
-    let mut named: HashSet<DefId> = HashSet::new();
+    let mut named: FxHashSet<DefId> = FxHashSet::default();
     let mut nested: Vec<DefId> = Vec::new();
     each_expr(&flow, reads, &mut |expr| {
         // a field read still names the initializer (TC5 step 4c, review 3.4): the def it gives without `INSTANCES`, and what the field starts as with it

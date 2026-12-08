@@ -125,6 +125,14 @@ impl Session {
         )
     }
 
+    /// How many body tables (the context layer's reading of one def) the program has built since it was opened. A measure of cost, not part of any answer:
+    /// with the layer off it does not grow. `0` while the session has no program.
+    pub fn tables_built(&self) -> u64 {
+        self.project
+            .as_ref()
+            .map_or(0, |project| project.sem.tables_built())
+    }
+
     /// The options the session was opened with. Only `testing` asks for it.
     #[cfg(feature = "__testing")]
     pub(crate) fn options(&self) -> &Options {

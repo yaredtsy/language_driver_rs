@@ -4,12 +4,11 @@
 //! trusted when no use of the variable that holds it, in the whole scope of that variable and in every function it is handed to, can change its members. The
 //! table says what each variable is used for (`Uses`, step 3a); this module follows the variables a value is passed on to and answers for all of them at once.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::eval::World;
-use crate::flow::{DefId, Expr, Flow, Uses, VarId};
-use crate::needs::{Reads, each_expr};
+use crate::flow::{DefId, Uses, VarId};
 
 /// The names of the methods called on a variable's object, and on every object it reaches (`08-tc4` §10, step 4d, D68): only a method that is **called** can
 /// write the object it is a member of, so what is called is what the read of an object checks.
@@ -215,68 +214,6 @@ pub(crate) fn uses_calls(world: &dyn World, uses: &Uses) -> Calls {
     calls
 }
 
-/// The key of the counter in `Stats.language`: a body's rows that are trusted and on which a method is called (Q-TC9).
-pub(crate) const MEMBER_CALL_ON_TRUSTED: &str = "member_call_on_trusted";
-/// A body that is not a class member and whose `this` is not trusted (Q-TC9).
-pub(crate) const THIS_WRITTEN_OUTSIDE_CLASS: &str = "this_written_outside_class";
-/// The exported rows of a file's own code that a body reads: never trusted, so their objects are read open (`08-tc4` §5, N5).
-pub(crate) const MODULE_OBJECT_SHARED: &str = "module_object_shared";
-
-/// The three counts of one body (`08-tc4` §10, step 3c).
-pub(crate) struct BodyCounts {
-    pub(crate) member_call_on_trusted: u64,
-    pub(crate) this_written_outside_class: u64,
-    pub(crate) module_object_shared: u64,
-}
-
-/// What `flow`, the table of `def`, says for the three counters.
-pub(crate) fn body_counts(world: &dyn World, def: DefId, flow: &Flow) -> BodyCounts {
-    let member_call_on_trusted = flow
-        .vars
-        .iter()
-        .filter(|row| row.capable && row.uses.receiver)
-        .filter(|row| world.trust(VarId { def, at: row.at }).trusted)
-        .count() as u64;
-    let this_written_outside_class = u64::from(
-        flow.this_uses
-            .as_ref()
-            .is_some_and(|uses| !uses_trusted(world, uses)),
-    );
-    // the variables of the file's own code that the table reads, anywhere in an expression, each once
-    let mut read: BTreeSet<VarId> = BTreeSet::new();
-    // `body_counts` runs only with the bit, so `each_expr` enters every expression inside a member read, an object and a default
-    each_expr(
-        flow,
-        Reads {
-            objects: true,
-            instances: false,
-        },
-        &mut |expr| {
-            if let Expr::Var(var) = expr
-                && var.def.index().is_none()
-            {
-                read.insert(*var);
-            }
-        },
-    );
-    let module_object_shared = read
-        .into_iter()
-        .filter(|var| {
-            world.flow(var.def).is_some_and(|table| {
-                table.var_index(var.at).is_some_and(|row| {
-                    let row = &table.vars[row];
-                    row.capable && row.uses.exported
-                })
-            })
-        })
-        .count() as u64;
-    BodyCounts {
-        member_call_on_trusted,
-        this_written_outside_class,
-        module_object_shared,
-    }
-}
-
 /// The variables that hold parameter `index` of `def` in its body: the parameter's own row when it is named, the variables of its pattern when it is not.
 /// `None` when the parameter cannot be followed, which makes what was passed to it bad: no table for `def`; an argument past the last parameter (`arguments`
 /// can read it); a rest parameter (it holds a list); a pattern parameter that escapes; a named parameter with no row.
@@ -305,7 +242,7 @@ mod tests {
 
     use super::*;
     use crate::caps::Caps;
-    use crate::flow::{Expr, Flow, MemberOf, Param, Part, Uses, Var};
+    use crate::flow::{Expr, Flow, MemberOf, Param, Uses, Var};
     use crate::nested::{CaptureList, ObjectData};
     use crate::value::{Captures, ObjectId, Value};
 
@@ -472,14 +409,6 @@ mod tests {
             around: None,
             this_uses: None,
             arrow: false,
-        })
-    }
-
-    /// A table of a def that is not function-like, with these rows and what it does with its `this`.
-    fn with_this(vars: Vec<Var>, this_uses: Option<Uses>) -> Arc<Flow> {
-        Arc::new(Flow {
-            this_uses,
-            ..Arc::try_unwrap(table(vec![], vars)).expect("made here, held once")
         })
     }
 
@@ -879,78 +808,6 @@ mod tests {
         assert!(uses_trusted(&world, &passed(&[(2, 0)])));
         assert!(!uses_trusted(&world, &passed(&[(3, 0)])));
         assert!(!uses_trusted(&world, &passed(&[(4, 0)])));
-    }
-
-    #[test]
-    fn the_counts_of_a_body() {
-        let receiver = |escapes: bool| Uses {
-            receiver: true,
-            escapes,
-            ..Uses::default()
-        };
-        let exported = Uses {
-            exported: true,
-            ..Uses::default()
-        };
-        let module = DefId::new(0, 0, None);
-        let at = |at: u32| VarId { def: module, at };
-        // the file's rows: 1 and 2 are exported, 3 is not
-        let file = with_this(
-            vec![
-                row(1, None, exported.clone()),
-                row(2, None, exported),
-                row(3, None, clean()),
-            ],
-            None,
-        );
-        let counts = |this_uses: Option<Uses>, reads: Vec<Expr>| {
-            // one trusted receiver, one that escapes, one trusted with no method called on it, and one that is not capable and would be trusted, with a
-            // receiver: not counted (data has no method to write through `this`)
-            let body = with_this(
-                vec![
-                    Var {
-                        assigned: reads.into(),
-                        ..row(1, None, receiver(false))
-                    },
-                    row(2, None, receiver(true)),
-                    row(3, None, clean()),
-                    Var {
-                        capable: false,
-                        ..row(4, None, receiver(false))
-                    },
-                ],
-                this_uses,
-            );
-            let mut world = world(vec![(1, Arc::clone(&body))]);
-            world.flows.insert(module, Arc::clone(&file));
-            body_counts(&world, d(1), &body)
-        };
-        let nothing = counts(None, vec![]);
-        assert_eq!(nothing.member_call_on_trusted, 1);
-        assert_eq!(nothing.this_written_outside_class, 0);
-        assert_eq!(nothing.module_object_shared, 0);
-        assert_eq!(
-            counts(Some(Uses::default()), vec![]).this_written_outside_class,
-            0
-        );
-        assert_eq!(
-            counts(Some(escapes()), vec![]).this_written_outside_class,
-            1
-        );
-        // the file's row 1 is read inside an object's part and again as the default of a pattern element; row 2 only inside a member inside that default;
-        // row 3 is not exported; a row of the body itself is not the file's
-        let reads = vec![
-            Expr::Object(Box::new([
-                Part::Named("a".into(), Expr::Var(at(1))),
-                Part::Named("b".into(), Expr::Var(at(3))),
-                Part::Named("c".into(), Expr::Var(VarId { def: d(1), at: 1 })),
-            ])),
-            Expr::Default(
-                Box::new(Expr::Member(Box::new(Expr::Var(at(2))), "k".into())),
-                Box::new(Expr::Var(at(1))),
-            ),
-        ];
-        assert_eq!(counts(None, reads).module_object_shared, 2);
     }
 
     // ---- TC4 step 4d: the methods called ------------------------------------------------------------------------------------------------------------------

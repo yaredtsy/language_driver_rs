@@ -22,9 +22,9 @@ export class WithTwoFields {
 export class WithArrowField {
   onClick = () => side();
 }
-// a call inside an anonymous function that is only part of an initializer stays with the class body
+// not a wrapping call (the spine's last callee is a method of an array literal): its calls stay with the class body
 export class WithWrappedArrow {
-  x = make(() => inner());
+  x = [0].map(() => inner());
 }
 export class WithConstructor {
   x = side();
@@ -73,7 +73,7 @@ export function constructsTwice() {
   new WithField();
   new WithField();
 }
-// side(), make(), inner(): 3
+// side(), make(): 2. y is a wrapped def (W1, D76): inner() is its own, not the class body's
 export function constructsWithTwoFields() {
   new WithTwoFields();
 }
@@ -81,7 +81,7 @@ export function constructsWithTwoFields() {
 export function constructsArrowField() {
   new WithArrowField();
 }
-// make(), inner(): 2
+// map(), inner(): 2
 export function constructsWrappedArrow() {
   new WithWrappedArrow();
 }

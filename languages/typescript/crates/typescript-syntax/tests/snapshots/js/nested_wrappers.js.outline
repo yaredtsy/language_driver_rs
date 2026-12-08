@@ -1,0 +1,6 @@
+Function s [133..240] name [139..140] (set)
+  Method s.<locals>.inc [187..222] name [187..190]
+Function C [242..302] name [248..249] (p, r)
+Function w [304..359] name [310..311]
+Function make [433..544] name [442..446]
+  Method make.<locals>.run [469..535] name [469..472]

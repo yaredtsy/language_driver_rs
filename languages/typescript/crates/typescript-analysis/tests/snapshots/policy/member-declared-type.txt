@@ -1,0 +1,10 @@
+== caller
+caller
+  makeL
+    makeL.<locals>.load [Passed]
+      a
+edges:
+caller | makeL | call makeL
+caller | makeL().load | unresolved function_typed_value
+makeL | load | pass makeL.<locals>.load
+makeL.<locals>.load | a | call a

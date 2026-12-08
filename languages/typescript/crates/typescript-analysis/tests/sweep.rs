@@ -36,6 +36,13 @@
 //! `TS_SWEEP_BASELINE=<file>` reads a file written that way (its first five fields name the site, the sixth is its reasons) and says, for each of its sites, whether this
 //! run leaves it open in every context that reaches it, in some, in none, or does not reach it; and how many sites open in this run the file does not have.
 //!
+//! `TS_SWEEP_EDGES=<file>` writes one line per edge of every graph of the run, sorted, duplicates kept (a multiset):
+//! `<file of the from def>\t<absolute start>\t<absolute end>\t<passed: 0|1>\t<to>`. The site is absolute (the from def's `range.start` plus the edge's relative offsets), and
+//! the target is named by file and `range.start` (not by qualname, which a rename may change), so a line says nothing about which def owns the site: two runs of
+//! different builds can be compared whatever def a site belongs to. `<to>` is `def <file>:<start>`, `construct <class file>:<start> init <file>:<start>` (or `... no init`),
+//! `external <package> <name>` or `unresolved <reason>`. To compare two dumps, set the passed lines (field 4 = `1`) apart: the calls (`awk -F'\t' '$4 == 0'`) must be the
+//! same, and the passed lines may only grow.
+//!
 //! Depth 1 resolves every site of the project exactly once, which is what finds a disagreement between the engine and the outline; a larger depth is for the
 //! speed runs. It fails when a graph counted `decl_not_in_outline` or `engine_kind_unhandled` (the first 20 entries of each are named), and a panic in any graph is a failure by itself: nothing
 //! here catches one.
@@ -48,7 +55,7 @@ use std::time::{Duration, Instant};
 use typescript_analysis::testing::{Walked, session_graph_and_walk};
 use typescript_analysis::{
     Budget, Cancel, ContextId, EdgeTo, Entry, Graph, MarkerStyle, Options, Placement, Precision,
-    Session,
+    Session, StableDef,
 };
 use typescript_syntax::Dialect;
 
@@ -309,6 +316,52 @@ fn print_baseline(sites: &BTreeMap<SiteKey, SiteSeen>, baseline: &str) {
     eprintln!("new open sites (open in this run, not in the baseline): {new_open}");
 }
 
+// ---- The edge dump -----------------------------------------------------------------------------------------------------------------------------------------
+
+/// `<file>:<range.start>`: how a def is named in `TS_SWEEP_EDGES`. By range and not by qualname, which a rename may change.
+fn def_at(graph: &Graph, id: &StableDef) -> String {
+    let def = graph
+        .def(id)
+        .unwrap_or_else(|| panic!("a broken graph: no def row for {id:?}"));
+    format!("{}:{}", def.file, def.range.start)
+}
+
+/// The lines of `TS_SWEEP_EDGES` for one graph, in the order of its edges (the caller sorts).
+fn edge_lines(graph: &Graph) -> Vec<String> {
+    graph
+        .edges
+        .iter()
+        .map(|edge| {
+            let from = graph
+                .def(&edge.from.func)
+                .unwrap_or_else(|| panic!("a broken graph: no def row for {:?}", edge.from.func));
+            let to = match &edge.to {
+                EdgeTo::Context(id, _) => format!("def {}", def_at(graph, &id.func)),
+                EdgeTo::Construct { class, init, .. } => match init {
+                    Some(init) => format!(
+                        "construct {} init {}",
+                        def_at(graph, class),
+                        def_at(graph, &init.func)
+                    ),
+                    None => format!("construct {} no init", def_at(graph, class)),
+                },
+                EdgeTo::External(external, _) => {
+                    format!("external {} {}", external.package, external.name)
+                }
+                EdgeTo::Unresolved(reason) => format!("unresolved {}", reason.as_str()),
+                _ => panic!("an edge kind this dump does not know: {:?}", edge.to),
+            };
+            format!(
+                "{}\t{}\t{}\t{}\t{to}",
+                from.file,
+                from.range.start + edge.site.start,
+                from.range.start + edge.site.end,
+                u8::from(edge.passed)
+            )
+        })
+        .collect()
+}
+
 // ---- The sample --------------------------------------------------------------------------------------------------------------------------------------------
 
 /// One entry of a sample file.
@@ -357,6 +410,8 @@ struct Made {
 #[derive(Default)]
 struct Totals {
     dump: Option<Vec<String>>,
+    /// `Some` only when `TS_SWEEP_EDGES` is set: every edge line of the run.
+    edges: Option<Vec<String>>,
     defs: u64,
     no_graph: u64,
     made: Vec<Made>,
@@ -395,6 +450,9 @@ impl Totals {
         };
         if let Some(sites) = &mut self.sites {
             add_sites(sites, &graph);
+        }
+        if let Some(edges) = &mut self.edges {
+            edges.extend(edge_lines(&graph));
         }
         let stats = &graph.stats;
         for (key, value) in [
@@ -525,8 +583,10 @@ fn sweep_every_def_of_a_project() {
     let dump_to = std::env::var("TS_SWEEP_DUMP").ok();
     let sites_to = std::env::var("TS_SWEEP_SITES").ok();
     let baseline_from = std::env::var("TS_SWEEP_BASELINE").ok();
+    let edges_to = std::env::var("TS_SWEEP_EDGES").ok();
     let mut totals = Totals {
         dump: dump_to.is_some().then(Vec::new),
+        edges: edges_to.is_some().then(Vec::new),
         sites: (sites_to.is_some() || baseline_from.is_some()).then(BTreeMap::new),
         ..Totals::default()
     };
@@ -661,6 +721,12 @@ fn sweep_every_def_of_a_project() {
     if let (Some(path), Some(dump)) = (&dump_to, &mut totals.dump) {
         dump.sort();
         let mut text = dump.join("\n");
+        text.push('\n');
+        std::fs::write(path, text).unwrap_or_else(|error| panic!("{path}: {error}"));
+    }
+    if let (Some(path), Some(edges)) = (&edges_to, &mut totals.edges) {
+        edges.sort();
+        let mut text = edges.join("\n");
         text.push('\n');
         std::fs::write(path, text).unwrap_or_else(|error| panic!("{path}: {error}"));
     }
@@ -837,6 +903,73 @@ fn the_site_measure_tells_every_some_none_and_not_reached() {
         ]
     );
     assert_eq!(new_open, 0);
+}
+
+#[test]
+fn an_edge_line_names_the_site_by_its_absolute_offsets_and_the_target_by_its_range() {
+    use typescript_analysis::DefKind;
+    use typescript_analysis::{Basis, Context, DefInfo, Edge, Reason, Site, Span, Stats};
+
+    let func = |name: &str| StableDef::Path {
+        module: "a.ts".to_owned(),
+        qname: name.to_owned(),
+        nth: 0,
+    };
+    let def = |name: &str, file: &str, range: Span| {
+        DefInfo::new(func(name), name, name, 0, DefKind::Function, file, range)
+    };
+    let context = |name: &str| ContextId {
+        func: func(name),
+        digest: [0; 16],
+    };
+    let calls_g = || EdgeTo::Context(context("g"), Basis::Name);
+    let edges = vec![
+        Edge::new(context("f"), Site::new(10, 20), calls_g()),
+        Edge::passed(context("f"), Site::new(30, 40), calls_g()),
+        Edge::new(
+            context("f"),
+            Site::new(50, 60),
+            EdgeTo::Construct {
+                class: func("g"),
+                init: Some(context("g")),
+                basis: Basis::Name,
+            },
+        ),
+        Edge::new(
+            context("f"),
+            Site::new(70, 80),
+            EdgeTo::Construct {
+                class: func("g"),
+                init: None,
+                basis: Basis::Name,
+            },
+        ),
+        Edge::new(
+            context("f"),
+            Site::new(90, 95),
+            EdgeTo::Unresolved(Reason::new("any_or_untyped")),
+        ),
+    ];
+    let graph = Graph::new(
+        vec![],
+        vec![
+            def("f", "a.ts", Span::new(1000, 1100)),
+            def("g", "b.ts", Span::new(200, 300)),
+        ],
+        vec![Context::new(context("f")), Context::new(context("g"))],
+        edges,
+        Stats::default(),
+    );
+    assert_eq!(
+        edge_lines(&graph),
+        [
+            "a.ts\t1010\t1020\t0\tdef b.ts:200",
+            "a.ts\t1030\t1040\t1\tdef b.ts:200",
+            "a.ts\t1050\t1060\t0\tconstruct b.ts:200 init b.ts:200",
+            "a.ts\t1070\t1080\t0\tconstruct b.ts:200 no init",
+            "a.ts\t1090\t1095\t0\tunresolved any_or_untyped",
+        ]
+    );
 }
 
 #[test]

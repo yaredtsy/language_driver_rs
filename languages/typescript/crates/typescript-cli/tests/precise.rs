@@ -1,7 +1,7 @@
 //! `typescript-cli calls … --precise`: the context layer on (the default since TC5 step 8, D64). On these scenarios the layer changes no edge, so the
 //! tree, the wire, the merged wire and stderr are byte for byte what the run with `--engine-only` prints.
 //!
-//! The layer does count what it read, in `stats.language` (for example `member_call_on_trusted`). So `--graph` is the same text
+//! The layer does count what it read, in `stats.language` (for example `key_slot_objects_two_or_more`). So `--graph` is the same text
 //! once the `language: { … }` block of `stats` is taken out of both, and the precise block must hold every entry of the `--engine-only`
 //! one with the same number: the layer adds counters of its own, it never changes or drops one the default resolver says.
 

@@ -18,8 +18,9 @@ pub(super) struct Collector<'a> {
     own: P<Node>,
     pub(super) sites: Vec<CallNode>,
     /// The defs the walk stopped at (they are in `def_of`), with whether each is a named function expression **handed over where it is written**
-    /// (`xs.map(function step() {})`): the only nested def that is handed over by its own place. The others (a method or arrow of a literal, a `const` arrow,
-    /// a function declaration) are handed over by the literal or the name that holds them.
+    /// (`xs.map(function step() {})`): handed over by its own place, and so is a function written inside the call a name holds
+    /// (`const record = wrap(function* () {})`), which `Sem::handed_over` knows by the outline's `Def::wrappers`, not by this flag. The others (a method or
+    /// arrow of a literal, a `const` arrow, a function declaration) are handed over by the literal or the name that holds them.
     pub(super) nested: Vec<(usize, bool)>,
     /// The object literals written in a position where a value is handed over (`literal_is_handed`): what a literal hands over is its function members.
     pub(super) lits: Vec<P<Node>>,

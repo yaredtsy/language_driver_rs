@@ -7,6 +7,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use indexmap::IndexSet;
+use rustc_hash::FxHashMap;
 use tsrs_ast::modifierflags::ModifierFlags;
 use tsrs_ast::{Symbol, SymbolFlags};
 use tsrs_checker::{ObjectFlags, Type, TypeFlags};
@@ -30,7 +31,7 @@ use crate::trust::Trust;
 pub(super) type Held = Option<Arc<FieldFunctions>>;
 
 /// A fact of a def kept per bit: the def, and whether the layer that asked knows `Caps::OBJECTS`.
-type PerBit<T> = HashMap<(DefId, Reads), T>;
+type PerBit<T> = FxHashMap<(DefId, Reads), T>;
 
 /// The tables of one program, and the numbers they are written in.
 pub(super) struct Flows {
@@ -39,7 +40,9 @@ pub(super) struct Flows {
     /// The files that have a number: a file's number is its place here, given on first use. (The prompt of this step said `P<Node>`; a `P<SourceFile>` is what
     /// a `File` holds, so the file comes back from its number without a downcast of the engine's.)
     files: RefCell<IndexSet<P<SourceFile>>>,
-    memo: RefCell<HashMap<DefId, Arc<Flow>>>,
+    memo: RefCell<FxHashMap<DefId, Arc<Flow>>>,
+    /// How many tables `Sem::flow` has made and stored: a measure of cost (`Sem::tables_built`), never part of an answer.
+    built: Cell<u64>,
     /// What each def needs from the functions around it (`needs::needs_of_component`), kept with the tables it is made from: a fact of the program, not of a
     /// request, so a request that reaches a def another already asked about does not compute its component again. Kept per reading: what the layer reads
     /// (`needs::Reads`, the second of the key) changes what a table reads (`needs::each_expr`), so a request with a bit never sees what one without it kept.
@@ -47,15 +50,15 @@ pub(super) struct Flows {
     /// Which parameters of each def can reach a call (`relevance::relevant`), kept the same way.
     relevance: RefCell<PerBit<Arc<[bool]>>>,
     /// What the program says of each variable's object (`trust::trust_of_component`): trusted or not, and the methods called on it. Kept the same way as `relevance`: a fact of the code.
-    trust: RefCell<HashMap<VarId, Trust>>,
+    trust: RefCell<FxHashMap<VarId, Trust>>,
     /// A class and its project base classes (`Sem::bases`): a fact of the code.
-    pub(super) bases: RefCell<HashMap<DefId, Arc<[DefId]>>>,
+    pub(super) bases: RefCell<FxHashMap<DefId, Arc<[DefId]>>>,
     /// What a member name is on an instance of a class (`Sem::member_of_class`): a fact of the code.
-    pub(super) members: RefCell<HashMap<(DefId, Box<str>), MemberOf>>,
+    pub(super) members: RefCell<FxHashMap<(DefId, Box<str>), MemberOf>>,
     /// What a class field holds (`Sem::field_functions`): a fact of the code. `None` is kept too: the name is not such a field.
-    pub(super) fields: RefCell<HashMap<(DefId, Box<str>), Held>>,
+    pub(super) fields: RefCell<FxHashMap<(DefId, Box<str>), Held>>,
     /// The project class a site's receiver or argument is an instance of (`Sem::static_class_at`): asked where it is used, kept so the checker is asked once.
-    classes: RefCell<HashMap<(DefId, usize, Slot), Option<DefId>>>,
+    classes: RefCell<FxHashMap<(DefId, usize, Slot), Option<DefId>>>,
 }
 
 /// The next program's number. It never reaches an output: it only tells two programs' numbers apart.
@@ -66,14 +69,15 @@ impl Flows {
         Flows {
             program: PROGRAMS.fetch_add(1, Ordering::Relaxed),
             files: RefCell::new(IndexSet::new()),
-            memo: RefCell::new(HashMap::new()),
-            needs: RefCell::new(HashMap::new()),
-            relevance: RefCell::new(HashMap::new()),
-            trust: RefCell::new(HashMap::new()),
-            bases: RefCell::new(HashMap::new()),
-            members: RefCell::new(HashMap::new()),
-            fields: RefCell::new(HashMap::new()),
-            classes: RefCell::new(HashMap::new()),
+            memo: RefCell::default(),
+            built: Cell::new(0),
+            needs: RefCell::default(),
+            relevance: RefCell::default(),
+            trust: RefCell::default(),
+            bases: RefCell::default(),
+            members: RefCell::default(),
+            fields: RefCell::default(),
+            classes: RefCell::default(),
         }
     }
 }
@@ -130,6 +134,11 @@ impl Sem {
     /// Keep which variables' objects can be trusted (`trust::trust_of_component`), for every request of this program: plain data in, plain data out.
     pub(crate) fn remember_trust(&self, entries: Vec<(VarId, Trust)>) {
         self.flows.trust.borrow_mut().extend(entries);
+    }
+
+    /// How many tables `flow` has made since this program was opened (a memo hit makes none).
+    pub(crate) fn tables_built(&self) -> u64 {
+        self.flows.built.get()
     }
 
     /// For tests: whether `flow` has read `def`'s table in this program.
@@ -233,8 +242,41 @@ impl Sem {
             ..made
         });
         self.flows.memo.borrow_mut().insert(def, Arc::clone(&made));
+        self.flows.built.set(self.flows.built.get() + 1);
         Some(made)
     }
+}
+
+impl Sem {
+    /// The nearest def of the outline that holds `def`'s node (`Flow::around`), read from the outline and the tree alone: no table is built and no checker
+    /// is asked. `None` for a def at the top of its file, for the file's own code, and when the number is not this program's, the def has no outline or
+    /// its node was not found (`node_of`).
+    pub(crate) fn around_of(&self, def: DefId, style: MarkerStyle<'_>) -> Option<DefId> {
+        let func = self.func(def)?;
+        let defs = self.file_defs(func.file, style)?;
+        // as `flow` does: a number can only come from `def_id`, and this keeps a made-up one from reaching `node_of`'s indexing
+        if func
+            .outline_index()
+            .is_some_and(|index| index >= defs.nodes.len())
+        {
+            return None;
+        }
+        let node = self.node_of(func, style)?;
+        around_in(self, func.file, &defs, node)
+    }
+}
+
+/// The def of the outline whose node holds `node` (a def's own node), the nearest one: walk up from `node`; the first node in the file's `def_of` is it.
+/// `None` when the walk reaches the top without one. The rule of `Flow::around`, kept in one place so a table and `Sem::around_of` cannot drift.
+fn around_in<'p>(sem: &Sem, file: File<'p>, defs: &FileDefs, node: P<Node>) -> Option<DefId> {
+    let mut up = node.parent();
+    while let Some(above) = up {
+        if let Some(&index) = defs.def_of.get(&above) {
+            return Some(sem.def_id(Func::def(file, index)));
+        }
+        up = above.parent();
+    }
+    None
 }
 
 /// A declaration that has a row in `Flow::vars`, before its type and writes are looked at.
@@ -276,7 +318,7 @@ struct Reader<'a, 'p> {
     /// The parameter nodes of that declaration, in order, without a `this` parameter: `Flow::params` is one row for each, and `Expr::Param(i)` is a place in it.
     params: Vec<P<Node>>,
     /// The place of each anonymous function of the body, by its span.
-    anon_at: HashMap<Span, u32>,
+    anon_at: FxHashMap<Span, u32>,
     /// The symbols the file's module exports, and what each export alias names (`exported_symbols`), asked once and only for a row of the file's own code.
     exports: Option<HashSet<P<Symbol>>>,
 }
@@ -387,16 +429,10 @@ impl Reader<'_, '_> {
     }
 
     /// The def of the outline whose node holds this def's node, the nearest one: the first node above that is in the file's `def_of`. `None` when the first
-    /// thing found is the `SourceFile` (a def at the top of its file), and for the file's own code, which has nothing above it.
+    /// thing found is the `SourceFile` (a def at the top of its file), and for the file's own code, which has nothing above it. One copy of the rule:
+    /// `Sem::around_of`.
     fn around(&self) -> Option<DefId> {
-        let mut up = self.def.parent();
-        while let Some(node) = up {
-            if let Some(&index) = self.defs.def_of.get(&node) {
-                return Some(self.sem.def_id(Func::def(self.file, index)));
-            }
-            up = node.parent();
-        }
-        None
+        around_in(self.sem, self.file, self.defs, self.def)
     }
 
     /// The declarations of the def that have a row (`07-tc3` §2), found by one walk of its own node that does not enter a def of the outline (as `Collector`

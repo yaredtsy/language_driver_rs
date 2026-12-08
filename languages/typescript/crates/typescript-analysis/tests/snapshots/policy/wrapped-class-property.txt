@@ -1,0 +1,15 @@
+== build
+build
+  Panel
+edges:
+build | Panel | construct Panel no init
+uncovered: construct_initializer_sites=1
+== Panel
+Panel
+edges: none
+uncovered: construct_initializer_sites=1
+== Panel.handle
+Panel.handle
+  save
+edges:
+Panel.handle | save | call save

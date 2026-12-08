@@ -7,7 +7,7 @@
 //! that is, the site draws a call to each (`walk::resolve_from_env`), and every other edge is the engine's.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,6 +16,7 @@ use analyzer_core::edit::MarkerStyle;
 use analyzer_core::graph::{Basis, DefInfo, EdgeTo, Entry, Graph, Site, StableDef};
 use analyzer_core::outline::DefKind;
 use analyzer_core::solve::{Budget, Cancel, Lang, Limits, Solver, Start, Summary};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::Project;
 use crate::caps::Caps;
@@ -26,13 +27,13 @@ use crate::key::{CanonVar, Key, KeyData, KeyId, Keys};
 use crate::needs::{Reads, needs_of_component};
 use crate::nested::{CaptureList, Nested, ObjectData};
 use crate::relevance::relevant;
-use crate::sem::{Func, FunctionOrigin, Handed, Sem, UNHANDLED_KEY, Uncovered, counted};
+use crate::sem::{
+    Fits, Func, FunctionOrigin, HandOvers, Handed, Resolved, Sem, SiteFacts, UNHANDLED_KEY,
+    Uncovered, counted,
+};
 #[cfg(feature = "__testing")]
 use crate::testing::Replaced;
-use crate::trust::{
-    MEMBER_CALL_ON_TRUSTED, MODULE_OBJECT_SHARED, THIS_WRITTEN_OUTSIDE_CLASS, Trust, body_counts,
-    trust_of_component,
-};
+use crate::trust::{Trust, trust_of_component};
 use crate::value::VALUE_WIDENED_SET;
 use crate::value::{Captures, ObjectId, One, Value};
 use crate::walk;
@@ -109,7 +110,7 @@ pub(crate) struct TypeScript<'p> {
     notes: RefCell<BTreeMap<&'static str, u64>>,
     /// The defs whose body `Lang::walk` has started in this request (`TypeScript` is made per request). With the layer on one def is walked once for each of
     /// its keys; what the body *has* is counted by the first walk only (`note_body`).
-    defs_walked: RefCell<HashSet<DefId>>,
+    defs_walked: RefCell<FxHashSet<DefId>>,
     /// Whether the walk running now is its def's first. True outside any walk, so what a request meets outside one (`start_of`, `call_graph`) counts.
     first_walk: Cell<bool>,
     /// The defs the walked bodies hand over, by identity, and whether each was written inside an expression (`Sem::handed_over`). Compared with the
@@ -117,7 +118,7 @@ pub(crate) struct TypeScript<'p> {
     handed: RefCell<HashMap<StableDef, bool>>,
     /// The ids of the defs described that have a marker another def of their file owns (D34). Described more than once, so a set; `finish` counts the ones the
     /// graph holds.
-    demoted: RefCell<HashSet<StableDef>>,
+    demoted: RefCell<FxHashSet<StableDef>>,
     /// The sites a walk of this request left with no edge because the callee holds only `undefined` (`walk::resolve_from_env`), for the tests' "never
     /// fewer edges" (`08-tc4` §0, step 0b).
     emptied: RefCell<Vec<(Func<'p>, Site)>>,
@@ -130,7 +131,14 @@ pub(crate) struct TypeScript<'p> {
     nested: RefCell<Nested>,
     /// The env of each file's own code that a variable of it was asked of (`World::module_value`): made once per request, under the open key, and solved once.
     /// Looked up, never iterated (rule 9). An `Rc`, so the map's borrow is released before the env is evaluated.
-    modules: RefCell<HashMap<DefId, Rc<Env>>>,
+    modules: RefCell<FxHashMap<DefId, Rc<Env>>>,
+    /// What the engine said of each site of each def (`TypeScript::callee_with_facts`), kept for the request when the layer runs: a fact of the program, asked
+    /// again at every context of the same def. Looked up, never iterated (rule 9).
+    callees: RefCell<FxHashMap<(DefId, usize), Rc<Answer<'p>>>>,
+    /// Whether a function fits the type of a site's callee (`TypeScript::fits`), kept the same way.
+    fitted: RefCell<FxHashMap<(DefId, usize, DefId), Fits>>,
+    /// What each def hands over (`TypeScript::handed_over`), kept the same way.
+    handed_over: RefCell<FxHashMap<DefId, Rc<HandOvers<'p>>>>,
     /// Whether the context layer runs, and with which bits (`Precision::layer`). `None`: no table is read and no `Env` is built.
     layer: Option<Caps>,
     /// `Sem::checker_busy` when this request began: the handles refused since are this request's (`finish` counts them as `checker_refused`).
@@ -143,6 +151,9 @@ pub(crate) struct TypeScript<'p> {
     measure: RefCell<keyed::Measure>,
 }
 
+/// What the engine says a site calls, and the facts found with it (`Sem::callee_with_facts`).
+type Answer<'p> = (Vec<Resolved<'p>>, SiteFacts);
+
 /// A site a walk replaced the engine's answer at: the def, the site, the engine's defs, the defs that stand for them, and whether the engine's def is a class
 /// field's initializer, or a method a field stands over (`TypeScript::note_replaced`).
 type ReplacedSite<'p> = (Func<'p>, Site, Vec<Func<'p>>, Vec<Func<'p>>, bool);
@@ -153,15 +164,18 @@ impl<'p> TypeScript<'p> {
             sem,
             style,
             notes: RefCell::new(BTreeMap::new()),
-            defs_walked: RefCell::new(HashSet::new()),
+            defs_walked: RefCell::default(),
             first_walk: Cell::new(true),
             handed: RefCell::new(HashMap::new()),
-            demoted: RefCell::new(HashSet::new()),
+            demoted: RefCell::default(),
             emptied: RefCell::new(Vec::new()),
             replaced: RefCell::new(Vec::new()),
             keys: RefCell::new(Keys::new()),
             nested: RefCell::new(Nested::new()),
-            modules: RefCell::new(HashMap::new()),
+            modules: RefCell::default(),
+            callees: RefCell::default(),
+            fitted: RefCell::default(),
+            handed_over: RefCell::default(),
             layer: None,
             checker_busy_at_start: sem.checker_busy(),
             #[cfg(test)]
@@ -169,6 +183,52 @@ impl<'p> TypeScript<'p> {
             #[cfg(test)]
             measure: RefCell::default(),
         }
+    }
+
+    /// What the engine says the site at `site_index` of `f` calls, and what else is known of the site (`Sem::callee_with_facts`). A fact of the program, asked
+    /// again at every context of the same def: kept for the request when the layer runs, and not kept with it off (a def is walked once there). Every counter
+    /// the walk notes from it is noted at each call, from the kept answer.
+    pub(crate) fn callee_with_facts(&self, f: Func<'p>, site_index: usize) -> Rc<Answer<'p>> {
+        if self.layer.is_none() {
+            return Rc::new(self.sem.callee_with_facts(f, site_index, self.style));
+        }
+        let key = (self.sem.def_id(f), site_index);
+        if let Some(kept) = self.callees.borrow().get(&key) {
+            return Rc::clone(kept);
+        }
+        let made = Rc::new(self.sem.callee_with_facts(f, site_index, self.style));
+        self.callees.borrow_mut().insert(key, Rc::clone(&made));
+        made
+    }
+
+    /// Whether `target` fits the type of the callee at `site_index` of `f` (`Sem::fits`). A fact of the program, asked again at every context of the same def:
+    /// kept for the request when the layer runs, and not kept with it off.
+    pub(crate) fn fits(&self, f: Func<'p>, site_index: usize, target: Func<'p>) -> Fits {
+        if self.layer.is_none() {
+            return self.sem.fits(f, site_index, target, self.style);
+        }
+        let key = (self.sem.def_id(f), site_index, self.sem.def_id(target));
+        if let Some(&kept) = self.fitted.borrow().get(&key) {
+            return kept;
+        }
+        let made = self.sem.fits(f, site_index, target, self.style);
+        self.fitted.borrow_mut().insert(key, made);
+        made
+    }
+
+    /// What `f`'s body hands over (`Sem::handed_over`). A fact of the program, asked again at every context of the same def: kept for the request when the
+    /// layer runs; with it off the answer is wrapped and not kept.
+    pub(crate) fn handed_over(&self, f: Func<'p>) -> Rc<HandOvers<'p>> {
+        if self.layer.is_none() {
+            return Rc::new(self.sem.handed_over(f, self.style));
+        }
+        let key = self.sem.def_id(f);
+        if let Some(kept) = self.handed_over.borrow().get(&key) {
+            return Rc::clone(kept);
+        }
+        let made = Rc::new(self.sem.handed_over(f, self.style));
+        self.handed_over.borrow_mut().insert(key, Rc::clone(&made));
+        made
     }
 
     /// Whether the context layer runs with all of `caps`.
@@ -426,6 +486,10 @@ impl World for TypeScript<'_> {
         self.sem.flow(def, self.style)
     }
 
+    fn around(&self, def: DefId) -> Option<DefId> {
+        self.sem.around_of(def, self.style)
+    }
+
     fn widened(&self) {
         self.note_walk(VALUE_WIDENED_SET);
     }
@@ -578,16 +642,6 @@ impl<'p> Lang for TypeScript<'p> {
             self.note_body_n(UNHANDLED_KEY, flow.unhandled);
             if self.knows(Caps::LOCALS) {
                 self.note_body_n(VARIABLE_WRITE_UNMODELLED, flow.unmodelled);
-            }
-            // the three counts the owner needs before Q-TC9 and N5 (`08-tc4` §10, step 3c)
-            if self.knows(Caps::OBJECTS) {
-                let counts = body_counts(self, def, &flow);
-                self.note_body_n(MEMBER_CALL_ON_TRUSTED, counts.member_call_on_trusted);
-                self.note_body_n(
-                    THIS_WRITTEN_OUTSIDE_CLASS,
-                    counts.this_written_outside_class,
-                );
-                self.note_body_n(MODULE_OBJECT_SHARED, counts.module_object_shared);
             }
             Env::new(flow, def, self.keys.borrow().data(*key).clone())
         });
@@ -742,7 +796,7 @@ fn count_duplicate_markers(graph: &mut Graph, lang: &TypeScript<'_>) {
 /// The defs the walked bodies hand over that no edge of the graph reaches, with whether each was written inside an expression. Sorted, so what is
 /// listed from it is the same every time (rule 9).
 fn handed_not_called(graph: &Graph, lang: &TypeScript<'_>) -> Vec<(StableDef, bool)> {
-    let reached: HashSet<&StableDef> = graph
+    let reached: FxHashSet<&StableDef> = graph
         .edges
         .iter()
         .filter_map(|edge| match &edge.to {
@@ -1039,6 +1093,7 @@ impl fmt::Display for Breakdown {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::path::Path;
 
     use analyzer_core::graph::{Reason, Site, StableDef, Status};
@@ -1081,6 +1136,37 @@ mod tests {
         };
         assert_eq!(lang.intern_key(captured), KeyId::OPEN);
         assert_eq!(lang.notes.borrow().get(KEY_NAMES_UNKNOWN_DEF), Some(&2));
+    }
+
+    /// Cost step C1-2: a callee names a def at the top of its file; to know it is not nested, its table is not needed, so with the layer on a request for
+    /// `main` at depth 1 builds the tables of `main` and `callee` (the walked ones) and never `top`'s.
+    #[test]
+    fn a_top_level_def_named_by_a_callee_gets_no_table() {
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cost-top-level-named");
+        let project = Project::open(&root, Path::new("src/main.ts")).unwrap();
+        let graph = graph_within(
+            &project,
+            "src/main.ts",
+            &Entry::Def {
+                qualname: "main",
+                occurrence: 0,
+            },
+            &Options::new(STYLE),
+            &Budget::new(Some(1), None),
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert!(!graph.edges.is_empty());
+        let id = |qualname: &str| {
+            let func = project
+                .sem
+                .entry("src/main.ts", qualname, 0, STYLE)
+                .unwrap();
+            project.sem.def_id(func)
+        };
+        assert!(project.sem.has_flow(id("callee")), "callee is walked");
+        assert!(!project.sem.has_flow(id("top")), "top's table was built");
     }
 
     /// D64: a caller that names no precision gets the layer. Nothing else pins which variant is the default.

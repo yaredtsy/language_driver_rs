@@ -1,0 +1,15 @@
+== make
+make
+  make.<locals>.run [Passed]
+    send
+edges:
+make | Analytics.of | external wrapkit of
+make | run | pass make.<locals>.run
+make | fn | external wrapkit fn
+make | fn("run") | unresolved no_declaration
+make.<locals>.run | send | call send
+== make.<locals>.run
+make.<locals>.run
+  send
+edges:
+make.<locals>.run | send | call send
