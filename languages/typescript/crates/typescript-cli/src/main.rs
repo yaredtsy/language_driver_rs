@@ -122,6 +122,17 @@ fn main() -> ExitCode {
         .collect::<Vec<_>>()
         .as_slice()
     {
+        // the one place that says which commands take the stub flags: `calls` and `stubs check`; any other command refuses them
+        [command, ..]
+            if (no_shipped_stubs || !stub_dirs.is_empty())
+                && !(*command == "calls"
+                    || (*command == "stubs" && args.get(1).is_some_and(|a| a == "check"))) =>
+        {
+            eprintln!(
+                "--stubs and --no-shipped-stubs belong to `calls` and `stubs check`\n{USAGE}"
+            );
+            ExitCode::from(2)
+        }
         ["outline", _] if former && renames => {
             eprintln!("--former and --renames are two outputs\n{USAGE}");
             ExitCode::from(2)
@@ -136,12 +147,6 @@ fn main() -> ExitCode {
         }
         _ if former || renames => {
             eprintln!("--former and --renames belong to `outline`\n{USAGE}");
-            ExitCode::from(2)
-        }
-        ["files", ..] if no_shipped_stubs || !stub_dirs.is_empty() => {
-            eprintln!(
-                "--stubs and --no-shipped-stubs belong to `calls` and `stubs check`\n{USAGE}"
-            );
             ExitCode::from(2)
         }
         ["stubs", "check", _, _] => check_stubs(&stub_dirs, no_shipped_stubs),
@@ -298,7 +303,11 @@ fn check_stubs(dirs: &[String], no_shipped: bool) -> ExitCode {
             .iter()
             .find(|f| f.origin == origin && f.shipped == is_shipped);
         let marker = if is_shipped { " (shipped)" } else { "" };
-        println!("{origin}{marker}: {} rows", found.map_or(0, |f| f.rows));
+        let rows = found.map_or(0, |f| f.rows);
+        println!(
+            "{origin}{marker}: {rows} {}",
+            if rows == 1 { "row" } else { "rows" }
+        );
         for problem in loaded.problems.iter().filter(|p| p.origin == origin) {
             println!("{}", problem_line(problem));
         }

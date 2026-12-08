@@ -1,5 +1,5 @@
-tests/fixtures/stubs/two/a-good.toml: 1 rows
+tests/fixtures/stubs/two/a-good.toml: 1 row
 tests/fixtures/stubs/two/a-good.toml:4: memo: "arg0 -> return" read; not used by this version
-tests/fixtures/stubs/two/b-bad.toml: 1 rows
+tests/fixtures/stubs/two/b-bad.toml: 1 row
 tests/fixtures/stubs/two/b-bad.toml:12:9: a flow into an argument, `outer.argN` or `this`: a call cannot change what its caller holds
 tests/fixtures/stubs/two/b-bad.toml:4: wrap: "return wraps arg0" read; not used by this version

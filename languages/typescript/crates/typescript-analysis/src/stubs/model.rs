@@ -179,7 +179,8 @@ impl Stubs {
     }
 
     /// For each file the rows came from (shipped files first, then the user's by name): how many rows it gave, and the sentences this version does not
-    /// read (the table of `READ_SENTENCES`). A file that gave no row is not in the list. Nothing here is a `Row`: the CLI prints this and no more.
+    /// read (the table of `READ_SENTENCES`), in the order of the file: by the line of the row, then `flow`, `wraps`, `keeps` as the row has them (the
+    /// rows themselves stay in their sorted order, which the digest and S2 use). A file that gave no row is not in the list. Nothing here is a `Row`: the CLI prints this and no more.
     pub fn report(&self) -> Vec<StubFile> {
         let mut files: BTreeMap<(Source, &str), StubFile> = BTreeMap::new();
         for row in &self.rows {
@@ -229,7 +230,12 @@ impl Stubs {
                 }
             }
         }
-        files.into_values().collect()
+        let mut files: Vec<StubFile> = files.into_values().collect();
+        for file in &mut files {
+            // stable: the sentences of one row keep their order
+            file.unread.sort_by_key(|u| u.line);
+        }
+        files
     }
 
     #[cfg_attr(not(test), expect(dead_code, reason = "read by S2"))]

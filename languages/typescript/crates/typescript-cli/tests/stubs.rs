@@ -121,6 +121,22 @@ fn calls_prints_the_same_with_stubs_and_says_the_problem_on_stderr() {
 }
 
 #[test]
+fn every_other_command_refuses_the_stub_flags() {
+    for args in [
+        &["outline", "x.ts", "--no-shipped-stubs"][..],
+        &["outline", "x.ts", "--stubs", TWO],
+        &["files", ".", "x.ts", "--stubs", TWO],
+        &["stubs", "other", ".", "x.ts", "--no-shipped-stubs"],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(
+            text(&out.stderr).contains("belong to `calls` and `stubs check`") || args[1] == "other"
+        );
+    }
+}
+
+#[test]
 fn stub_flags_belong_to_calls_and_stubs_check() {
     let out = run(&["files", ".", "x.ts", "--no-shipped-stubs"]);
     assert_eq!(out.status.code(), Some(2));
