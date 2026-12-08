@@ -264,12 +264,12 @@ tests/fixtures/stubs/two/b-bad.toml:4: wrap: "return wraps arg0" read; not used 
 
 ## 8. Steps
 
-| # | Do | Proof |
-|---|---|---|
-| 1 | `stubs/model.rs` (the place and sentence types, `StubProblemKind`), `place.rs` with its tests | the sentence tests |
-| 2 | `toml` in the workspace; `parse.rs`, problems with lines | the problem fixtures |
-| 3 | the shipped files and `shipped.rs`; `Stubs::shipped`, `none`, `with`; the digest | the shipped-file tests |
-| 4 | the stubs given where a program is opened; the CLI's `--stubs`, `--no-shipped-stubs`, `stubs check` (reading only) | the whole suite unchanged; `stubs check` on a folder with one bad file |
-| 5 | (supervisor) `languages/typescript/docs/stubs.md`: the format as built, for a user | reviewed |
+| # | Do | Proof | Status |
+|---|---|---|---|
+| 1 | `stubs/model.rs` (the place and sentence types, `StubProblemKind`), `place.rs` with its tests | the sentence tests | accepted `75d11cf` |
+| 2 | `toml` in the workspace; `parse.rs`, problems with lines | the problem fixtures | accepted `ca9c7b7` |
+| 3 | the shipped files and `shipped.rs`; `Stubs::shipped`, `none`, `with`; the digest | the shipped-file tests | accepted `a1f26f5` |
+| 4 | the stubs given where a program is opened; the CLI's `--stubs`, `--no-shipped-stubs`, `stubs check` (reading only) | the whole suite unchanged; `stubs check` on a folder with one bad file | accepted `c8d2c5c` + 4b `cff7620` |
+| 5 | (supervisor) `languages/typescript/docs/stubs.md`: the format as built, for a user | reviewed | **done** 2026-12-08 |
 
 Next: [06 step S2](06-s2-finding-the-function.md)

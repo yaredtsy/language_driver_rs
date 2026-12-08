@@ -91,7 +91,7 @@ where a row comes from                         who writes it
 
 | | |
 |---|---|
-| built | nothing |
+| built | **S1** (2026-12-08, branch `ts-stubs-s1`, `75d11cf`..`cff7620`): the format, its reader, `react.toml`, `--stubs`, `stubs check`; no row is used yet. User's guide: [`languages/typescript/docs/stubs.md`](../../../languages/typescript/docs/stubs.md) |
 | decided (D82) | no search for implementations; library behaviour is described by rows, shipped and user-written; data, TOML; a bad row is skipped and reported; the format is fixed only after S0 |
 | measured so far | text counts on T3 Code and V-NOC ([02](02-the-conditions.md)); one probe of how the analyzer names a library function today ([03](03-the-design.md) §3) |
 | yours | the questions of [11](11-steps-and-decisions.md) §3. The first one that blocks anything is Q-ST1 (what a key gives when nobody provided it), and it blocks only S4 |
