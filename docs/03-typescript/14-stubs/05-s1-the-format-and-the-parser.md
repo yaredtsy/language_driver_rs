@@ -34,7 +34,7 @@ can read a user's folder and print the problems. No engine is touched: every fil
 
 ## 2. The types
 
-In `typescript-analysis/src/stubs/model.rs`. Private to the crate except `Stubs` and `StubProblem`.
+In `typescript-analysis/src/stubs/model.rs`. Private to the crate except `Stubs`, `StubProblem` and `StubProblemKind`.
 
 ```rust
 /// Every row the analysis may use: the shipped ones and the user's.
@@ -43,7 +43,7 @@ pub struct Stubs { rows: Vec<Row>, digest: [u8; 16] }
 
 struct Row {
     target: Target,
-    origin: Origin,                 // which file and line it was read from, and Shipped or User
+    origin: Origin,                 // { source: Shipped | User, file, line }: this field order is the sort order
     flow: Vec<Flow>,                // "A -> B"
     wraps: Vec<Wraps>,              // "A wraps B"
     keeps: Vec<Place>,
@@ -76,6 +76,10 @@ pub enum StubProblemKind { … }                  // one variant per refusal of 
 copy of the rule core already has, JSON then XXH3-128, never `#[derive(Hash)]`; no new dependency). The session puts it in its stamp,
 so a changed stub is a changed input ([03](03-the-design.md) §8). A moved row or a new comment line changes the origin and so the
 digest: one reload more, never one less.
+
+**As built (step 3, `a1f26f5`).** The digest goes through `Serialize` derived on the model types; `none()` is the digest of `[]`. Every
+constructor ends in one `sorted()`, so the digest is never stale. `Row` derives `Ord`: target, then origin (source, file, line), then the
+sentences. Problems sort by (origin, line, column, kind). `Stubs::rows()` (crate-private, for S2) is the one item still marked dead.
 
 > **🦀 `Box<str>` and not `String`.** A `String` can grow, so it carries a length and a capacity. These names never change after
 > parsing, so `Box<str>` (a pointer and a length) says "fixed text" and is one word smaller. The layer's own types use it the same way.
@@ -175,6 +179,10 @@ come with them.
 A row's **fixture** is a project `typescript-analysis/tests/fixtures/stubs/shipped/<file stem>/` with a minimal `node_modules/<package>`
 declaration (as `tests/fixtures/wrapped/node_modules/wrapkit` does) and one source file per row, named after the row (`memo.tsx`), that
 calls it. In S1 the test checks only that it exists and calls the name; W2 turns it into a snapshot.
+
+**As built (step 3, `a1f26f5`):** `react.toml` ships as above; `shipped.rs` is one `include_str!` list. The fixture's sources sit at the
+project root (`tsconfig.json` includes `*.tsx`); its fake `react` is 7 lines (no `displayName`/`propTypes`, plain component return types,
+`Ref<T>` = `{ current: T | null }`).
 
 ## 6. The public API and the CLI
 
