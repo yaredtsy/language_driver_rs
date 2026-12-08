@@ -13,6 +13,11 @@ mod relevance;
 mod scratch;
 mod sem;
 mod session;
+#[expect(
+    dead_code,
+    reason = "S1: read by parse.rs at step 2, exported at step 3"
+)]
+mod stubs;
 mod trust;
 mod value;
 mod walk;
