@@ -126,6 +126,20 @@ Refused, each with a problem that says why:
 | `key(…)` inside `key(…)`, a step inside `key(…)`, or a step after `key(…)` | a key is a name written at the call, and holds one value |
 | `wraps` or `keeps` with a `key(…)` | not a sentence about a function or an object |
 
+**As built (step 1, `75d11cf`).** `place.rs` is 220 lines without its tests. What the code decided that the table above did not:
+
+- A space is the space character only; a tab is refused.
+- A grammar refusal (`NotASentence { offset }`) points at the byte where reading stopped; for a bad number, at its first digit
+  (`arg01` and `arg4294967296` both give 3).
+- The checks run in a fixed order, so a sentence with two faults always gives the same one: the grammar and the shape of `key(…)`
+  first, then a key in `wraps` / `keeps`, then each place's base in order, then the flow's right side. `this -> return` in a row named
+  `memo` is `ThisWithoutReceiver`.
+- In a `[[type]]` row every base but `this` is `TypeRowBaseNotThis`, `outer.argN` included.
+- The table's first row is two refusals, so there are six variants: `ThisWithoutReceiver`, `TypeRowBaseNotThis`,
+  `OuterWithoutEarlierCall`, `FlowIntoCallerPlace`, `KeyNotABareBase`, `KeyInWrapsOrKeeps`, and `NotASentence` for the grammar.
+- Every type is `pub(crate)` until step 3 exports `Stubs`, `StubProblem` and `StubProblemKind`: the `unreachable_pub` lint refuses `pub`
+  inside a private module. The module carries `#[expect(dead_code)]` until then.
+
 What a step is applied to (a function, an object, a program) is **not** checked here: the parser has no types. A step that does not
 fit is found when the row is used, and counted (S3).
 
