@@ -39,7 +39,7 @@ In `typescript-analysis/src/stubs/model.rs`. Private to the crate except `Stubs`
 ```rust
 /// Every row the analysis may use: the shipped ones and the user's.
 #[non_exhaustive]
-pub struct Stubs { rows: Vec<Row>, digest: u64 }
+pub struct Stubs { rows: Vec<Row>, digest: [u8; 16] }
 
 struct Row {
     target: Target,
@@ -72,8 +72,10 @@ pub enum StubProblemKind { … }                  // one variant per refusal of 
 > **🦀 A type that cannot hold the wrong thing.** With `Key(Box<Place>)` the parser would have to refuse `key(key(arg0))` by a check;
 > with `Key(Plain)` there is no value of the type that means it, so no later code can meet one. The same trick removes the `Box`.
 
-`digest` is the xxhash of the rows in their sorted order (`xxhash-rust` is in the lockfile since D57). The session puts it in its
-stamp, so a changed stub is a changed input ([03](03-the-design.md) §8).
+`digest` is `analyzer_core::graph::digest` of the rows in their sorted order, origins included (decided at step 3, 2026-12-08: one
+copy of the rule core already has, JSON then XXH3-128, never `#[derive(Hash)]`; no new dependency). The session puts it in its stamp,
+so a changed stub is a changed input ([03](03-the-design.md) §8). A moved row or a new comment line changes the origin and so the
+digest: one reload more, never one less.
 
 > **🦀 `Box<str>` and not `String`.** A `String` can grow, so it carries a length and a capacity. These names never change after
 > parsing, so `Box<str>` (a pointer and a length) says "fixed text" and is one word smaller. The layer's own types use it the same way.
@@ -90,6 +92,19 @@ stamp, so a changed stub is a changed input ([03](03-the-design.md) §8).
    sentence that cannot be read is skipped **whole** and gives one problem; the file's other rows are kept.
 5. A row's line number: `toml`'s spans (`toml::Spanned`) give the byte offset of each field; the line is counted from the text.
    `[check]` that the locked version of `toml` has `Spanned` for a table in an array.
+
+**As built (step 2, `ca9c7b7`, `toml` 1.2.3).**
+
+- A row's `Origin.line` is the line of its `[[function]]` / `[[type]]` header: `toml` spans an entry of an array of tables from its
+  header. A `Spanned<String>` spans the string with its quotes; `deny_unknown_fields` works through `Spanned`.
+- The file's `package` goes into every row's `Target`; a row has no `package` field. A row with no `flow`, `wraps` or `keeps` is a row
+  with no sentence.
+- `FileNotReadable { message }` (not TOML, an unknown field, a missing field, a `format` that is not an integer) and
+  `UnsupportedFormat { found }` give one problem and no row. **A missing `module` or `name` in one row drops the whole file**, as an
+  unknown field in one row does: both are `toml`'s errors on the structs. Accepted: the file is wrong in its shape, not in a sentence,
+  and it is loud. A bad name is `BadRowName`, at the `name` value, and skips the row.
+- A grammar refusal is at its character only when the string is on one line and has no escape; otherwise, and for every other sentence
+  refusal, at the opening quote.
 
 > **🦀 `#[serde(deny_unknown_fields)]`.** By default serde ignores a field it does not know, so `flows = […]` (a typo) would read as a
 > row with no sentence. With this attribute the same file is an error that names the field.
@@ -150,6 +165,16 @@ and a list of them in a fixed order. Expected first files: `lib.toml` (the bundl
 `react.toml`, `effect.toml`. Which rows is S0's answer, not this file's.
 
 Each row has a comment line above it that says, in words, what the library does. A shipped row with no fixture fails a test (§7).
+
+**Which rows S1 ships (decided at step 3, 2026-12-08, from spike 3):** `react.toml` with `memo` (`flow = ["arg0 -> return"]`) and
+`forwardRef` (`wraps = ["return wraps arg0"]`), and nothing else. They are the only written rows that drew an edge on their sites, and
+they use only the two sentences D83 fixed. `gen`, `sync`, the key rows and the `keeps` rows are shipped by the step that reads their
+words (S3, S4), each with its fixture then: a shipped row nobody reads would be a promise no code keeps. `lib.toml` and `effect.toml`
+come with them.
+
+A row's **fixture** is a project `typescript-analysis/tests/fixtures/stubs/shipped/<file stem>/` with a minimal `node_modules/<package>`
+declaration (as `tests/fixtures/wrapped/node_modules/wrapkit` does) and one source file per row, named after the row (`memo.tsx`), that
+calls it. In S1 the test checks only that it exists and calls the name; W2 turns it into a snapshot.
 
 ## 6. The public API and the CLI
 
