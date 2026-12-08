@@ -5,7 +5,10 @@
 //!   gave them, in the same format), and `--renames` one line `<former qualname> -> <qualname>` for each def that rule named otherwise (D79, D80), in source order.
 //! - `files <dir> <file>`: which config owns `file` under `dir`, and what the loaded program holds. The tool for "why is this call unresolved":
 //!   the answer is often that the file is not in the program the config describes.
-//! - `calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth N] [--max-contexts N] [--max-nodes N] [--graph | --wire [--merged] [--function-prefix P] [--class-prefix P]] [--timing] [--repeat N] [--precise | --engine-only]`:
+//! - `stubs check <dir> <file> [--stubs <dir>]… [--no-shipped-stubs]`: reads the stub files and says, per file, how many rows it gave, each problem as
+//!   `<file>:<line>:<column>: <what>`, and each sentence this version does not read. It does not open the project. Exit 1 when there is a problem or a folder or
+//!   file that cannot be read.
+//! - `calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth N] [--max-contexts N] [--max-nodes N] [--graph | --wire [--merged] [--function-prefix P] [--class-prefix P]] [--timing] [--repeat N] [--precise | --engine-only] [--stubs <dir>]… [--no-shipped-stubs]`:
 //!   the call tree under a def, then the breakdown of the graph (edges by kind, unresolved edges by reason). `--depth` and `--max-contexts` are a
 //!   [`Budget`] (whole numbers, 0 and up): a def past it is listed and not walked, drawn `[Cut]`, and counted in the `cuts in the graph` line of the breakdown; `--depth 0` is the
 //!   entry alone, on the frontier. Asking again for a cut def as the entry continues from there. `--max-nodes N` (1 and up) is the renderer's limit on the
@@ -15,26 +18,31 @@
 //!   the wire (D17) instead of the tree, as JSON alone on stdout, with the prefixes the caller gives for the ids of functions and classes.
 //!   `--repeat N` (1 and up, default 1) asks the same request N times in one [`Session`]: each later graph must equal the first (else exit 1), and with `--timing` a
 //!   line per later request says its time and the tables it built (a warm request builds none). What is printed on stdout is the first request's.
+//!   `--stubs <dir>` (repeatable) adds the rows of every `*.toml` directly in the folder, in name order, to the shipped ones; `--no-shipped-stubs` leaves the shipped ones out.
+//!   A problem in a stub file is one line on stderr and the request goes on. Nothing reads a row yet (S1), so the answer is the same with or without stubs.
 //!   The context layer is on (`Precision::Precise`, D64); `--engine-only` asks for the engine's resolver alone (`Precision::Default`), and `--precise` is accepted and changes nothing.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use analyzer_core::text::{Encoding, LineIndex};
 use typescript_analysis::{
     Budget, Cancel, Entry, Graph, Mark, Node, Options, Precision, Project, RenderOptions, Session,
-    Status, WireOptions, WireStyle, breakdown, render, to_text, wire,
+    Status, StubProblem, Stubs, WireOptions, WireStyle, breakdown, render, to_text, wire,
 };
 use typescript_syntax::{Dialect, MarkerStyle, former_names, outline};
 
 const USAGE: &str = "usage: typescript-cli outline <file> [--label <label>] [--former | --renames]
        typescript-cli files <dir> <file>
-       typescript-cli calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth <n>] [--max-contexts <n>] [--max-nodes <n>] [--graph | --wire [--merged] [--function-prefix <p>] [--class-prefix <p>]] [--timing] [--repeat <n>] [--precise | --engine-only] [--label <label>]
+       typescript-cli calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth <n>] [--max-contexts <n>] [--max-nodes <n>] [--graph | --wire [--merged] [--function-prefix <p>] [--class-prefix <p>]] [--timing] [--repeat <n>] [--precise | --engine-only] [--stubs <dir>]… [--no-shipped-stubs] [--label <label>]
+       typescript-cli stubs check <dir> <file> [--stubs <dir>]… [--no-shipped-stubs]
   --former prints the outline the naming rule before typescript-v0.5.0 gave; --renames prints `former -> new` for each def that rule named otherwise.
   --depth and --max-contexts are the solver's budget: a def past it is listed and not walked, drawn [Cut] and counted in the breakdown's `cuts in the graph` line.
   --max-nodes is the renderer's limit on the tree or the wire (default 100000): the graph is complete, and a line says when the drawing was cut.
   --repeat asks the same request <n> times in one session (default 1): what is printed is the first answer, and with --timing a line per later request says its time and tables.
   The context layer is on unless asked otherwise (Precision::Precise, D64). --precise is accepted and changes nothing.
+  --stubs adds the rows of every *.toml directly in a folder (name order, folders in the order given) to the shipped ones; --no-shipped-stubs leaves those out.
+  stubs check reads the stub files only: per file the rows it gave, each problem, and each sentence this version does not read; exit 1 on a problem or an unreadable path.
   --engine-only asks for the engine's resolver alone (Precision::Default): what every release before the first tag with the layer gave.";
 
 /// Remove `--name value` from `args` and return the value.
@@ -86,6 +94,11 @@ fn main() -> ExitCode {
     let timing = take_flag(&mut args, "--timing");
     let precise = take_flag(&mut args, "--precise");
     let engine_only = take_flag(&mut args, "--engine-only");
+    let no_shipped_stubs = take_flag(&mut args, "--no-shipped-stubs");
+    let mut stub_dirs = Vec::new();
+    while let Some(dir) = take_value(&mut args, "--stubs") {
+        stub_dirs.push(dir);
+    }
     let (depth, max_contexts, max_nodes, repeat) = match (
         take_count(&mut args, "--depth", 0),
         take_count(&mut args, "--max-contexts", 0),
@@ -125,6 +138,13 @@ fn main() -> ExitCode {
             eprintln!("--former and --renames belong to `outline`\n{USAGE}");
             ExitCode::from(2)
         }
+        ["files", ..] if no_shipped_stubs || !stub_dirs.is_empty() => {
+            eprintln!(
+                "--stubs and --no-shipped-stubs belong to `calls` and `stubs check`\n{USAGE}"
+            );
+            ExitCode::from(2)
+        }
+        ["stubs", "check", _, _] => check_stubs(&stub_dirs, no_shipped_stubs),
         ["files", dir, file] => print_files(Path::new(dir), Path::new(file)),
         ["calls", _, _] if precise && engine_only => {
             eprintln!("--precise and --engine-only ask for opposite things\n{USAGE}");
@@ -167,6 +187,8 @@ fn main() -> ExitCode {
                 timing,
                 repeat,
                 engine_only,
+                stub_dirs: &stub_dirs,
+                no_shipped_stubs,
                 budget: Budget::new(depth, max_contexts),
                 max_nodes,
             },
@@ -175,6 +197,128 @@ fn main() -> ExitCode {
             eprintln!("{USAGE}");
             ExitCode::from(2)
         }
+    }
+}
+
+/// A stub file the CLI read: where it was, as written, and its text.
+struct StubText {
+    origin: String,
+    text: String,
+}
+
+/// What the folders given with `--stubs` held: the files that could be read, in order, and a message for each path that could not.
+fn read_stub_folders(dirs: &[String]) -> (Vec<StubText>, Vec<String>) {
+    let mut files = Vec::new();
+    let mut unreadable = Vec::new();
+    for dir in dirs {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) => {
+                unreadable.push(format!("cannot read {dir}: {e}"));
+                continue;
+            }
+        };
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for entry in entries {
+            match entry {
+                Ok(entry) => {
+                    let path = entry.path();
+                    if path.extension().is_some_and(|e| e == "toml") && path.is_file() {
+                        paths.push(path);
+                    }
+                }
+                Err(e) => unreadable.push(format!("cannot read {dir}: {e}")),
+            }
+        }
+        // name order, whatever order the disk lists them in (same input, same output)
+        paths.sort();
+        for path in paths {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => files.push(StubText {
+                    origin: path.display().to_string(),
+                    text,
+                }),
+                Err(e) => unreadable.push(format!("cannot read {}: {e}", path.display())),
+            }
+        }
+    }
+    (files, unreadable)
+}
+
+/// The stubs `--stubs` and `--no-shipped-stubs` ask for, the files read, the problems in them, and the paths that could not be read.
+fn load_stubs(dirs: &[String], no_shipped: bool) -> Loaded {
+    let (files, unreadable) = read_stub_folders(dirs);
+    let base = if no_shipped {
+        Stubs::none()
+    } else {
+        Stubs::shipped()
+    };
+    let texts: Vec<(&str, &str)> = files
+        .iter()
+        .map(|f| (f.origin.as_str(), f.text.as_str()))
+        .collect();
+    let (stubs, problems) = base.with(&texts);
+    Loaded {
+        stubs,
+        problems,
+        unreadable,
+        files,
+    }
+}
+
+struct Loaded {
+    stubs: Stubs,
+    problems: Vec<StubProblem>,
+    unreadable: Vec<String>,
+    files: Vec<StubText>,
+}
+
+/// `<file>:<line>:<column>: <what>`.
+fn problem_line(problem: &StubProblem) -> String {
+    format!(
+        "{}:{}:{}: {}",
+        problem.origin, problem.line, problem.column, problem.what
+    )
+}
+
+/// `stubs check`: what the stub files say, without opening a project. Exit 1 when a file has a problem or a path could not be read.
+fn check_stubs(dirs: &[String], no_shipped: bool) -> ExitCode {
+    let loaded = load_stubs(dirs, no_shipped);
+    for message in &loaded.unreadable {
+        eprintln!("{message}");
+    }
+    let report = loaded.stubs.report();
+    // the shipped files first (the report lists them first), then the user's in the order they were read: a file with no row is not in the report
+    let shipped = report.iter().filter(|f| f.shipped);
+    let mine = loaded.files.iter().map(|f| f.origin.as_str());
+    let mut names: Vec<(&str, bool)> = shipped.map(|f| (f.origin.as_str(), true)).collect();
+    names.extend(mine.map(|o| (o, false)));
+    for (origin, is_shipped) in names {
+        let found = report
+            .iter()
+            .find(|f| f.origin == origin && f.shipped == is_shipped);
+        let marker = if is_shipped { " (shipped)" } else { "" };
+        println!("{origin}{marker}: {} rows", found.map_or(0, |f| f.rows));
+        for problem in loaded.problems.iter().filter(|p| p.origin == origin) {
+            println!("{}", problem_line(problem));
+        }
+        for unread in found.iter().flat_map(|f| &f.unread) {
+            match &unread.sentence {
+                Some(sentence) => println!(
+                    "{origin}:{}: {}: \"{sentence}\" read; not used by this version",
+                    unread.line, unread.name
+                ),
+                None => println!(
+                    "{origin}:{}: {}: no sentence; not used by this version",
+                    unread.line, unread.name
+                ),
+            }
+        }
+    }
+    if loaded.problems.is_empty() && loaded.unreadable.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
     }
 }
 
@@ -193,6 +337,9 @@ struct Calls<'a> {
     repeat: u32,
     /// `--engine-only`: the engine's resolver alone (`Precision::Default`). Without it the request uses `Options`' default precision (the layer on).
     engine_only: bool,
+    /// `--stubs`, in the order given, and `--no-shipped-stubs`.
+    stub_dirs: &'a [String],
+    no_shipped_stubs: bool,
     /// `Budget::default()` (no limit) when neither `--depth` nor `--max-contexts` was given.
     budget: Budget,
     /// The renderer's limit on the tree and the wire; `None` keeps `RenderOptions`' default.
@@ -209,7 +356,14 @@ fn print_calls(dir: &Path, file: &str, ask: &Calls<'_>) -> ExitCode {
     if ask.engine_only {
         options.precision = Precision::Default;
     }
-    let session = match Session::open(dir, Path::new(file), options) {
+    let loaded = load_stubs(ask.stub_dirs, ask.no_shipped_stubs);
+    for message in &loaded.unreadable {
+        eprintln!("{message}");
+    }
+    for problem in &loaded.problems {
+        eprintln!("{}", problem_line(problem));
+    }
+    let session = match Session::open_with(dir, Path::new(file), options, loaded.stubs) {
         Ok(session) => session,
         Err(e) => {
             eprintln!("{file}: {e}");

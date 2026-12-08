@@ -5,4 +5,4 @@ mod parse;
 mod place;
 mod shipped;
 
-pub use model::{StubProblem, StubProblemKind, Stubs};
+pub use model::{StubFile, StubProblem, StubProblemKind, Stubs, UnreadSentence};

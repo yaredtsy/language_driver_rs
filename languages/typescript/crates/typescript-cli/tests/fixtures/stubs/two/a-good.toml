@@ -1,0 +1,7 @@
+format = 1
+package = "memo-lib"
+
+[[function]]
+module = "memo-lib"
+name = "memo"
+flow = ["arg0 -> return"]

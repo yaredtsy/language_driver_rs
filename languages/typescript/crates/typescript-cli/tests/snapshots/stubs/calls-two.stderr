@@ -1,0 +1,1 @@
+tests/fixtures/stubs/two/b-bad.toml:12:9: a flow into an argument, `outer.argN` or `this`: a call cannot change what its caller holds

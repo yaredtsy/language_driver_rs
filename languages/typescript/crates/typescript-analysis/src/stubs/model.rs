@@ -1,5 +1,6 @@
 //! The words of a stub sentence, as data. Nothing here reads text: `place.rs` does.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use analyzer_core::graph::digest;
@@ -7,6 +8,14 @@ use serde::Serialize;
 
 use super::parse;
 use super::shipped;
+
+/// The sentences a step of this version reads, by their printed form ([`Sentence`]'s `Display`). Empty in S1: nothing reads a row yet. W2 adds
+/// `arg0 -> return` and `return wraps arg0`; S3 and S4 add theirs. This is the one table: `stubs check` says which sentences are not in it, and the
+/// guide of S1 step 5 takes its "fixed" and "may change" marks from it.
+const READ_SENTENCES: &[&str] = &[];
+
+/// Whether this version reads a row that has no sentence at all (a row written only to be named). False in S1.
+const READS_ROW_WITHOUT_SENTENCE: bool = false;
 
 /// Which kind of row a sentence belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -169,6 +178,60 @@ impl Stubs {
         self.digest
     }
 
+    /// For each file the rows came from (shipped files first, then the user's by name): how many rows it gave, and the sentences this version does not
+    /// read (the table of `READ_SENTENCES`). A file that gave no row is not in the list. Nothing here is a `Row`: the CLI prints this and no more.
+    pub fn report(&self) -> Vec<StubFile> {
+        let mut files: BTreeMap<(Source, &str), StubFile> = BTreeMap::new();
+        for row in &self.rows {
+            let file = files
+                .entry((row.origin.source, &row.origin.file))
+                .or_insert_with(|| StubFile {
+                    origin: row.origin.file.to_string(),
+                    shipped: row.origin.source == Source::Shipped,
+                    rows: 0,
+                    unread: Vec::new(),
+                });
+            file.rows += 1;
+            let mut name = row.target.name.join(".");
+            for _ in 0..row.target.calls {
+                name.push_str("()");
+            }
+            let sentences: Vec<String> = row
+                .flow
+                .iter()
+                .map(|f| Sentence::Flow(f.clone()).to_string())
+                .chain(
+                    row.wraps
+                        .iter()
+                        .map(|w| Sentence::Wraps(w.clone()).to_string()),
+                )
+                .chain(
+                    row.keeps
+                        .iter()
+                        .map(|k| Sentence::Keeps(k.clone()).to_string()),
+                )
+                .collect();
+            if sentences.is_empty() && !READS_ROW_WITHOUT_SENTENCE {
+                file.unread.push(UnreadSentence {
+                    line: row.origin.line,
+                    name,
+                    sentence: None,
+                });
+                continue;
+            }
+            for sentence in sentences {
+                if !READ_SENTENCES.contains(&sentence.as_str()) {
+                    file.unread.push(UnreadSentence {
+                        line: row.origin.line,
+                        name: name.clone(),
+                        sentence: Some(sentence),
+                    });
+                }
+            }
+        }
+        files.into_values().collect()
+    }
+
     #[cfg_attr(not(test), expect(dead_code, reason = "read by S2"))]
     pub(crate) fn rows(&self) -> &[Row] {
         &self.rows
@@ -183,6 +246,32 @@ impl Stubs {
         let digest = digest(&rows);
         Stubs { rows, digest }
     }
+}
+
+/// One stub file as `stubs check` reports it. See [`Stubs::report`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StubFile {
+    /// The file as the caller named it (`stubs/<name>.toml` for a shipped one).
+    pub origin: String,
+    /// Compiled into the analyzer, not given by the caller.
+    pub shipped: bool,
+    /// How many rows the file gave.
+    pub rows: u32,
+    /// What this version of the analyzer does not read, in the order of the rows.
+    pub unread: Vec<UnreadSentence>,
+}
+
+/// A sentence (or a row with none) that no step of this version reads: it is kept, and changes nothing yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UnreadSentence {
+    /// The line of the row's header, counted from 1.
+    pub line: u32,
+    /// The row's name as written (`Service.of`, `memo()`).
+    pub name: String,
+    /// The sentence as printed; `None` for a row that has no sentence.
+    pub sentence: Option<String>,
 }
 
 /// What was wrong in a stub file, and where. `line` and `column` count from 1; a column counts characters.
@@ -223,6 +312,46 @@ pub enum StubProblemKind {
     KeyNotABareBase,
     /// `wraps` or `keeps` with a `key(…)`: not a sentence about a function or an object.
     KeyInWrapsOrKeeps,
+}
+
+impl fmt::Display for StubProblemKind {
+    /// One sentence: what is wrong, and why it is not allowed.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            StubProblemKind::FileNotReadable { message } => {
+                write!(f, "the file is not a stub file: {message}")
+            }
+            StubProblemKind::UnsupportedFormat { found } => write!(
+                f,
+                "`format = {found}` is not a format this version reads (it reads 1); a file of another format is never half-read"
+            ),
+            StubProblemKind::BadRowName => f.write_str(
+                "the row's name is not one or more names joined by dots, then any number of `()`",
+            ),
+            StubProblemKind::NotASentence { offset } => write!(
+                f,
+                "the sentence does not follow the grammar; reading stopped at byte {offset} of the sentence"
+            ),
+            StubProblemKind::ThisWithoutReceiver => f.write_str(
+                "`this` in a function whose name has no dot: there is no receiver, so no such place",
+            ),
+            StubProblemKind::TypeRowBaseNotThis => f.write_str(
+                "a `[[type]]` row has one place, `this` (and `key(this)`): there is no other place for a value of a type",
+            ),
+            StubProblemKind::OuterWithoutEarlierCall => f.write_str(
+                "`outer.argN` in a name that does not end in `()`: there is no call before this one",
+            ),
+            StubProblemKind::FlowIntoCallerPlace => f.write_str(
+                "a flow into an argument, `outer.argN` or `this`: a call cannot change what its caller holds",
+            ),
+            StubProblemKind::KeyNotABareBase => f.write_str(
+                "`key(…)` inside `key(…)`, or with a step inside or after it: a key is a name written at the call, and holds one value",
+            ),
+            StubProblemKind::KeyInWrapsOrKeeps => f.write_str(
+                "`key(…)` in a `wraps` or `keeps` sentence: a key is not a function or an object",
+            ),
+        }
+    }
 }
 
 impl fmt::Display for Plain {
@@ -400,5 +529,43 @@ mod tests {
             Stubs::none().with(&[("z.toml", bad), ("mixed.toml", MIXED), ("a.toml", bad)]);
         let origins: Vec<_> = problems.iter().map(|p| p.origin.as_str()).collect();
         assert_eq!(origins, ["a.toml", "mixed.toml", "z.toml"]);
+    }
+
+    #[test]
+    fn the_report_names_what_this_version_does_not_read() {
+        const BOTH: &str = "format = 1\npackage = \"p\"\n\n[[function]]\nmodule = \"p\"\nname = \"S.of()\"\nflow = [\"arg0 -> return\"]\nwraps = [\"return wraps arg0\"]\n\n[[function]]\nmodule = \"p\"\nname = \"bare\"\n";
+        let (stubs, problems) = Stubs::none().with(&[("b.toml", BOTH)]);
+        assert!(problems.is_empty());
+        let report = stubs.report();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].origin, "b.toml");
+        assert!(!report[0].shipped);
+        assert_eq!(report[0].rows, 2);
+        let unread: Vec<_> = report[0]
+            .unread
+            .iter()
+            .map(|u| (u.line, u.name.as_str(), u.sentence.as_deref()))
+            .collect();
+        assert_eq!(
+            unread,
+            [
+                (4, "S.of()", Some("arg0 -> return")),
+                (4, "S.of()", Some("return wraps arg0")),
+                (10, "bare", None),
+            ]
+        );
+        assert!(Stubs::none().report().is_empty());
+        let shipped = Stubs::shipped().report();
+        assert!(shipped[0].shipped && shipped[0].rows > 0);
+    }
+
+    #[test]
+    fn every_problem_kind_says_something() {
+        let (_, problems) = Stubs::none().with(&[
+            ("mixed.toml", MIXED),
+            ("bad.toml", "format = 2\npackage = \"p\"\n"),
+        ]);
+        let said: Vec<String> = problems.iter().map(|p| p.what.to_string()).collect();
+        assert!(said.iter().all(|s| s.len() > 20), "{said:?}");
     }
 }

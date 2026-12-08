@@ -31,7 +31,7 @@ pub use analyzer_core::wire::{Frame, LineSpan, Sources, WireOptions, WireStyle, 
 pub use calls::{Breakdown, Options, Precision, breakdown, call_graph};
 pub use key::CONTEXT_ID_VERSION;
 pub use session::{Refreshed, Session};
-pub use stubs::{StubProblem, StubProblemKind, Stubs};
+pub use stubs::{StubFile, StubProblem, StubProblemKind, Stubs, UnreadSentence};
 pub use typescript_syntax::{DefKind, MarkerStyle, Placement, Span};
 
 /// Config, package and lock files whose change means "load again". The last two are bun's text and binary lock files.
@@ -81,6 +81,8 @@ fn matches_a_glob(path: &str) -> bool {
 /// A loaded TypeScript / JavaScript program. Dropping it frees the program.
 pub struct Project {
     sem: sem::Sem,
+    /// The library behaviour written as rows, given when the project was opened and kept for its life.
+    stubs: Stubs,
 }
 
 impl Project {
@@ -88,19 +90,36 @@ impl Project {
     /// searching no higher than `root`. With none, an inferred project: `file` alone is the root and its imports pull in the rest. A
     /// project that loads with type errors is not an error. A file that is not under `root` once `..` is resolved is [`OpenError::OutsideRoot`]:
     /// project code is under the root (D33), and the tree of a file beside it would name the machine's paths.
+    ///
+    /// The stubs are the shipped ones; [`Project::open_with`] gives others.
     pub fn open(root: &Path, file: &Path) -> Result<Project, OpenError> {
+        Project::open_with(root, file, Stubs::shipped())
+    }
+
+    /// [`Project::open`] with the given `stubs`: the library behaviour (rows read from stub files, see [`Stubs`]) this program is analysed with. A caller
+    /// that has none of its own uses `open`, which gives [`Stubs::shipped`]; [`Stubs::none`] is what every release before stubs did. The stubs belong
+    /// to the program and live as long as it does.
+    pub fn open_with(root: &Path, file: &Path, stubs: Stubs) -> Result<Project, OpenError> {
         Ok(Project {
             sem: sem::Sem::open(root, file)?,
+            stubs,
         })
+    }
+
+    /// The stubs this program was opened with.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by S2"))]
+    pub(crate) fn stubs(&self) -> &Stubs {
+        &self.stubs
     }
 
     /// `open`, and the paths a [`Session`] stamps to know the program is out of date (`Sem::open_tracked`), given when the build fails too.
     pub(crate) fn open_tracked(
         root: &Path,
         file: &Path,
+        stubs: Stubs,
     ) -> (Result<Project, OpenError>, Vec<String>) {
         let (built, paths) = sem::Sem::open_tracked(root, file);
-        (built.map(|sem| Project { sem }), paths)
+        (built.map(|sem| Project { sem, stubs }), paths)
     }
 
     /// The project's own code, relative to the root with `/`, sorted: source code under the root (D33). Left out: `node_modules`, declaration files
