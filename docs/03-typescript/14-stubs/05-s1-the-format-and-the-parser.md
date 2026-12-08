@@ -12,7 +12,20 @@ S1  (no engine; no change to any graph)
 └── 8. steps
 ```
 
-**Depends on:** S0's spike 3 and the owner's answer to Q-ST2 (the format is fixed). **Changes no graph**: nothing reads a row yet.
+**Depends on:** S0's spike 3 and the owner's answer to Q-ST2 (D83: the format is fixed in two parts). **Changes no graph**: nothing
+reads a row yet.
+
+**Decided before step 1 (2026-12-08, supervisor; read against the code at `5cadfba`):**
+
+1. `key(…)` holds a base with no step (`key(arg0)`, `key(return)`, `key(this)`, `key(outer.arg0)`), never `key(arg0.member(x))`:
+   [03](03-the-design.md) §2.5 already says a key is a name written at the call, and a step names no expression. The type says it (§2).
+2. A flow's right side may not be **any** place the caller holds with no step: `argN`, `outer.argN`, `this`. Before, only `argN` was
+   refused.
+3. `StubProblemKind` is public with `StubProblem` (it is the type of a public field), and `#[non_exhaustive]`.
+4. `toml` comes in at step 2, where it is first used, not at step 1.
+
+Points 1 and 2 refuse more. That is safe only now: by [03](03-the-design.md) §2.6 a file valid today must mean the same in every later
+version, so a refusal can be dropped later but never added.
 
 ## 1. What S1 builds
 
@@ -45,13 +58,19 @@ struct Target {
 }
 
 struct Place { base: Base, steps: Vec<Step> }
-enum Base { Arg(u32), This, Return, Outer(u32), Key(Box<Place>) }
+enum Base { Plain(Plain), Key(Plain) }          // `key(key(…))` cannot be written down
+enum Plain { Arg(u32), This, Return, Outer(u32) }
 enum Step { Return, Param(u32), Result, Member(Box<str>) }
 
 /// What was wrong in a stub file, and where.
 #[non_exhaustive]
 pub struct StubProblem { pub origin: String, pub line: u32, pub column: u32, pub what: StubProblemKind }
+#[non_exhaustive]
+pub enum StubProblemKind { … }                  // one variant per refusal of §3 and §4
 ```
+
+> **🦀 A type that cannot hold the wrong thing.** With `Key(Box<Place>)` the parser would have to refuse `key(key(arg0))` by a check;
+> with `Key(Plain)` there is no value of the type that means it, so no later code can meet one. The same trick removes the `Box`.
 
 `digest` is the xxhash of the rows in their sorted order (`xxhash-rust` is in the lockfile since D57). The session puts it in its
 stamp, so a changed stub is a changed input ([03](03-the-design.md) §8).
@@ -77,7 +96,9 @@ stamp, so a changed stub is a changed input ([03](03-the-design.md) §8).
 
 ## 4. Reading a sentence
 
-`place.rs`, written by hand (a dozen lines of grammar do not need a parser crate):
+`place.rs`, written by hand (a dozen lines of grammar do not need a parser crate). Inside the parser a refusal is a
+`Result<_, StubProblemKind>`: a problem is data handed back to the user, not an analysis step that failed (rule 8 is about the latter);
+the public API of §6 never returns a `Result`.
 
 ```
 flow     =  place "->" place
@@ -86,7 +107,12 @@ keeps    =  place
 place    =  base ( "." step )*
 base     =  "arg" N | "this" | "return" | "outer.arg" N | "key(" place ")"
 step     =  "return" | "param" N | "result" | "member(" name ")"
+N        =  "0" | [1-9][0-9]*            (fits in a u32)
+name     =  [A-Za-z_$][A-Za-z0-9_$]*
 ```
+
+Spaces (one or more) are allowed only around `->` and `wraps`, and at the ends of the sentence; none inside a place. Every place has
+one spelling, and printing a place gives it back (`Display`), so `read(print(p)) == p`.
 
 Refused, each with a problem that says why:
 
@@ -94,8 +120,8 @@ Refused, each with a problem that says why:
 |---|---|
 | `this` in a `[[function]]` row whose name has no dot, or anything but `this` and `key(this)` as a base in a `[[type]]` row | there is no such place |
 | `outer.arg0` in a row whose name does not end in `()` | there is no call before |
-| a `flow` whose right side is `arg…` with no step (`"return -> arg0"`) | a call cannot change what its caller passed |
-| `key(…)` inside `key(…)`, or a step after `key(…)` | a key holds one value |
+| a `flow` whose right side is `argN`, `outer.argN` or `this` with no step (`"return -> arg0"`) | a call cannot change what its caller holds |
+| `key(…)` inside `key(…)`, a step inside `key(…)`, or a step after `key(…)` | a key is a name written at the call, and holds one value |
 | `wraps` or `keeps` with a `key(…)` | not a sentence about a function or an object |
 
 What a step is applied to (a function, an object, a program) is **not** checked here: the parser has no types. A step that does not
@@ -154,8 +180,8 @@ CLI (`typescript-cli`, the only place that opens a file):
 
 | # | Do | Proof |
 |---|---|---|
-| 1 | `toml` in the workspace; `stubs/model.rs`, `place.rs` with its tests | the sentence tests |
-| 2 | `parse.rs`, problems with lines | the problem fixtures |
+| 1 | `stubs/model.rs` (the place and sentence types, `StubProblemKind`), `place.rs` with its tests | the sentence tests |
+| 2 | `toml` in the workspace; `parse.rs`, problems with lines | the problem fixtures |
 | 3 | the shipped files and `shipped.rs`; `Stubs::shipped`, `none`, `with`; the digest | the shipped-file tests |
 | 4 | the stubs given where a program is opened; the CLI's `--stubs`, `--no-shipped-stubs`, `stubs check` (reading only) | the whole suite unchanged; `stubs check` on a folder with one bad file |
 | 5 | (supervisor) `languages/typescript/docs/stubs.md`: the format as built, for a user | reviewed |
