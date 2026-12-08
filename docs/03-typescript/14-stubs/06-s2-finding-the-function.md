@@ -15,22 +15,70 @@ S2  (engine side; still no change to any graph)
 **Depends on:** S1, and S0's spike 2 (which engine items resolve a module and list its exports). **Changes no graph.** After S2 the
 analyzer can say, for any call into a library, which row describes it. Nothing uses the answer until W2.
 
+**Decided before step 1 (2026-12-08, supervisor; read against the code at `6796dd9`).** This file was written before S1 was built and
+before the spike was deleted. Where it disagreed with the code, the code and these points win; the sections below are fixed to match.
+
+1. **The table lives in `Sem`, keyed by the declaration node.** `Sem` already keeps `P<Node>` keys for the life of the program
+   (`FileDefs::def_of`, `Sem::bodies`), and a `P<…>` taken from the program lives exactly as long as `Sem`. So the identity of a
+   declaration is its node, not (file, position): no second identity, and the `[check]` of §2 on positions is not needed. Nothing of
+   it leaves `sem` (rule 4).
+2. **Built on first use, not at open.** `Sem` gets a `OnceCell<Matched>`, built by the first caller with the program's `Stubs`, as
+   `bodies` and `file_defs` are filled on first use. A program nobody asks about rows pays nothing (in S2: every request). The cell keeps
+   the digest of the `Stubs` it was built from; a call with other stubs is a `debug_assert!` failure (the `Project` passes its own,
+   always the same).
+3. **The checker is passed in.** Every builder takes the `&mut Checker` its caller holds (one handle at a time, H1): `match_stubs` may
+   run for the first time inside a caller that already holds one.
+4. **A derived row is not a `Row`.** S1's `Row` needs a target (package, module, name) and an `Origin` of `Shipped` or `User`; a class
+   read from a signature has neither. `row_at` answers a `RowRef`: `Written(index into Stubs::rows())` or `Derived(class)`. The sentences
+   of a class are fixed (class 1: `arg0 -> return`; class 2: `return wraps arg0`) and the reader of W2 asks the `RowRef` for them.
+5. **Class R is not built in S2.** Its sentence, `arg0.return -> return`, uses the step `.return`, which D83 leaves unfixed until S3,
+   and spike 3 drew 0 edges with it (`useMemo`, all data). It comes with S3. S2 builds classes 1, 2 and 3.
+6. **`stubs check` gives no call counts.** "17 calls in this project" is `--used`, S3's ([03](03-the-design.md) §9). In S2 nothing
+   counts which calls a row is used at.
+7. **`[[type]]` rows are matched to their declarations too** (the three states, printed by `stubs check`), and `row_at` never answers
+   one. Matching a value by "is or extends" is S4's.
+8. **A `new` is not a call of a row**, now and later: `row_at` answers call expressions, JSX elements and tagged templates. A row
+   describes a function called; a construct is drawn by its own rule today. Written down now because D83 fixed how a row finds its
+   function, and adding `new` later would change what an existing row does.
+9. **No `set_stubs` in S2.** Nothing reads a row until W2, and no driver passes stubs of its own yet (V-NOC's driver calls `open`). It
+   comes when a driver asks; with point 2 it is cheap (replace the `Stubs`, empty the cell, no program rebuild).
+10. **An element access with a literal key is a name** (spike 2: the checker gives `id`'s symbol for `Tools["id"]`). Only an element
+    access the checker gives no symbol for is "not a name".
+11. **Two rows at one level for one declaration** (two user rows spelled differently, `effect` `Effect.gen` and `effect/Effect` `gen`)
+    can only be seen once rows are matched, so `Matched` keeps them as a problem and `stubs check` prints it ([03](03-the-design.md)
+    §4: the first by (file, line) is used). Two shipped rows on one declaration are our bug: a test on the shipped fixture.
+
 ## 1. What S2 builds
 
 `sem/stubs.rs`, the one file that knows both a row and the engine:
 
 ```rust
-/// What the rows say about this program's libraries. Built once per loaded program.
-pub(crate) struct Matched { /* a row's index per declaration; the state of every row */ }
+/// What the rows say about this program's libraries. Built once per loaded program, on first use (point 2).
+pub(crate) struct Matched {
+    /// (declaration node, number of `()`) → the winning row's index in `Stubs::rows()`, per level (user, shipped).
+    /// Only asked "is it in", never iterated for output (rule 9).
+    by_declaration: HashMap<(P<Node>, u32), Winner>,
+    /// Per row, in the order of `Stubs::rows()`: matched (its declarations' file and line, sorted), idle, or broken (why).
+    states: Vec<RowState>,
+    /// Two rows at one level on one declaration (point 11), sorted by (file, line).
+    clashes: Vec<Clash>,
+    digest: [u8; 16],
+}
+
+pub(crate) enum RowRef { Written(u32), Derived(Derived) }
+pub(crate) enum Derived { Identity /* class 1 */, SameParameters /* class 2 */ }
+/// Why a call has no row. W2 counts these; S2's tests check them.
+pub(crate) enum NoRow { NotAName, ProjectName, NoDeclaration, Class3 }
 
 impl Sem {
-    pub(crate) fn match_stubs(&self, stubs: &Stubs) -> Matched;
-    /// The row that describes the call at this site, written or derived. `None` when there is none.
-    pub(crate) fn row_at(&self, checker: &mut Checker, call: Site) -> Option<RowRef>;
+    pub(crate) fn matched(&self, checker: &mut Checker, stubs: &Stubs) -> &Matched;
+    /// The row that describes the call at this site: written, else derived, else why none.
+    pub(crate) fn row_at(&self, checker: &mut Checker, stubs: &Stubs, call: P<Node>) -> Result<RowRef, NoRow>;
 }
 ```
 
-No engine type leaves `sem` (rule 4): a `RowRef` is an index into `Stubs`, or a derived class.
+(The names are a sketch; the prompt of each step fixes them.) No engine type leaves `sem` (rule 4): a `RowRef` is an index into
+`Stubs`, or a derived class; the states `stubs check` prints are owned strings and numbers.
 
 ## 2. A row → the library's declarations
 
@@ -47,9 +95,13 @@ For each row, once per program, as spike 2 found it can be done (the items are w
 
 The bundled libraries (`module = "typescript:lib"`) have no module: step 1 is "the global scope", step 2 a global name.
 
-**The identity of a declaration** is (file, position of the node): two plain numbers, so the map holds no engine pointer and can be
-kept beside the program (`01-what-tsrs-gives.md` §5: no tsrs type outlives its region). `[check]` with spike 2 that a declaration's
-position is stable for the life of a loaded program.
+**The identity of a declaration** is its node, `P<Node>`, kept inside `Sem` (point 1 above). (First written as (file, position) so
+the map could live outside `sem`; it does not need to.)
+
+**How the module is resolved** (spike 2, `git show d76514c:languages/typescript/spikes/s0-stubs/src/main.rs`): the module's specifier
+is resolved as an import written in a file at the program's root, with the program's options; the file it resolves to is looked up
+among the program's source files (`Program::get_source_file`). A specifier that resolves to no file, or to a file the program did not
+load, gives **idle**.
 
 **Sized in S0** ([`engine/15-stubs.md`](../../../languages/typescript/engine/15-stubs.md), spike 2): the `[check]` of how `stubs missing`
 spells a declaring file nobody imported by name (`03` §3.3a). On V-NOC 668 library sites (126 names) have no known specifier that
@@ -57,6 +109,15 @@ resolves to the declaring file, against 2,383 that do: `@tanstack/react-query` d
 `v4/classic/schemas.d.cts`, zustand in `esm/vanilla.d.mts`, all imported as the package. On T3's server 11,016 (75 names), almost all
 `Pipeable.pipe`, an inherited member from a module the project never imports. The spike did not build the fallback (the public module
 that re-exports the file); S2 must, and its test is these names.
+
+**Where that fallback sits** (read on 2026-12-08): it is not part of matching. A row that names the public module
+(`@tanstack/react-query` · `useMutation`) is found through §2 step 2's re-exports whenever the project imports that module, which it
+must to call the function. The fallback is needed where the analyzer **writes** a module for a declaration: `stubs missing` (§6) and
+the idle message of §5. There, first `tsrs_modulespecifiers::get_module_specifiers` (public at the pin; `Program` implements its
+`ModuleSpecifierGenerationHost` and `Checker` its `CheckerShape`, `checker_program.rs:153`, `nodebuilder_types.rs:289`: the function
+the declaration emitter uses); when it gives none (a file the package's `exports` does not let be imported: **read, not run**), a
+module the program imported by a bare specifier of the same package whose exports reach the declaration through aliases. With
+neither, the declaring file's path and "through a re-export" (03 §3.3a).
 
 ## 3. A call → its row
 
@@ -70,7 +131,11 @@ resolved signature.**
    what `external_declarations` in `sem/resolve.rs` does for the library leaf; **one function for both**, not a second copy.
 3. Look up (identity of a declaration, the count). Found: the written row.
 
-- A base that is not a name (an element access, a call result held in parentheses with something else): no written row; counted.
+- The sites asked are calls, JSX elements and tagged templates; never a `new` (point 8).
+- A base the checker gives no symbol for (an element access with a computed key, a call result held in parentheses with something
+  else): no written row, `NotAName`. An element access with a literal key is a name (point 10).
+- The shared function is the first half of today's `external_declarations` (the `super` case, the symbol, the alias, the
+  declarations), split out so both call it; `external_declarations` keeps its project-code test and `classify` after it.
 - A base that is a name of the project (a library function kept in a `const`, taken out of an object, a parameter): no written row;
   counted. The derived class of §4 still applies, since it reads the signature.
 
@@ -86,11 +151,16 @@ declaration's own type parameters.
 
 - It answers for **any** declaration, a project's own wrapper too (condition C4). A written row can only be about a library.
 - More than one call signature on the parameter or the return type: class 3 (spike A did not cover it; unchanged).
-- Class R is built only if S0 counted it worth it.
+- Class R is not built in S2 (point 5): S0 counted it (V-NOC 372 sites, T3's server 7,247) and spike 3 drew 0 edges with it; its
+  sentence waits for S3.
+- The rule is spike A's, as written in [`engine/14-wrapped.md`](../../../languages/typescript/engine/14-wrapped.md) "W0 spike A"
+  (the spike's code is gone; that text and its table are the specification).
 
-A derived class becomes a `Row` with `Origin::Derived` at the point of use, so everything after sees one kind of thing.
+A derived class is a `RowRef::Derived` (point 4), not a `Row`: its sentences are the class's two fixed ones.
 
 ## 5. `stubs check`, complete
+
+First written as below, before S1 fixed the lines' shape:
 
 ```
 $ typescript-cli stubs check . src/main.ts --stubs ./stubs
@@ -100,8 +170,24 @@ stubs/effect.toml (shipped)   41 rows:  12 matched,  29 idle,  0 broken
   ./stubs/acme.toml:9   matched: node_modules/acme/dist/tools.d.ts:31 (2 overloads), 17 calls in this project
 ```
 
-Sorted by file, then line. Exit code 0 when no user row is broken and no file has a problem; 1 otherwise, so it can run in a
-project's own checks.
+**As S2 prints it** (the shape of S1's lines, [05](05-s1-the-format-and-the-parser.md) §6; no call counts, point 6): the file line
+gains the three counts; each row gets one line in line order, for a user file always, for a shipped file only when broken (a shipped
+file has many idle rows and they are not the user's to fix); a clash is a line of its own; S1's "not used by this version" lines stay.
+
+```
+stubs/react.toml (shipped): 2 rows: 2 matched, 0 idle, 0 broken
+stubs/react.toml:5: memo: "arg0 -> return" read; not used by this version
+stubs/react.toml:11: forwardRef: "return wraps arg0" read; not used by this version
+./stubs/acme.toml: 3 rows: 1 matched, 1 idle, 1 broken
+./stubs/acme.toml:4: wrap: matched: node_modules/acme/dist/tools.d.ts:31 (2 declarations)
+./stubs/acme.toml:9: Svc.run: idle: the module "acme/svc" is not in this program
+./stubs/acme.toml:14: wrapp: broken: the module "acme/tools" has no export "wrapp"
+```
+
+Sorted by file, then line. Exit code 0 when no user row is broken, no clash and no file has a problem; 1 otherwise, so it can run in a
+project's own checks. A broken **shipped** row is printed and does not change the exit code (the user's library is another version
+than the one the row was written for; ours to fix). The idle line's longer form of [03](03-the-design.md) §3.3a ("…and 212 other
+files of the package are") is printed when the package has other files in the program. `stubs check` now loads the project.
 
 ## 6. `stubs missing`
 
@@ -116,12 +202,15 @@ $ typescript-cli stubs missing . src/main.ts
     33         33             33      @tanstack/react-query: useMutation
 ```
 
-It reads the whole program's project files, so it is a command, never part of a request.
+It reads the whole program's project files, so it is a command, never part of a request. The module of each line is written as §2's
+"Where that fallback sits" says; spike 1's flags are read at the site by syntax, as `engine/15-stubs.md` "Spike 1" defines them.
 
 ## 7. Fixtures and tests
 
-A fixture project `tests/fixtures/stubs/` with a fake package `lib` under `node_modules/`, holding every case of spike 2's table
-([04](04-s0-measure-and-spikes.md) §4), and a user stub file beside it.
+A fixture project `tests/fixtures/stubs/match/` with a fake package `lib` (and `@types/react`) under `node_modules/`, holding every
+case of spike 2's table ([04](04-s0-measure-and-spikes.md) §4), and a user stub file beside it. The spike's own fixture is the
+starting point: `git show d76514c:languages/typescript/spikes/s0-stubs/fixture/…` (`node_modules/lib/*.d.ts`, `src/r01`–`r16`), taken
+only as far as a test needs it.
 
 | Test | Shows |
 |---|---|
@@ -133,7 +222,10 @@ A fixture project `tests/fixtures/stubs/` with a fake package `lib` under `node_
 | user over shipped over derived, on one function | the user's row is the answer; without it the shipped one; without both the class |
 | two user rows for one function | a problem; the first by (file, line) is used |
 | a project wrapper `function mine<T>(f: T): T` | class 1, and no written row can name it |
-| the classes | spike A's table, as a test, plus class R |
+| the classes | spike A's table, as a test (no class R: point 5) |
+| a `new` of a function's declaration | no row (point 8) |
+| two user rows, two spellings, one declaration | a clash in `Matched`, the first by (file, line) wins |
+| a `[[type]]` row | matched, idle or broken; never returned by `row_at` |
 | `stubs check` and `stubs missing` on the fixture | their output, snapshotted |
 | the whole suite | unchanged: nothing asks `row_at` yet |
 | time | `match_stubs` on V-NOC and on T3 with Effect linked (the supervisor): written down. It runs once per loaded program |
@@ -142,11 +234,12 @@ A fixture project `tests/fixtures/stubs/` with a fake package `lib` under `node_
 
 | # | Do | Proof |
 |---|---|---|
-| 1 | `match_stubs`: steps 1 to 3 and 5 of §2, the three states | spike 2's table as tests |
+| 1 | `Sem::matched`: §2 steps 1 to 3 and 5, the three states, clashes, `[[type]]` rows; the cell of point 2 | spike 2's table as tests |
 | 2 | curried rows and the bundled libraries | their fixtures |
-| 3 | `row_at`: the base of the call, the lookup by name, the precedence | the import spellings; user over shipped |
+| 3 | `row_at`: the base of the call (the split of `external_declarations`), the lookup by name, the precedence | the import spellings; user over shipped |
 | 4 | the derived classes, in `sem/stubs.rs` | spike A's table |
-| 5 | `stubs check` complete; `stubs missing` | the two snapshots |
-| 6 | (supervisor) the engine items into `engine/15-stubs.md`; the commands into `docs/stubs.md`; the time on the two projects | reviewed |
+| 5 | `stubs check` complete (loads the project) | its snapshot on the fixture |
+| 6 | `stubs missing`, with the module spelling of §2 | its snapshot; the `?` names of V-NOC (supervisor) |
+| 7 | (supervisor) the engine items into `engine/15-stubs.md`; the commands into `docs/stubs.md`; the time on the two projects | reviewed |
 
 Next: [07 step W2](07-w2-links-by-name.md)
