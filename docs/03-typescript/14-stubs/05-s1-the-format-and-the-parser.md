@@ -201,14 +201,29 @@ impl Stubs {
 
 **The stubs belong to the program, not to a request.** A row is resolved to the library's declarations once per loaded program (S2),
 so the `Stubs` are given where a project or a session is opened, and kept for its life; `Options` (per request: limits, marker,
-precision) does not carry them. The default is `Stubs::shipped()`. `[check]` at step 4: the signatures of `Session`'s and the
-project's constructors today (`session.rs`, `sem/project.rs`); the supervisor writes the chosen signature here before the prompt.
+precision) does not carry them. The default is `Stubs::shipped()`.
+
+**Chosen at step 4 (2026-12-08, read at `6da26c5`).** Today: `Project::open(root, file)` (in `lib.rs`; `Project` holds `sem`) and
+`Session::open(root, file, options)`; a session rebuilds through `Project::open_tracked` after dropping the old project. Added, and
+nothing changed, so V-NOC's driver and the 44 test call sites stay as they are:
+
+```rust
+impl Project { pub fn open_with(root: &Path, file: &Path, stubs: Stubs) -> Result<Project, OpenError>; }   // open = open_with(.., Stubs::shipped())
+impl Session { pub fn open_with(root: &Path, file: &Path, options: Options, stubs: Stubs) -> Result<Session, OpenError>; }
+```
+
+`Project` holds its `Stubs` (crate-private reader for S2). `Session` keeps its own copy for rebuilds, since the project is dropped
+before a rebuild and is gone while the session is lost; `Stubs` is `Clone` and small. **No way to change a session's stubs in S1**:
+the session cannot read a stub file (rule 2: it is given text), so a caller whose stub files changed opens a new session. Whether S2
+adds a `set_stubs` that drops only its row table (no program rebuild) is S2's to decide; the digest is what it would compare.
 
 CLI (`typescript-cli`, the only place that opens a file):
 
 - `--stubs <dir>` on `calls` and on the new `stubs` commands, repeatable: every `*.toml` directly in the folder, read in name order.
 - `--no-shipped-stubs`.
-- `stubs check <dir> <file> [--stubs <dir>]…`: in S1 it prints the problems and the number of rows read, per file. S2 adds the matching.
+- `stubs check <dir> <file> [--stubs <dir>]… [--no-shipped-stubs]`: in S1 it prints, per file, the rows read and the problems, and
+  does **not** load the project (`<dir> <file>` are taken so that the command keeps its shape when S2 adds the matching). Exit code 1
+  when there is a problem, 0 otherwise. On `calls`, problems are printed to stderr and the request goes on.
 - If Q-ST2 is answered as [03](03-the-design.md) §2.6 proposes: `stubs check` prints "read; not used by this version" for a row with a
   sentence that no step of this version reads. Which sentences a version reads is **one** table in `stubs/model.rs`, empty in S1 and
   filled by W2, S3 and S4. The same table gives the guide of step 5 its "fixed" and "may change" marks.
