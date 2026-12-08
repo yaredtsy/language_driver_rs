@@ -237,7 +237,7 @@ the files that gave a row; the CLI adds the user's files that gave none (it know
 usage error (exit 2), and so is a stub flag on a command that does not take one. Step 4b (prompt given): a file's lines in line order,
 `1 row`, `outline` refuses the flags.
 
-Example, one good and one bad user file (`stubs check . x.ts --stubs tests/fixtures/stubs/two`, exit 1; before 4b's order fix):
+Example, one good and one bad user file (`stubs check . x.ts --stubs tests/fixtures/stubs/two`, exit 1; shown as 4b will print it, in line order with `1 row`):
 
 ```
 stubs/react.toml (shipped): 2 rows
