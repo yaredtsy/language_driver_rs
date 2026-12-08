@@ -13,10 +13,6 @@ mod relevance;
 mod scratch;
 mod sem;
 mod session;
-#[expect(
-    dead_code,
-    reason = "S1: read by parse.rs at step 2, exported at step 3"
-)]
 mod stubs;
 mod trust;
 mod value;
@@ -35,6 +31,7 @@ pub use analyzer_core::wire::{Frame, LineSpan, Sources, WireOptions, WireStyle, 
 pub use calls::{Breakdown, Options, Precision, breakdown, call_graph};
 pub use key::CONTEXT_ID_VERSION;
 pub use session::{Refreshed, Session};
+pub use stubs::{StubProblem, StubProblemKind, Stubs};
 pub use typescript_syntax::{DefKind, MarkerStyle, Placement, Span};
 
 /// Config, package and lock files whose change means "load again". The last two are bun's text and binary lock files.

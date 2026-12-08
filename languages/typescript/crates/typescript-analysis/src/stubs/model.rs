@@ -2,8 +2,14 @@
 
 use std::fmt;
 
+use analyzer_core::graph::digest;
+use serde::Serialize;
+
+use super::parse;
+use super::shipped;
+
 /// Which kind of row a sentence belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum TargetKind {
     /// `[[function]]`: describes a call of the function.
     Function,
@@ -12,7 +18,7 @@ pub(crate) enum TargetKind {
 }
 
 /// What a row is about: the part of a row that decides which sentences make sense.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct Target {
     pub(crate) kind: TargetKind,
     pub(crate) package: Box<str>,
@@ -25,7 +31,7 @@ pub(crate) struct Target {
 }
 
 /// A base that holds no other place.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum Plain {
     Arg(u32),
     This,
@@ -35,13 +41,13 @@ pub(crate) enum Plain {
 }
 
 /// Where a place starts. `key(key(…))` has no value of this type, so no later code can meet one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum Base {
     Plain(Plain),
     Key(Plain),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum Step {
     Return,
     Param(u32),
@@ -50,21 +56,21 @@ pub(crate) enum Step {
 }
 
 /// Where a value is, seen from one call of the function.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct Place {
     pub(crate) base: Base,
     pub(crate) steps: Vec<Step>,
 }
 
 /// `from -> to`: the value at `from` is also at `to`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct Flow {
     pub(crate) from: Place,
     pub(crate) to: Place,
 }
 
 /// `outer wraps inner`: the function at `outer` calls the one at `inner` with the arguments it was given.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct Wraps {
     pub(crate) outer: Place,
     pub(crate) inner: Place,
@@ -80,7 +86,7 @@ pub(crate) enum Sentence {
 }
 
 /// Where a row came from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum Source {
     /// Compiled into the analyzer.
     Shipped,
@@ -89,16 +95,17 @@ pub(crate) enum Source {
 }
 
 /// Which file and line a row was read from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct Origin {
+    // Field order is the sort order: Shipped rows before the user's, then by file and line.
+    pub(crate) source: Source,
     pub(crate) file: Box<str>,
     /// The line of the row's `[[function]]` / `[[type]]` header, counted from 1.
     pub(crate) line: u32,
-    pub(crate) source: Source,
 }
 
 /// One row of a stub file: what is said about one function or type.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct Row {
     pub(crate) target: Target,
     pub(crate) origin: Origin,
@@ -107,20 +114,95 @@ pub(crate) struct Row {
     pub(crate) keeps: Vec<Place>,
 }
 
+/// Every row the analysis may use: the shipped ones and the user's, in one fixed order, with a digest that says which rows they are.
+///
+/// Build it with [`Stubs::shipped`] or [`Stubs::none`], then add the user's files with [`Stubs::with`]. Nothing here opens a file: a
+/// caller reads its files and hands over the text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Stubs {
+    rows: Vec<Row>,
+    digest: [u8; 16],
+}
+
+impl Stubs {
+    /// No row at all: what every release before stubs did.
+    pub fn none() -> Stubs {
+        Stubs::sorted(Vec::new())
+    }
+
+    /// The rows compiled into the analyzer.
+    pub fn shipped() -> Stubs {
+        let mut rows = Vec::new();
+        for (origin, text) in shipped::FILES {
+            let (read, problems) = parse::read(origin, text, Source::Shipped);
+            // A problem in a shipped file is our bug. Debug builds (and so our tests) stop; a release build uses the rows that were read.
+            debug_assert!(
+                problems.is_empty(),
+                "a shipped stub file has problems: {problems:?}"
+            );
+            rows.extend(read);
+        }
+        Stubs::sorted(rows)
+    }
+
+    /// These rows, and the ones read from the given `(origin, text)` files; `origin` is what a problem will say (a path, as the caller
+    /// knows it). A file with a problem still gives its good rows. The problems of every file come back sorted by origin, line and
+    /// column; the same files in another order give the same `Stubs` and the same problems.
+    pub fn with(self, files: &[(&str, &str)]) -> (Stubs, Vec<StubProblem>) {
+        let mut rows = self.rows;
+        let mut problems = Vec::new();
+        for (origin, text) in files {
+            let (read, found) = parse::read(origin, text, Source::User);
+            rows.extend(read);
+            problems.extend(found);
+        }
+        problems.sort_by(|a, b| {
+            (&a.origin, a.line, a.column, &a.what).cmp(&(&b.origin, b.line, b.column, &b.what))
+        });
+        (Stubs::sorted(rows), problems)
+    }
+
+    /// Says which rows these are, as 16 bytes: it differs when any row, or the file and line it was read from, differs. A session
+    /// keeps it in its stamp, so a changed stub is a changed input.
+    pub fn digest(&self) -> [u8; 16] {
+        self.digest
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by S2"))]
+    pub(crate) fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    /// Every constructor ends here: the one place the order and the digest are made, so neither is ever stale.
+    fn sorted(mut rows: Vec<Row>) -> Stubs {
+        // 🦀 `Row` derives `Ord`: fields compare in the order they are written, so the order is target, origin (source, file, line),
+        // then the sentences. A derived order is a total order on content, not on where a row happened to be read.
+        rows.sort();
+        // The digest goes through the model types: the derived `Serialize` of the sorted rows is the canonical form.
+        let digest = digest(&rows);
+        Stubs { rows, digest }
+    }
+}
+
 /// What was wrong in a stub file, and where. `line` and `column` count from 1; a column counts characters.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub(crate) struct StubProblem {
-    pub(crate) origin: String,
-    pub(crate) line: u32,
-    pub(crate) column: u32,
-    pub(crate) what: StubProblemKind,
+pub struct StubProblem {
+    /// The file, as the caller named it (a path for a user's file, `stubs/<name>.toml` for a shipped one).
+    pub origin: String,
+    /// Counted from 1.
+    pub line: u32,
+    /// Counted from 1, in characters.
+    pub column: u32,
+    /// What is wrong.
+    pub what: StubProblemKind,
 }
 
 /// What was wrong with one sentence, or with the file. The variants are named by what is wrong.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
-pub(crate) enum StubProblemKind {
+pub enum StubProblemKind {
     /// The text is not TOML, or has a field this format does not know, or lacks one it requires. `toml`'s own message.
     FileNotReadable { message: Box<str> },
     /// `format` is not 1: a newer file is never half-read.
@@ -186,5 +268,137 @@ impl fmt::Display for Sentence {
             Sentence::Wraps(Wraps { outer, inner }) => write!(f, "{outer} wraps {inner}"),
             Sentence::Keeps(place) => write!(f, "{place}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    const MEMO: &str = "format = 1\npackage = \"p\"\n\n[[function]]\nmodule = \"p\"\nname = \"a\"\nflow = [\"arg0 -> return\"]\n";
+    const WRAP: &str = "format = 1\npackage = \"p\"\n\n[[function]]\nmodule = \"p\"\nname = \"b\"\nwraps = [\"return wraps arg0\"]\n";
+    const MIXED: &str = "format = 1\npackage = \"q\"\n\n[[function]]\nmodule = \"q\"\nname = \"good\"\nflow = [\"arg0 -> return\"]\n\n[[function]]\nmodule = \"q\"\nname = \"bad\"\nflow = [\"return -> arg0\"]\n";
+
+    #[test]
+    fn every_shipped_file_reads_without_a_problem() {
+        for (origin, text) in shipped::FILES {
+            let (rows, problems) = parse::read(origin, text, Source::Shipped);
+            assert!(problems.is_empty(), "{origin}: {problems:?}");
+            assert!(!rows.is_empty(), "{origin} has no row");
+        }
+    }
+
+    #[test]
+    fn shipped_twice_is_equal_with_the_same_digest() {
+        let (a, b) = (Stubs::shipped(), Stubs::shipped());
+        assert_eq!(a, b);
+        assert_eq!(a.digest(), b.digest());
+    }
+
+    #[test]
+    fn every_shipped_row_has_a_fixture() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stubs/shipped");
+        for row in Stubs::shipped().rows() {
+            let file = Path::new(&*row.origin.file);
+            let stem = file.file_stem().unwrap().to_str().unwrap();
+            let last = row.target.name.last().unwrap();
+            let path = root.join(stem).join(format!("{last}.tsx"));
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                panic!(
+                    "row {last} of {}: no fixture {}: {e}",
+                    row.origin.file,
+                    path.display()
+                )
+            });
+            assert!(
+                text.contains(&format!("{last}(")),
+                "{} does not call {last}",
+                path.display()
+            );
+        }
+    }
+
+    #[test]
+    fn none_has_no_row_and_its_digest_is_the_empty_list() {
+        let none = Stubs::none();
+        assert!(none.rows().is_empty());
+        assert_eq!(none.digest(), digest(&Vec::<Row>::new()));
+        assert_ne!(none.digest(), [0; 16]);
+    }
+
+    #[test]
+    fn with_adds_the_users_rows_after_sorting() {
+        let (stubs, problems) = Stubs::none().with(&[("w.toml", WRAP), ("m.toml", MEMO)]);
+        assert!(problems.is_empty());
+        let names: Vec<_> = stubs
+            .rows()
+            .iter()
+            .map(|r| r.target.name[0].to_string())
+            .collect();
+        assert_eq!(names, ["a", "b"]);
+
+        let shipped = Stubs::shipped();
+        let n = shipped.rows().len();
+        let (both, _) = shipped.with(&[("m.toml", MEMO)]);
+        assert_eq!(both.rows().len(), n + 1);
+        assert!(both.rows().windows(2).all(|w| w[0] <= w[1]));
+        assert_eq!(
+            both.rows()
+                .iter()
+                .filter(|r| r.origin.source == Source::User)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_file_with_a_problem_gives_the_problem_and_its_good_rows() {
+        let (stubs, problems) = Stubs::none().with(&[("mixed.toml", MIXED)]);
+        assert_eq!(stubs.rows().len(), 1);
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].origin, "mixed.toml");
+        assert!(matches!(
+            problems[0].what,
+            StubProblemKind::FlowIntoCallerPlace
+        ));
+    }
+
+    #[test]
+    fn the_same_files_in_another_order_give_equal_stubs_and_problems() {
+        let files = [
+            ("a.toml", MEMO),
+            ("b.toml", MIXED),
+            ("c.toml", WRAP),
+            ("d.toml", "not toml ]["),
+        ];
+        let mut reversed = files;
+        reversed.reverse();
+        let (s1, p1) = Stubs::shipped().with(&files);
+        let (s2, p2) = Stubs::shipped().with(&reversed);
+        assert_eq!(s1, s2);
+        assert_eq!(s1.digest(), s2.digest());
+        assert_eq!(p1, p2);
+    }
+
+    #[test]
+    fn the_digest_changes_with_one_sentence_and_between_none_and_shipped() {
+        let changed = MEMO.replace("arg0 -> return", "arg1 -> return");
+        let (a, _) = Stubs::none().with(&[("m.toml", MEMO)]);
+        let (b, _) = Stubs::none().with(&[("m.toml", &changed)]);
+        assert_ne!(a.digest(), b.digest());
+        assert_ne!(Stubs::none().digest(), Stubs::shipped().digest());
+        // a moved row is a different origin: one reload more, never one less
+        let (c, _) = Stubs::none().with(&[("m.toml", &format!("\n{MEMO}"))]);
+        assert_ne!(a.digest(), c.digest());
+    }
+
+    #[test]
+    fn with_keeps_the_problems_of_every_file_sorted() {
+        let bad = "format = 2\npackage = \"p\"\n";
+        let (_, problems) =
+            Stubs::none().with(&[("z.toml", bad), ("mixed.toml", MIXED), ("a.toml", bad)]);
+        let origins: Vec<_> = problems.iter().map(|p| p.origin.as_str()).collect();
+        assert_eq!(origins, ["a.toml", "mixed.toml", "z.toml"]);
     }
 }

@@ -1,5 +1,8 @@
-//! Library behaviour written as data rows (S1: the words and the reader of one sentence).
+//! Library behaviour written as data rows (S1: the words, the reader of a sentence and of a file, the shipped files, `Stubs`).
 
 mod model;
 mod parse;
 mod place;
+mod shipped;
+
+pub use model::{StubProblem, StubProblemKind, Stubs};
