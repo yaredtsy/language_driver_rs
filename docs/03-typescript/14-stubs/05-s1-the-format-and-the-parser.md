@@ -111,7 +111,9 @@ N        =  "0" | [1-9][0-9]*            (fits in a u32)
 name     =  [A-Za-z_$][A-Za-z0-9_$]*
 ```
 
-Spaces (one or more) are allowed only around `->` and `wraps`, and at the ends of the sentence; none inside a place. Every place has
+Spaces are allowed only around `->` (any number, none included), around `wraps` (at least one, it is a word), and at the ends of
+the sentence; none inside a place. Spacing never changes what a sentence says, so it is not a part of the format a later version could
+need back. Every place has
 one spelling, and printing a place gives it back (`Display`), so `read(print(p)) == p`.
 
 Refused, each with a problem that says why:
