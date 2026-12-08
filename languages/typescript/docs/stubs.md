@@ -76,8 +76,9 @@ The three sentences:
 Spaces: any number around `->` (none included), at least one around `wraps`, any at the ends; none inside a place. A tab is not a space.
 Numbers have no leading zero (`arg0`, `arg12`, not `arg01`).
 
-"May change" means: no release has used the word yet. A file that is valid today keeps its meaning in every later version; a word that
-turns out wrong before its first use is changed, and `stubs check` will say so.
+"Fixed" means a release reads the word and tests it; "may change" means no release has used it yet. Before 1.0.0 any word, fixed or
+not, may still change when a better design needs it: the release notes say so, and `stubs check` reports what a new version no longer
+reads. From 1.0.0, a file that is valid keeps its meaning in every later version.
 
 ## What is refused, and why
 

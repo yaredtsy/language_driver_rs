@@ -37,9 +37,9 @@ before the spike was deleted. Where it disagreed with the code, the code and the
    counts which calls a row is used at.
 7. **`[[type]]` rows are matched to their declarations too** (the three states, printed by `stubs check`), and `row_at` never answers
    one. Matching a value by "is or extends" is S4's.
-8. **A `new` is not a call of a row**, now and later: `row_at` answers call expressions, JSX elements and tagged templates. A row
-   describes a function called; a construct is drawn by its own rule today. Written down now because D83 fixed how a row finds its
-   function, and adding `new` later would change what an existing row does.
+8. **A `new` is not a call of a row in S2**: `row_at` answers call expressions, JSX elements and tagged templates. No row written so
+   far needs a construct, and a construct is drawn by its own rule today. When a row needs one, it is added (D90: no compatibility
+   promise before 1.0.0; first written here as "now and later").
 9. **No `set_stubs` in S2.** Nothing reads a row until W2, and no driver passes stubs of its own yet (V-NOC's driver calls `open`). It
    comes when a driver asks; with point 2 it is cheap (replace the `Stubs`, empty the cell, no program rebuild).
 10. **An element access with a literal key is a name** (spike 2: the checker gives `id`'s symbol for `Tools["id"]`). Only an element

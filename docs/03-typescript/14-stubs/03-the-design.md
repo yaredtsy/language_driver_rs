@@ -240,7 +240,7 @@ and the shipped rows are inside the binary, so they change with it. Two things a
 | **a form of a step**: `store(sel)` against `store()` | zustand: 242 and 11 sites on V-NOC | the made function's type has both forms: `(): S` and `<U>(selector: (state: S) => U): U` (read in zustand's `react.d.ts`), and the second is class R at that call. So a call of the made function may be answered from its own resolved signature, with no word. Not tried. And the row draws nothing until a store's actions are defs ([`13-wrapped-functions/10`](../13-wrapped-functions/10-w1c-members-written-in-place.md)) |
 | **a form of the row's own call**: `Effect.map(self, f)` against `Effect.map(f)` | 116 names on T3 | every one tried draws nothing outside a chain. Decided with the chain |
 
-**The rule that makes waiting safe: a file that is valid today means the same in every later version.** A new word, a new field or a
+**From 1.0.0 (D90; before it, any part may change when the change pays, named in the tag notes): a file that is valid today means the same in every later version.** A new word, a new field or a
 new derived class may add meaning. It may not change what an existing row says. So a row with no word for a form is about every
 form (§3.2 point 1), for good. An older analyzer that meets a newer file reports the unknown word or field with its line and skips
 that row or that file (§7): loud, never half-read. `format` changes only if this rule ever has to be broken.

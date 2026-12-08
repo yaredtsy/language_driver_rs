@@ -24,8 +24,8 @@ reads a row yet.
 3. `StubProblemKind` is public with `StubProblem` (it is the type of a public field), and `#[non_exhaustive]`.
 4. `toml` comes in at step 2, where it is first used, not at step 1.
 
-Points 1 and 2 refuse more. That is safe only now: by [03](03-the-design.md) §2.6 a file valid today must mean the same in every later
-version, so a refusal can be dropped later but never added.
+Points 1 and 2 refuse more. That was written as "safe only now" under [03](03-the-design.md) §2.6; since D90 (2026-12-08) that rule
+starts at 1.0.0, and before it a refusal may be added or dropped when it pays.
 
 ## 1. What S1 builds
 
