@@ -228,6 +228,28 @@ CLI (`typescript-cli`, the only place that opens a file):
   sentence that no step of this version reads. Which sentences a version reads is **one** table in `stubs/model.rs`, empty in S1 and
   filled by W2, S3 and S4. The same table gives the guide of step 5 its "fixed" and "may change" marks.
 
+**As built (step 4, `c8d2c5c`; 657 / 0 / 13).** The two `open_with` as chosen; `Session` stays `Send` (a test says so). What this
+version reads is `READ_SENTENCES` (empty) and `READS_ROW_WITHOUT_SENTENCE` (false) in `stubs/model.rs`. The CLI prints from
+`Stubs::report() -> Vec<StubFile>` (`StubFile { origin, shipped, rows, unread: Vec<UnreadSentence> }`, `UnreadSentence { line, name,
+sentence: Option<String> }`, both `#[non_exhaustive]`) and `Display for StubProblemKind`; no `Row` or `Place` is public. `report` lists
+the files that gave a row; the CLI adds the user's files that gave none (it knows what it read). A refused row is not counted. On
+`calls`, stub problems and unreadable folders go to stderr and change neither stdout nor the exit code. `--stubs` with no value is a
+usage error (exit 2), and so is a stub flag on a command that does not take one. Step 4b (prompt given): a file's lines in line order,
+`1 row`, `outline` refuses the flags.
+
+Example, one good and one bad user file (`stubs check . x.ts --stubs tests/fixtures/stubs/two`, exit 1; before 4b's order fix):
+
+```
+stubs/react.toml (shipped): 2 rows
+stubs/react.toml:5: memo: "arg0 -> return" read; not used by this version
+stubs/react.toml:11: forwardRef: "return wraps arg0" read; not used by this version
+tests/fixtures/stubs/two/a-good.toml: 1 row
+tests/fixtures/stubs/two/a-good.toml:4: memo: "arg0 -> return" read; not used by this version
+tests/fixtures/stubs/two/b-bad.toml: 1 row
+tests/fixtures/stubs/two/b-bad.toml:12:9: a flow into an argument, `outer.argN` or `this`: a call cannot change what its caller holds
+tests/fixtures/stubs/two/b-bad.toml:4: wrap: "return wraps arg0" read; not used by this version
+```
+
 ## 7. Fixtures and tests
 
 | Test | Shows |
