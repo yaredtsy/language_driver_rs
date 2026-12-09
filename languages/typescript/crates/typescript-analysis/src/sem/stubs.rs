@@ -15,16 +15,20 @@
 
 use std::collections::{HashMap, HashSet};
 
-use tsrs_ast::{self as ast, Node, SourceFile, Symbol, SymbolFlags};
+use tsrs_ast::{self as ast, Kind, Node, SourceFile, Symbol, SymbolFlags};
 use tsrs_checker::Checker;
 use tsrs_compiler::CompilerHost;
 use tsrs_core::{P, RESOLUTION_MODE_ESM};
 use tsrs_module::{ResolutionHost, ResolverOptions};
 use tsrs_vfs::FS;
 
-use super::Sem;
+use super::collect::unwrap_expression;
 use super::project::relative_to;
+use super::resolve::symbol_of_callee;
+use super::view::{CallOrNew, ElementAccess, TaggedTemplate, tag_name_of};
+use super::{File, Sem};
 use crate::stubs::{Row, Source, Stubs, TargetKind};
+use std::marker::PhantomData;
 
 /// The module name of the bundled libraries: matched by a later step (a global has no module to resolve).
 const BUNDLED: &str = "typescript:lib";
@@ -66,6 +70,30 @@ pub(crate) struct Clash {
     pub(crate) winner: u32,
     /// Indexes into `Stubs::rows()`, in the order of (file, line).
     pub(crate) losers: Vec<u32>,
+}
+
+/// The row that describes a call. S2 step 4 adds the derived classes, which are not rows: they will be a second variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowRef {
+    /// An index into `Stubs::rows()`.
+    Written(u32),
+}
+
+/// Why a site has no written row. W2 counts these; step 4 turns some of `NotDescribed` into a derived class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoRow {
+    /// A `new`: no row is about a construct (decided point 8).
+    Construct,
+    /// The node is not a call, a JSX element or a tagged template.
+    NotASite,
+    /// The base of the call is not a name the checker gives a symbol for (a computed key, a call result in parentheses with something else).
+    NotAName,
+    /// The base has a symbol and no declaration: the library is not installed.
+    NoDeclaration,
+    /// A declaration of the base is in project code: a stub describes libraries only.
+    ProjectName,
+    /// A library name that no row is about, with this number of `()`.
+    NotDescribed,
 }
 
 /// What the rows say about this program's libraries. Built once per loaded program, on first use (`Sem::matched`).
@@ -344,6 +372,53 @@ impl Sem {
         Ok(declarations)
     }
 
+    /// The written row that describes the call at `site` (a call, a JSX element or a tagged template): it is found by the **name** that is called, not
+    /// by the resolved signature (06 §3). No cache: nothing in a request asks yet (W2 puts one beside the site's targets).
+    ///
+    /// Several declarations of the base with different rows: the user's level first, then the row of the declaration that is first by (file, line).
+    pub(crate) fn row_at(
+        &self,
+        checker: &mut Checker,
+        stubs: &Stubs,
+        site: P<Node>,
+    ) -> Result<RowRef, NoRow> {
+        let (location, calls) = base_of(site)?;
+        let symbol = symbol_of_callee(checker, location).ok_or(NoRow::NotAName)?;
+        let symbol = checker.get_merged_symbol_exported(symbol);
+        let declarations = symbol.declarations();
+        if declarations.is_empty() {
+            return Err(NoRow::NoDeclaration);
+        }
+        let in_project = declarations.iter().any(|&declaration| {
+            ast::get_source_file_of_node(declaration).is_some_and(|node| {
+                self.is_project_code(File {
+                    node,
+                    _sem: PhantomData,
+                    _one_thread: PhantomData,
+                })
+            })
+        });
+        if in_project {
+            return Err(NoRow::ProjectName);
+        }
+        let matched = self.matched(checker, stubs);
+        let mut found: Vec<((String, u32), Winner)> = declarations
+            .iter()
+            .filter_map(|&declaration| {
+                let winner = matched.winner(declaration, calls)?;
+                Some((self.place_of_node(declaration), winner))
+            })
+            .collect();
+        // sorted by place, so "the first" does not depend on the order the checker lists declarations in (rule 9)
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found
+            .iter()
+            .find_map(|(_, winner)| winner.user)
+            .or_else(|| found.iter().find_map(|(_, winner)| winner.shipped))
+            .map(RowRef::Written)
+            .ok_or(NoRow::NotDescribed)
+    }
+
     /// A declaration's file (relative to the root, or as the engine spells it) and its 1-based line.
     fn place_of_node(&self, declaration: P<Node>) -> (String, u32) {
         let Some(file) = ast::get_source_file_of_node(declaration) else {
@@ -361,6 +436,39 @@ impl Sem {
             u32::try_from(line).unwrap_or(u32::MAX),
         )
     }
+}
+
+/// The base of a site: the node whose symbol names the callee, and how many calls written in place lie between it and the site.
+fn base_of(site: P<Node>) -> Result<(P<Node>, u32), NoRow> {
+    let callee = match site.kind() {
+        Kind::CallExpression => CallOrNew::cast(site).and_then(CallOrNew::callee),
+        Kind::NewExpression => return Err(NoRow::Construct),
+        Kind::TaggedTemplateExpression => TaggedTemplate::cast(site).map(TaggedTemplate::tag),
+        Kind::JsxOpeningElement | Kind::JsxSelfClosingElement => tag_name_of(site),
+        _ => return Err(NoRow::NotASite),
+    };
+    let mut node = callee.ok_or(NoRow::NotAName)?;
+    let mut calls = 0;
+    // 🦀 `loop` runs until a `break`, `return` or `?`; each lap peels the parentheses, `!`, `as` and `satisfies` off the node, then one call if there is one
+    loop {
+        node = unwrap_expression(node);
+        match CallOrNew::cast(node) {
+            Some(call) if node.kind() == Kind::CallExpression => {
+                node = call.callee().ok_or(NoRow::NotAName)?;
+                calls += 1;
+            }
+            _ => break,
+        }
+    }
+    // the checker names the property of `a["id"]` at the literal, not at the access
+    if node.kind() == Kind::ElementAccessExpression {
+        let key = ElementAccess::cast(node)
+            .map(ElementAccess::argument)
+            .filter(|key| ast::is_string_literal_like(*key))
+            .ok_or(NoRow::NotAName)?;
+        return Ok((key, calls));
+    }
+    Ok((node, calls))
 }
 
 fn resolve_alias(checker: &mut Checker, symbol: P<Symbol>) -> P<Symbol> {
@@ -734,5 +842,172 @@ mod tests {
         ] {
             callee_is_in_row(&sem, &stubs, module, row, written);
         }
+    }
+
+    // ---- `row_at` (step 3)
+
+    /// The one site (call, JSX element, tagged template, `new`) in `src/sites.tsx` whose source text is exactly `written`.
+    fn site(sem: &Sem, written: &str) -> P<Node> {
+        fn walk(node: P<Node>, text: &str, written: &str, found: &mut Vec<P<Node>>) {
+            if matches!(
+                node.kind(),
+                ast::Kind::CallExpression
+                    | ast::Kind::NewExpression
+                    | ast::Kind::TaggedTemplateExpression
+                    | ast::Kind::JsxSelfClosingElement
+                    | ast::Kind::JsxOpeningElement
+            ) {
+                let start = tsrs_scanner::skip_trivia(text, node.pos().source_offset().unwrap());
+                let end = node.end().source_offset().unwrap();
+                if text[start as usize..end as usize] == *written {
+                    found.push(node);
+                }
+            }
+            node.for_each_child(&mut |child| {
+                walk(child, text, written, found);
+                false
+            });
+        }
+        let file = sem
+            .program
+            .get_source_file(&to_engine_path(
+                &fixture().join("src/sites.tsx").canonicalize().unwrap(),
+            ))
+            .unwrap();
+        let mut found = Vec::new();
+        walk(file.as_node(), file.text(), written, &mut found);
+        assert_eq!(found.len(), 1, "`{written}`: {} sites", found.len());
+        found[0]
+    }
+
+    /// `row_at` for the site written `written`, on a program of its own: a program's table is built from one set of stubs.
+    fn row_in(stubs: &Stubs, written: &str) -> Result<RowRef, NoRow> {
+        let sem = open();
+        let mut checker = sem.checker().unwrap();
+        sem.row_at(&mut checker, stubs, site(&sem, written))
+    }
+
+    /// A row as its file spells it: `module name`, `()` included.
+    fn spelled(stubs: &Stubs, row: Result<RowRef, NoRow>) -> String {
+        let RowRef::Written(index) = row.unwrap();
+        let row = &stubs.rows()[index as usize];
+        let mut name = row.target.name.join(".");
+        name.push_str(&"()".repeat(row.target.calls as usize));
+        format!("{} {name}", row.target.module)
+    }
+
+    fn rows_from(text: &str) -> Stubs {
+        let (stubs, problems) = Stubs::none().with(&[("t.toml", text)]);
+        assert!(problems.is_empty(), "{problems:?}");
+        stubs
+    }
+
+    fn function_row(module: &str, name: &str) -> String {
+        format!(
+            "[[function]]\nmodule = \"{module}\"\nname = \"{name}\"\nflow = [\"arg0 -> return\"]\n\n"
+        )
+    }
+
+    fn rows_of_functions(names: &[(&str, &str)]) -> Stubs {
+        let mut text = String::from("format = 1\npackage = \"t\"\n\n");
+        for (module, name) in names {
+            text.push_str(&function_row(module, name));
+        }
+        rows_from(&text)
+    }
+
+    #[test]
+    fn one_function_imported_five_ways_has_one_row_at_every_site() {
+        let stubs = user_rows();
+        let answers: Vec<String> = ["L.id(f)", "id(f)", "same(f)", "ns.id(f)", "direct(f)"]
+            .iter()
+            .map(|written| spelled(&stubs, row_in(&stubs, written)))
+            .collect();
+        // the rows file names the declaration twice (`lib/Tools id` first, `lib Tools.id`): the first by line wins, at every site
+        assert_eq!(answers, ["lib/Tools id"; 5]);
+    }
+
+    #[test]
+    fn a_curried_call_is_found_by_the_number_of_calls_written() {
+        let both = rows_of_functions(&[("lib/Tools", "keep"), ("lib/Tools", "keep()")]);
+        let outer = r#"keep("x")((n: string) => {})"#;
+        assert_eq!(spelled(&both, row_in(&both, outer)), "lib/Tools keep()");
+        assert_eq!(
+            spelled(&both, row_in(&both, r#"keep("x")"#)),
+            "lib/Tools keep"
+        );
+        // the fixture's rows have `keep()` only: the inner call is not described
+        let only = user_rows();
+        assert_eq!(spelled(&only, row_in(&only, outer)), "lib/Tools keep()");
+        assert_eq!(row_in(&only, r#"keep("x")"#), Err(NoRow::NotDescribed));
+        // a first call kept in a name is the project's name
+        assert_eq!(row_in(&both, "k(f)"), Err(NoRow::ProjectName));
+    }
+
+    #[test]
+    fn two_exports_declared_with_one_type_have_their_own_rows() {
+        let both = rows_of_functions(&[("lib", "a"), ("lib", "b")]);
+        assert_eq!(spelled(&both, row_in(&both, "a(1)")), "lib a");
+        assert_eq!(spelled(&both, row_in(&both, "b(1)")), "lib b");
+        let only_a = rows_of_functions(&[("lib", "a")]);
+        assert_eq!(spelled(&only_a, row_in(&only_a, "a(1)")), "lib a");
+        assert_eq!(row_in(&only_a, "b(1)"), Err(NoRow::NotDescribed));
+    }
+
+    #[test]
+    fn the_user_row_is_the_answer_over_the_shipped_one() {
+        let text = std::fs::read_to_string(fixture().join("stubs/user-react.toml")).unwrap();
+        // the shipped `react.toml` describes `memo`, and so does the fixture's `user-react.toml`
+        let both = Stubs::shipped().with(&[("stubs/user-react.toml", &text)]).0;
+        let source_of = |stubs: &Stubs| {
+            let RowRef::Written(index) = row_in(stubs, "memo(f)").unwrap();
+            stubs.rows()[index as usize].origin.source
+        };
+        assert_eq!(source_of(&both), Source::User);
+        assert_eq!(source_of(&Stubs::shipped()), Source::Shipped);
+    }
+
+    #[test]
+    fn an_element_access_with_a_literal_key_is_a_name_and_a_computed_one_is_not() {
+        let stubs = user_rows();
+        assert_eq!(
+            spelled(&stubs, row_in(&stubs, r#"Tools["id"](f)"#)),
+            "lib/Tools id"
+        );
+        assert_eq!(row_in(&stubs, "Tools[key](f)"), Err(NoRow::NotAName));
+    }
+
+    #[test]
+    fn parentheses_a_bang_and_a_cast_around_the_callee_do_not_hide_the_name() {
+        let stubs = user_rows();
+        for written in [
+            "(Tools.id)(f)",
+            "Tools.id!(f)",
+            "(Tools.id as typeof Tools.id)(f)",
+        ] {
+            assert_eq!(
+                spelled(&stubs, row_in(&stubs, written)),
+                "lib/Tools id",
+                "{written}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tagged_template_and_a_jsx_element_are_asked_by_their_tag() {
+        let stubs = rows_of_functions(&[("lib/Tools", "tag"), ("lib/Tools", "Comp")]);
+        assert_eq!(spelled(&stubs, row_in(&stubs, "tag`x`")), "lib/Tools tag");
+        assert_eq!(
+            spelled(&stubs, row_in(&stubs, "<Comp a={1} />")),
+            "lib/Tools Comp"
+        );
+    }
+
+    #[test]
+    fn a_new_a_missing_package_and_a_project_function_have_no_row_and_say_why() {
+        let stubs = user_rows();
+        assert_eq!(row_in(&stubs, "new Box()"), Err(NoRow::Construct));
+        assert_eq!(row_in(&stubs, "gone(1)"), Err(NoRow::NoDeclaration));
+        assert_eq!(row_in(&stubs, "mine(1)"), Err(NoRow::ProjectName));
     }
 }

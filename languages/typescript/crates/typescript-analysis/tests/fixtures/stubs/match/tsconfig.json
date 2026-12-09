@@ -1,1 +1,1 @@
-{ "compilerOptions": { "target": "ESNext", "module": "ESNext", "moduleResolution": "Bundler", "noEmit": true, "strict": true, "lib": ["ESNext", "DOM"], "esModuleInterop": true }, "include": ["src"] }
+{ "compilerOptions": { "target": "ESNext", "module": "ESNext", "moduleResolution": "Bundler", "noEmit": true, "strict": true, "lib": ["ESNext", "DOM"], "esModuleInterop": true, "jsx": "preserve" }, "include": ["src"] }

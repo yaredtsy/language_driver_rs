@@ -1,6 +1,6 @@
 use analyzer_core::graph::{DefInfo, StableDef};
 use analyzer_core::outline::DefKind;
-use tsrs_ast::SymbolFlags;
+use tsrs_ast::{Symbol, SymbolFlags};
 use tsrs_checker::{Checker, TypeFlags};
 
 use super::collect::{Access, AccessCandidate, CallNode, SiteKind, unwrap_expression};
@@ -620,19 +620,7 @@ impl Sem {
         checker: &mut Checker,
         callee: P<Node>,
     ) -> Option<Vec<Resolved<'_>>> {
-        // `super(…)` names the base class's constructor: the checker's symbol for the keyword is the constructor's *type* (`ErrorConstructor`), and
-        // the same class must not have two names (`new Error()` is `Error`), so the base is read from the `extends` expression, as `init_chain` does
-        let callee = if callee.kind() == Kind::SuperKeyword {
-            let class = ast::find_ancestor(Some(callee), ast::is_class_like)?;
-            expression_of(ast::get_class_extends_heritage_element(class)?)?
-        } else {
-            callee
-        };
-        let mut symbol = checker.get_symbol_at_location_exported(callee)?;
-        if symbol.flags().intersects(SymbolFlags::Alias) {
-            symbol = checker.get_aliased_symbol(symbol);
-        }
-        let declarations = symbol.declarations().to_vec();
+        let declarations = symbol_of_callee(checker, callee)?.declarations().to_vec();
         if declarations.is_empty() {
             return None;
         }
@@ -1346,4 +1334,23 @@ fn under_type_parameters(node: P<Node>) -> bool {
         at = here.parent();
     }
     false
+}
+
+/// The symbol a callee names, as the checker gives it: the first half of `external_declarations`, shared with `Sem::row_at` (S2 step 3: one function, not a
+/// second copy). An import alias is followed to what it imports. `None` when the checker gives no symbol for the node.
+///
+/// `super(…)` names the base class's constructor: the checker's symbol for the keyword is the constructor's *type* (`ErrorConstructor`), and the same class
+/// must not have two names (`new Error()` is `Error`), so the base is read from the `extends` expression, as `init_chain` does.
+pub(super) fn symbol_of_callee(checker: &mut Checker, callee: P<Node>) -> Option<P<Symbol>> {
+    let callee = if callee.kind() == Kind::SuperKeyword {
+        let class = ast::find_ancestor(Some(callee), ast::is_class_like)?;
+        expression_of(ast::get_class_extends_heritage_element(class)?)?
+    } else {
+        callee
+    };
+    let mut symbol = checker.get_symbol_at_location_exported(callee)?;
+    if symbol.flags().intersects(SymbolFlags::Alias) {
+        symbol = checker.get_aliased_symbol(symbol);
+    }
+    Some(symbol)
 }
