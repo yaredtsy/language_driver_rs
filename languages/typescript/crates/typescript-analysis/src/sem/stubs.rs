@@ -16,7 +16,7 @@
 use std::collections::{HashMap, HashSet};
 
 use tsrs_ast::{self as ast, Kind, Node, SourceFile, Symbol, SymbolFlags};
-use tsrs_checker::Checker;
+use tsrs_checker::{Checker, SignatureKind, TypeFlags};
 use tsrs_compiler::CompilerHost;
 use tsrs_core::{P, RESOLUTION_MODE_ESM};
 use tsrs_module::{ResolutionHost, ResolverOptions};
@@ -27,7 +27,7 @@ use super::project::relative_to;
 use super::resolve::symbol_of_callee;
 use super::view::{CallOrNew, ElementAccess, TaggedTemplate, tag_name_of};
 use super::{File, Sem};
-use crate::stubs::{Row, Source, Stubs, TargetKind};
+use crate::stubs::{Base, Flow, Place, Plain, Row, Sentence, Source, Stubs, TargetKind, Wraps};
 use std::marker::PhantomData;
 
 /// The module name of the bundled libraries: matched by a later step (a global has no module to resolve).
@@ -72,11 +72,44 @@ pub(crate) struct Clash {
     pub(crate) losers: Vec<u32>,
 }
 
-/// The row that describes a call. S2 step 4 adds the derived classes, which are not rows: they will be a second variant.
+/// The row that describes a call: one that is written, or a class read from the declared signature (not a `Row`: it has no target and no origin).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RowRef {
     /// An index into `Stubs::rows()`.
     Written(u32),
+    Derived(Derived),
+}
+
+/// The classes of a wrapper that no row describes (spike A, `engine/14-wrapped.md`). Class 3, "anything else", is no value: the call keeps the `NoRow` it had.
+/// Class R waits for S3 (06 point 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Derived {
+    /// Class 1: `<T>(f: T): T`.
+    Identity,
+    /// Class 2: the parameter and the return type are functions with the same parameters.
+    SameParameters,
+}
+
+impl Derived {
+    /// The class's one sentence, built from the model types (nothing is parsed from text at a call).
+    pub(crate) fn sentence(self) -> Sentence {
+        let place = |plain| Place {
+            base: Base::Plain(plain),
+            steps: Vec::new(),
+        };
+        match self {
+            // `arg0 -> return`
+            Derived::Identity => Sentence::Flow(Flow {
+                from: place(Plain::Arg(0)),
+                to: place(Plain::Return),
+            }),
+            // `return wraps arg0`
+            Derived::SameParameters => Sentence::Wraps(Wraps {
+                outer: place(Plain::Return),
+                inner: place(Plain::Arg(0)),
+            }),
+        }
+    }
 }
 
 /// Why a site has no written row. W2 counts these; step 4 turns some of `NotDescribed` into a derived class.
@@ -376,7 +409,28 @@ impl Sem {
     /// by the resolved signature (06 §3). No cache: nothing in a request asks yet (W2 puts one beside the site's targets).
     ///
     /// Several declarations of the base with different rows: the user's level first, then the row that is first by its own (file, line).
+    ///
+    /// When no row is written, a **call expression** (never a JSX element, a tagged template or a `new`: their first argument is not the function the
+    /// classes speak of) is read for a class from the declared signature of what it resolved to. Class 3 keeps the reason it had; `NoDeclaration` never
+    /// gets a class. A written row wins even when it has no sentence (`flow = []` switches the derived row off).
     pub(crate) fn row_at(
+        &self,
+        checker: &mut Checker,
+        stubs: &Stubs,
+        site: P<Node>,
+    ) -> Result<RowRef, NoRow> {
+        match self.written_row_at(checker, stubs, site) {
+            // 🦀 `why @ (A | B | C)` matches one of the three and also keeps the whole value under the name `why`
+            Err(why @ (NoRow::NotDescribed | NoRow::ProjectName | NoRow::NotAName))
+                if site.kind() == Kind::CallExpression =>
+            {
+                derived_class(checker, site).map(RowRef::Derived).ok_or(why)
+            }
+            other => other,
+        }
+    }
+
+    fn written_row_at(
         &self,
         checker: &mut Checker,
         stubs: &Stubs,
@@ -435,6 +489,39 @@ impl Sem {
             u32::try_from(line).unwrap_or(u32::MAX),
         )
     }
+}
+
+/// The class of a call that no row describes (spike A's rule, `engine/14-wrapped.md`), read from the signature the call resolved to: that signature is
+/// instantiated by the call's types, but its `declaration()` is the declaration's node, and the declaration's own signature still names its type parameters.
+/// `None` is class 3: no declaration, no parameter, or anything that is neither of the two.
+fn derived_class(checker: &mut Checker, call: P<Node>) -> Option<Derived> {
+    let declaration = checker
+        .get_resolved_signature_exported(call)
+        .declaration()?;
+    let signature = checker.get_signature_from_declaration_exported(declaration);
+    // `parameters()` leaves out a `this` parameter
+    let first = *signature.parameters().first()?;
+    let parameter = checker.get_type_of_symbol_exported(first);
+    let returned = checker.get_return_type_of_signature_exported(signature);
+    if parameter.flags().intersects(TypeFlags::TypeParameter) && parameter == returned {
+        return Some(Derived::Identity);
+    }
+    // 🦀 a slice pattern: `[one]` matches a slice of exactly one element and binds it
+    let [inner] = checker.get_signatures_of_type_exported(parameter, SignatureKind::Call)[..]
+    else {
+        return None;
+    };
+    let [outer] = checker.get_signatures_of_type_exported(returned, SignatureKind::Call)[..] else {
+        return None;
+    };
+    let (inner, outer) = (inner.parameters(), outer.parameters());
+    // a rest parameter of a type parameter compares as that parameter: the types are the same type, one for one
+    let same = !inner.is_empty()
+        && inner.len() == outer.len()
+        && inner.iter().zip(outer.iter()).all(|(&a, &b)| {
+            checker.get_type_of_symbol_exported(a) == checker.get_type_of_symbol_exported(b)
+        });
+    same.then_some(Derived::SameParameters)
 }
 
 /// The base of a site: the node whose symbol names the callee, and how many calls written in place lie between it and the site.
@@ -847,6 +934,10 @@ mod tests {
 
     /// The one site (call, JSX element, tagged template, `new`) in `src/sites.tsx` whose source text is exactly `written`.
     fn site(sem: &Sem, written: &str) -> P<Node> {
+        site_in(sem, &fixture().join("src/sites.tsx"), written)
+    }
+
+    fn site_in(sem: &Sem, path: &Path, written: &str) -> P<Node> {
         fn walk(node: P<Node>, text: &str, written: &str, found: &mut Vec<P<Node>>) {
             if matches!(
                 node.kind(),
@@ -869,9 +960,7 @@ mod tests {
         }
         let file = sem
             .program
-            .get_source_file(&to_engine_path(
-                &fixture().join("src/sites.tsx").canonicalize().unwrap(),
-            ))
+            .get_source_file(&to_engine_path(&path.canonicalize().unwrap()))
             .unwrap();
         let mut found = Vec::new();
         walk(file.as_node(), file.text(), written, &mut found);
@@ -886,9 +975,18 @@ mod tests {
         sem.row_at(&mut checker, stubs, site(&sem, written))
     }
 
+    /// The same, without the class: only what a row says (`written_row_at`).
+    fn written_in(stubs: &Stubs, written: &str) -> Result<RowRef, NoRow> {
+        let sem = open();
+        let mut checker = sem.checker().unwrap();
+        sem.written_row_at(&mut checker, stubs, site(&sem, written))
+    }
+
     /// A row as its file spells it: `module name`, `()` included.
     fn spelled(stubs: &Stubs, row: Result<RowRef, NoRow>) -> String {
-        let RowRef::Written(index) = row.unwrap();
+        let RowRef::Written(index) = row.unwrap() else {
+            panic!("a class, not a written row")
+        };
         let row = &stubs.rows()[index as usize];
         let mut name = row.target.name.join(".");
         name.push_str(&"()".repeat(row.target.calls as usize));
@@ -940,7 +1038,12 @@ mod tests {
         assert_eq!(spelled(&only, row_in(&only, outer)), "lib/Tools keep()");
         assert_eq!(row_in(&only, r#"keep("x")"#), Err(NoRow::NotDescribed));
         // a first call kept in a name is the project's name
-        assert_eq!(row_in(&both, "k(f)"), Err(NoRow::ProjectName));
+        assert_eq!(written_in(&both, "k(f)"), Err(NoRow::ProjectName));
+        // its signature is `keep`'s inner function type: a function given, a function with its parameters returned (step 4)
+        assert_eq!(
+            row_in(&both, "k(f)"),
+            Ok(RowRef::Derived(Derived::SameParameters))
+        );
     }
 
     #[test]
@@ -959,7 +1062,9 @@ mod tests {
         // the shipped `react.toml` describes `memo`, and so does the fixture's `user-react.toml`
         let both = Stubs::shipped().with(&[("stubs/user-react.toml", &text)]).0;
         let source_of = |stubs: &Stubs| {
-            let RowRef::Written(index) = row_in(stubs, "memo(f)").unwrap();
+            let RowRef::Written(index) = row_in(stubs, "memo(f)").unwrap() else {
+                panic!("a class, not a written row")
+            };
             stubs.rows()[index as usize].origin.source
         };
         assert_eq!(source_of(&both), Source::User);
@@ -1007,6 +1112,140 @@ mod tests {
         let stubs = user_rows();
         assert_eq!(row_in(&stubs, "new Box()"), Err(NoRow::Construct));
         assert_eq!(row_in(&stubs, "gone(1)"), Err(NoRow::NoDeclaration));
-        assert_eq!(row_in(&stubs, "mine(1)"), Err(NoRow::ProjectName));
+        assert_eq!(written_in(&stubs, "mine(1)"), Err(NoRow::ProjectName));
+        // `<T>(x: T): T` is class 1 (step 4)
+        assert_eq!(
+            row_in(&stubs, "mine(1)"),
+            Ok(RowRef::Derived(Derived::Identity))
+        );
+    }
+
+    // ---- the derived classes (step 4)
+
+    fn derived_fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stubs/derived")
+    }
+
+    /// `row_at` on a site of `derived/src/main.tsx`, with the given rows, on a program of its own.
+    fn class_with(stubs: &Stubs, written: &str) -> Result<RowRef, NoRow> {
+        let sem = Sem::open(&derived_fixture(), Path::new("src/main.tsx")).unwrap();
+        let mut checker = sem.checker().unwrap();
+        let site = site_in(&sem, &derived_fixture().join("src/main.tsx"), written);
+        sem.row_at(&mut checker, stubs, site)
+    }
+
+    fn class_of_site(written: &str) -> Result<RowRef, NoRow> {
+        class_with(&Stubs::none(), written)
+    }
+
+    const ONE: Result<RowRef, NoRow> = Ok(RowRef::Derived(Derived::Identity));
+    const TWO: Result<RowRef, NoRow> = Ok(RowRef::Derived(Derived::SameParameters));
+
+    #[test]
+    fn class_one_is_a_type_parameter_that_is_returned() {
+        for written in ["memo(f)", "useCallback(f, [])", "over(g, true)", "mine(f)"] {
+            assert_eq!(class_of_site(written), ONE, "{written}");
+        }
+    }
+
+    #[test]
+    fn the_overload_the_call_chose_is_the_one_read() {
+        // `over(g)` chose the first overload, `() => void` against `() => void`: the parameter list is empty, so it is class 3
+        assert_eq!(class_of_site("over(g)"), Err(NoRow::ProjectName));
+    }
+
+    #[test]
+    fn class_two_is_a_function_given_and_a_function_with_its_parameters_returned() {
+        for written in [
+            "debounce((a: string, b: number) => { void a; void b; })",
+            "typed((a) => a.length)",
+            r#"wrapWith({ name: "c" })((a: string, n: number) => a.length + n)"#,
+            r#"Effect.fn("x")(function* (a: string) { void a; return 1; })"#,
+        ] {
+            assert_eq!(class_of_site(written), TWO, "{written}");
+        }
+    }
+
+    #[test]
+    fn class_three_keeps_the_reason_it_had() {
+        for written in [
+            // the return type is not callable
+            "Effect.gen(function* () { return 2; })",
+            // both parameter lists are empty
+            "watch(() => {})",
+            "watchEffect(() => {})",
+            // the lists differ
+            "create((set, get) => { void set; return get(); })",
+            "forwardRef((props: { n: number }, ref: HTMLElement) => { void ref; return props.n; })",
+            "lazy(async () => ({ default: 1 }))",
+            // `Function` has no call signature
+            "plain(f)",
+            // the first call of a curried wrapper, and of `Effect.fn`
+            r#"wrapWith({ name: "c" })"#,
+            r#"Effect.fn("x")"#,
+        ] {
+            // every base here is a name of the project, so the reason is `ProjectName`
+            assert_eq!(class_of_site(written), Err(NoRow::ProjectName), "{written}");
+        }
+    }
+
+    #[test]
+    fn a_project_wrapper_is_class_one_with_project_name_underneath() {
+        // no written row can name a project's function: the same call without a class says why
+        let sem = Sem::open(&derived_fixture(), Path::new("src/main.tsx")).unwrap();
+        let mut checker = sem.checker().unwrap();
+        let site = site_in(&sem, &derived_fixture().join("src/main.tsx"), "mine(f)");
+        assert_eq!(
+            sem.written_row_at(&mut checker, &Stubs::none(), site),
+            Err(NoRow::ProjectName)
+        );
+        assert_eq!(class_of_site("mine(f)"), ONE);
+    }
+
+    #[test]
+    fn a_jsx_element_a_tagged_template_and_a_new_get_no_class() {
+        assert_eq!(class_of_site("<Holder a={1} />"), Err(NoRow::ProjectName));
+        assert_eq!(class_of_site("tagged`x`"), Err(NoRow::ProjectName));
+        assert_eq!(class_of_site("new Maker(g)"), Err(NoRow::Construct));
+    }
+
+    #[test]
+    fn a_library_function_with_no_row_is_class_one_and_with_a_row_without_a_sentence_is_the_row() {
+        // `memo` of `@types/react` is `<T>(component: T): T`
+        assert_eq!(row_in(&Stubs::none(), "memo(f)"), ONE);
+        // a written row wins over the class even when it says nothing: `flow = []` switches the derived row off
+        let silent = rows_from(
+            "format = 1\npackage = \"t\"\n\n[[function]]\nmodule = \"react\"\nname = \"memo\"\nflow = []\n",
+        );
+        assert_eq!(spelled(&silent, row_in(&silent, "memo(f)")), "react memo");
+        // the unresolved import of a missing package has no declaration, so no class
+        assert_eq!(row_in(&Stubs::none(), "gone(1)"), Err(NoRow::NoDeclaration));
+    }
+
+    #[test]
+    fn the_sentences_of_a_class_are_the_two_fixed_ones() {
+        use crate::stubs::{Flow, Wraps};
+        let arg0 = Place {
+            base: Base::Plain(Plain::Arg(0)),
+            steps: vec![],
+        };
+        let ret = Place {
+            base: Base::Plain(Plain::Return),
+            steps: vec![],
+        };
+        assert_eq!(
+            Derived::Identity.sentence(),
+            Sentence::Flow(Flow {
+                from: arg0.clone(),
+                to: ret.clone()
+            })
+        );
+        assert_eq!(
+            Derived::SameParameters.sentence(),
+            Sentence::Wraps(Wraps {
+                outer: ret,
+                inner: arg0
+            })
+        );
     }
 }
