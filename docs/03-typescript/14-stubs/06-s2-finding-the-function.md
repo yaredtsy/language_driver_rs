@@ -213,6 +213,23 @@ project's own checks. A broken **shipped** row is printed and does not change th
 than the one the row was written for; ours to fix). The idle line's longer form of [03](03-the-design.md) §3.3a ("…and 212 other
 files of the package are") is printed when the package has other files in the program. `stubs check` now loads the project.
 
+**Decided for step 5 (2026-12-09, read at `14d33af`).** One report, from the project: `Project::stubs_report(&self) -> StubReport`
+replaces `Stubs::report()` (D90: no second reader kept for compatibility; `stubs check` always loads the project now). Public,
+`#[non_exhaustive]`, owned data only:
+
+```rust
+pub struct StubReport { pub files: Vec<StubFile>, pub clashes: Vec<StubClash> }
+pub struct StubFile  { pub origin: String, pub shipped: bool, pub rows: Vec<StubRow> }          // counts are computed by the printer
+pub struct StubRow   { pub line: u32, pub name: String, pub state: RowState, pub unread: Vec<Option<String>> }
+pub enum   RowState  { Matched { declarations: Vec<(String, u32)> }, Idle { why: String }, Broken { why: String } }
+pub struct StubClash { pub declaration: (String, u32), pub calls: u32, pub rows: Vec<(String, u32)> }  // the first is used
+```
+
+`unread` keeps S1's meaning (`None`: a row with no sentence). The idle `why` gains the long form of [03](03-the-design.md) §3.3a when
+the row's `package` has other files in the program (files under a `node_modules/<package>/` folder; not for `typescript:lib`). A clash
+line is printed at the line of each row after the first: `<origin>:<line>: <name>: clashes with <origin>:<line> on <file>:<line>; that
+row is used`. Exit code as above.
+
 ## 6. `stubs missing`
 
 For a user who wants to know what to write. It lists the declarations outside the project that have **no row and class 3**, and where
@@ -262,7 +279,7 @@ only as far as a test needs it.
 | 1b | resolve from the entry file (review of step 1) | a root above the program's `node_modules`: matched. **Accepted `9d711a8`** (failed first, as predicted; mode from `Program::get_default_resolution_mode_for_file`) |
 | 2 | the bundled libraries; members through a value's declared type (§2 step 3 widened). Curried rows need nothing more here: the count is in the key (step 1); a call of one is step 3 | their fixtures. **Accepted `081a81d`**: globals by `get_global_symbol_exported(name, SymbolFlags::All, None)`; a variable's or property's member by `get_type_of_symbol_exported` + `get_property_of_type_exported`; a test that each matched row holds a declaration its calls' callee symbol reaches. `console` is a DOM global: the `match` fixture's `lib` gained `DOM` |
 | 3 | `row_at`: the base of the call (the split of `external_declarations`), the lookup by name, the precedence | the import spellings; user over shipped **Accepted `b906310`** (+ `0ef74a2`, debug profile): `symbol_of_callee(checker, callee) -> Option<P<Symbol>>` in `sem/resolve.rs`, shared with `external_declarations` (no snapshot moved); `NoRow::{NotASite, Construct, NotAName, NoDeclaration, ProjectName, NotDescribed}`; for `Tools["id"]` the checker names the property at the string literal, so a literal key is asked there and any other key is `NotAName` without asking. **Fixed in 3b:** several declarations were ordered by the declaration's (file, line), which counts the lines of the `.d.ts` once per site; ordered instead by the row's own (file, line) (`Row::origin`), no text read |
-| 4 | the derived classes, in `sem/stubs.rs` | spike A's table |
+| 4 | the derived classes, in `sem/stubs.rs` | spike A's table. **Accepted `14d33af`** (+ 3b `5b4f72e`: among declarations by `Row::origin`, no text read; a test of two winners on one symbol cannot be built, since a row finds every declaration of a merged symbol). `derived_class` is spike A's rule word for word; `Derived::sentence()` builds the two sentences from the model types. A library function held in a project name (`const k = keep("y"); k(f)`) and a project wrapper (`mine(f)`) now answer their class, as §3 says; 692 / 0 / 13 |
 | 5 | `stubs check` complete (loads the project) | its snapshot on the fixture |
 | 6 | `stubs missing`, with the module spelling of §2 | its snapshot; the `?` names of V-NOC (supervisor) |
 | 7 | (supervisor) the engine items into `engine/15-stubs.md`; the commands into `docs/stubs.md`; the time on the two projects | reviewed |
