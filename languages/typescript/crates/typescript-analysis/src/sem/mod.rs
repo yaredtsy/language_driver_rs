@@ -13,7 +13,7 @@
     )
 )]
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
@@ -48,6 +48,7 @@ mod project;
 /// expression, a declaration that is itself callable, else the declaration of the symbol the checker finds there, once.
 mod resolve;
 mod stamps;
+mod stubs;
 #[cfg(test)]
 mod tests;
 mod uncovered;
@@ -257,6 +258,8 @@ pub struct Sem {
     bodies: RefCell<HashMap<P<Node>, Arc<Body>>>,
     /// The numbers the defs of this program are given, and the table of each def's body (`Sem::flow`).
     flows: flow::Flows,
+    /// What the stub rows say about this program's libraries, made by the first caller of `Sem::matched` (`stubs.rs`).
+    matched: OnceCell<stubs::Matched>,
     // Fields drop in this order, after `Drop::drop` has freed the program: the loaders' regions, then the program's own.
     _loaders: Arc<ProgramRegions>,
     region: Region,
@@ -384,6 +387,7 @@ impl Sem {
             file_defs: RefCell::new(HashMap::new()),
             bodies: RefCell::new(HashMap::new()),
             flows: flow::Flows::new(),
+            matched: OnceCell::new(),
             _loaders: loaders,
             region,
         };

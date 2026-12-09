@@ -5,4 +5,5 @@ mod parse;
 mod place;
 mod shipped;
 
+pub(crate) use model::{Row, Source, TargetKind};
 pub use model::{StubFile, StubProblem, StubProblemKind, Stubs, UnreadSentence};
