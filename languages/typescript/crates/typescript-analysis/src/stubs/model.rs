@@ -1,6 +1,5 @@
 //! The words of a stub sentence, as data. Nothing here reads text: `place.rs` does.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use analyzer_core::graph::digest;
@@ -178,67 +177,6 @@ impl Stubs {
         self.digest
     }
 
-    /// For each file the rows came from (shipped files first, then the user's by name): how many rows it gave, and the sentences this version does not
-    /// read (the table of `READ_SENTENCES`), in the order of the file: by the line of the row, then `flow`, `wraps`, `keeps` as the row has them (the
-    /// rows themselves stay in their sorted order, which the digest and S2 use). A file that gave no row is not in the list. Nothing here is a `Row`: the CLI prints this and no more.
-    pub fn report(&self) -> Vec<StubFile> {
-        let mut files: BTreeMap<(Source, &str), StubFile> = BTreeMap::new();
-        for row in &self.rows {
-            let file = files
-                .entry((row.origin.source, &row.origin.file))
-                .or_insert_with(|| StubFile {
-                    origin: row.origin.file.to_string(),
-                    shipped: row.origin.source == Source::Shipped,
-                    rows: 0,
-                    unread: Vec::new(),
-                });
-            file.rows += 1;
-            let mut name = row.target.name.join(".");
-            for _ in 0..row.target.calls {
-                name.push_str("()");
-            }
-            let sentences: Vec<String> = row
-                .flow
-                .iter()
-                .map(|f| Sentence::Flow(f.clone()).to_string())
-                .chain(
-                    row.wraps
-                        .iter()
-                        .map(|w| Sentence::Wraps(w.clone()).to_string()),
-                )
-                .chain(
-                    row.keeps
-                        .iter()
-                        .map(|k| Sentence::Keeps(k.clone()).to_string()),
-                )
-                .collect();
-            if sentences.is_empty() && !READS_ROW_WITHOUT_SENTENCE {
-                file.unread.push(UnreadSentence {
-                    line: row.origin.line,
-                    name,
-                    sentence: None,
-                });
-                continue;
-            }
-            for sentence in sentences {
-                if !READ_SENTENCES.contains(&sentence.as_str()) {
-                    file.unread.push(UnreadSentence {
-                        line: row.origin.line,
-                        name: name.clone(),
-                        sentence: Some(sentence),
-                    });
-                }
-            }
-        }
-        let mut files: Vec<StubFile> = files.into_values().collect();
-        for file in &mut files {
-            // stable: the sentences of one row keep their order
-            file.unread.sort_by_key(|u| u.line);
-        }
-        files
-    }
-
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by S2"))]
     pub(crate) fn rows(&self) -> &[Row] {
         &self.rows
     }
@@ -254,30 +192,47 @@ impl Stubs {
     }
 }
 
-/// One stub file as `stubs check` reports it. See [`Stubs::report`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct StubFile {
-    /// The file as the caller named it (`stubs/<name>.toml` for a shipped one).
-    pub origin: String,
-    /// Compiled into the analyzer, not given by the caller.
-    pub shipped: bool,
-    /// How many rows the file gave.
-    pub rows: u32,
-    /// What this version of the analyzer does not read, in the order of the rows.
-    pub unread: Vec<UnreadSentence>,
-}
+impl Row {
+    /// The row's name as written: `Service.of`, `memo()`.
+    pub(crate) fn written_name(&self) -> String {
+        let mut name = self.target.name.join(".");
+        for _ in 0..self.target.calls {
+            name.push_str("()");
+        }
+        name
+    }
 
-/// A sentence (or a row with none) that no step of this version reads: it is kept, and changes nothing yet.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct UnreadSentence {
-    /// The line of the row's header, counted from 1.
-    pub line: u32,
-    /// The row's name as written (`Service.of`, `memo()`).
-    pub name: String,
-    /// The sentence as printed; `None` for a row that has no sentence.
-    pub sentence: Option<String>,
+    /// What this version of the analyzer does not read in this row, as printed: one entry per sentence it does not read (the table of `READ_SENTENCES`), in
+    /// the order `flow`, `wraps`, `keeps`; `None` is a row that has no sentence at all, when this version reads no such row.
+    pub(crate) fn unread(&self) -> Vec<Option<String>> {
+        let sentences: Vec<String> = self
+            .flow
+            .iter()
+            .map(|f| Sentence::Flow(f.clone()).to_string())
+            .chain(
+                self.wraps
+                    .iter()
+                    .map(|w| Sentence::Wraps(w.clone()).to_string()),
+            )
+            .chain(
+                self.keeps
+                    .iter()
+                    .map(|k| Sentence::Keeps(k.clone()).to_string()),
+            )
+            .collect();
+        if sentences.is_empty() {
+            return if READS_ROW_WITHOUT_SENTENCE {
+                Vec::new()
+            } else {
+                vec![None]
+            };
+        }
+        sentences
+            .into_iter()
+            .filter(|s| !READ_SENTENCES.contains(&s.as_str()))
+            .map(Some)
+            .collect()
+    }
 }
 
 /// What was wrong in a stub file, and where. `line` and `column` count from 1; a column counts characters.
@@ -538,31 +493,30 @@ mod tests {
     }
 
     #[test]
-    fn the_report_names_what_this_version_does_not_read() {
+    fn a_row_names_what_this_version_does_not_read() {
         const BOTH: &str = "format = 1\npackage = \"p\"\n\n[[function]]\nmodule = \"p\"\nname = \"S.of()\"\nflow = [\"arg0 -> return\"]\nwraps = [\"return wraps arg0\"]\n\n[[function]]\nmodule = \"p\"\nname = \"bare\"\n";
         let (stubs, problems) = Stubs::none().with(&[("b.toml", BOTH)]);
         assert!(problems.is_empty());
-        let report = stubs.report();
-        assert_eq!(report.len(), 1);
-        assert_eq!(report[0].origin, "b.toml");
-        assert!(!report[0].shipped);
-        assert_eq!(report[0].rows, 2);
-        let unread: Vec<_> = report[0]
-            .unread
+        let mut rows: Vec<_> = stubs.rows().iter().collect();
+        rows.sort_by_key(|r| r.origin.line);
+        let said: Vec<_> = rows
             .iter()
-            .map(|u| (u.line, u.name.as_str(), u.sentence.as_deref()))
+            .map(|r| (r.origin.line, r.written_name(), r.unread()))
             .collect();
         assert_eq!(
-            unread,
+            said,
             [
-                (4, "S.of()", Some("arg0 -> return")),
-                (4, "S.of()", Some("return wraps arg0")),
-                (10, "bare", None),
+                (
+                    4,
+                    "S.of()".to_owned(),
+                    vec![
+                        Some("arg0 -> return".to_owned()),
+                        Some("return wraps arg0".to_owned())
+                    ]
+                ),
+                (10, "bare".to_owned(), vec![None]),
             ]
         );
-        assert!(Stubs::none().report().is_empty());
-        let shipped = Stubs::shipped().report();
-        assert!(shipped[0].shipped && shipped[0].rows > 0);
     }
 
     #[test]

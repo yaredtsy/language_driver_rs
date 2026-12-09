@@ -5,9 +5,11 @@
 //!   gave them, in the same format), and `--renames` one line `<former qualname> -> <qualname>` for each def that rule named otherwise (D79, D80), in source order.
 //! - `files <dir> <file>`: which config owns `file` under `dir`, and what the loaded program holds. The tool for "why is this call unresolved":
 //!   the answer is often that the file is not in the program the config describes.
-//! - `stubs check <dir> <file> [--stubs <dir>]… [--no-shipped-stubs]`: reads the stub files and says, per file, how many rows it gave, each problem as
-//!   `<file>:<line>:<column>: <what>`, and each sentence this version does not read. It does not open the project. Exit 1 when there is a problem or a folder or
-//!   file that cannot be read.
+//! - `stubs check <dir> <file> [--stubs <dir>]… [--no-shipped-stubs]`: reads the stub files, opens the project that owns `file` with them, and says, per file,
+//!   `N rows: a matched, b idle, c broken`, each problem as `<file>:<line>:<column>: <what>`, and for each row in line order its state (`matched:` with the first
+//!   declaration's `file:line`, `idle:` or `broken:` with why; a user file always, a shipped one only when broken), a line when the row loses a clash, and each
+//!   sentence of the row this version does not read. Exit 1 when there is a problem, a folder or file that cannot be read, a broken row of the user's or a clash;
+//!   a broken shipped row does not change it. A project that does not open: `<file>: <why>` on stderr, exit 1.
 //! - `calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth N] [--max-contexts N] [--max-nodes N] [--graph | --wire [--merged] [--function-prefix P] [--class-prefix P]] [--timing] [--repeat N] [--precise | --engine-only] [--stubs <dir>]… [--no-shipped-stubs]`:
 //!   the call tree under a def, then the breakdown of the graph (edges by kind, unresolved edges by reason). `--depth` and `--max-contexts` are a
 //!   [`Budget`] (whole numbers, 0 and up): a def past it is listed and not walked, drawn `[Cut]`, and counted in the `cuts in the graph` line of the breakdown; `--depth 0` is the
@@ -28,7 +30,8 @@ use std::process::ExitCode;
 use analyzer_core::text::{Encoding, LineIndex};
 use typescript_analysis::{
     Budget, Cancel, Entry, Graph, Mark, Node, Options, Precision, Project, RenderOptions, Session,
-    Status, StubProblem, Stubs, WireOptions, WireStyle, breakdown, render, to_text, wire,
+    Status, StubProblem, StubState, Stubs, WireOptions, WireStyle, breakdown, render, to_text,
+    wire,
 };
 use typescript_syntax::{Dialect, MarkerStyle, former_names, outline};
 
@@ -42,7 +45,8 @@ const USAGE: &str = "usage: typescript-cli outline <file> [--label <label>] [--f
   --repeat asks the same request <n> times in one session (default 1): what is printed is the first answer, and with --timing a line per later request says its time and tables.
   The context layer is on unless asked otherwise (Precision::Precise, D64). --precise is accepted and changes nothing.
   --stubs adds the rows of every *.toml directly in a folder (name order, folders in the order given) to the shipped ones; --no-shipped-stubs leaves those out.
-  stubs check reads the stub files only: per file the rows it gave, each problem, and each sentence this version does not read; exit 1 on a problem or an unreadable path.
+  stubs check opens the project and says per file how many rows matched, are idle or broken, then each row's state (a user file always, a shipped one when broken), each problem, a clash,
+  and each sentence this version does not read; exit 1 on a problem, an unreadable path, a broken row of the user's, a clash, or a project that does not open.
   --engine-only asks for the engine's resolver alone (Precision::Default): what every release before the first tag with the layer gave.";
 
 /// Remove `--name value` from `args` and return the value.
@@ -149,7 +153,9 @@ fn main() -> ExitCode {
             eprintln!("--former and --renames belong to `outline`\n{USAGE}");
             ExitCode::from(2)
         }
-        ["stubs", "check", _, _] => check_stubs(&stub_dirs, no_shipped_stubs),
+        ["stubs", "check", dir, file] => {
+            check_stubs(Path::new(dir), file, &stub_dirs, no_shipped_stubs)
+        }
         ["files", dir, file] => print_files(Path::new(dir), Path::new(file)),
         ["calls", _, _] if precise && engine_only => {
             eprintln!("--precise and --engine-only ask for opposite things\n{USAGE}");
@@ -286,48 +292,109 @@ fn problem_line(problem: &StubProblem) -> String {
     )
 }
 
-/// `stubs check`: what the stub files say, without opening a project. Exit 1 when a file has a problem or a path could not be read.
-fn check_stubs(dirs: &[String], no_shipped: bool) -> ExitCode {
+/// `stubs check`: opens the project (with the stubs `calls` would build) and says what each row found in it. Exit 1 when a file has a problem, a path could not be
+/// read, a row of the user's is broken or two rows name one declaration; a broken shipped row is printed and changes nothing (it is ours to fix).
+/// A project that does not open prints `<file>: <why>` on stderr and exits 1, as `calls` does.
+fn check_stubs(dir: &Path, file: &str, dirs: &[String], no_shipped: bool) -> ExitCode {
     let loaded = load_stubs(dirs, no_shipped);
     for message in &loaded.unreadable {
         eprintln!("{message}");
     }
-    let report = loaded.stubs.report();
+    let project = match Project::open_with(dir, Path::new(file), loaded.stubs) {
+        Ok(project) => project,
+        Err(e) => {
+            eprintln!("{file}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let report = project.stubs_report();
     // the shipped files first (the report lists them first), then the user's in the order they were read: a file with no row is not in the report
-    let shipped = report.iter().filter(|f| f.shipped);
+    let shipped = report.files.iter().filter(|f| f.shipped);
     let mine = loaded.files.iter().map(|f| f.origin.as_str());
     let mut names: Vec<(&str, bool)> = shipped.map(|f| (f.origin.as_str(), true)).collect();
     names.extend(mine.map(|o| (o, false)));
+    let mut failed = !loaded.problems.is_empty() || !loaded.unreadable.is_empty();
     for (origin, is_shipped) in names {
         let found = report
+            .files
             .iter()
             .find(|f| f.origin == origin && f.shipped == is_shipped);
-        let marker = if is_shipped { " (shipped)" } else { "" };
-        let rows = found.map_or(0, |f| f.rows);
-        println!(
-            "{origin}{marker}: {rows} {}",
-            if rows == 1 { "row" } else { "rows" }
+        let rows = found.map_or(&[][..], |f| &f.rows[..]);
+        let count =
+            |wanted: fn(&StubState) -> bool| rows.iter().filter(|r| wanted(&r.state)).count();
+        let (matched, idle, broken) = (
+            count(|s| matches!(s, StubState::Matched { .. })),
+            count(|s| matches!(s, StubState::Idle { .. })),
+            count(|s| matches!(s, StubState::Broken { .. })),
         );
+        let marker = if is_shipped { " (shipped)" } else { "" };
+        println!(
+            "{origin}{marker}: {} {}: {matched} matched, {idle} idle, {broken} broken",
+            rows.len(),
+            if rows.len() == 1 { "row" } else { "rows" }
+        );
+        if !is_shipped && broken > 0 {
+            failed = true;
+        }
         for problem in loaded.problems.iter().filter(|p| p.origin == origin) {
             println!("{}", problem_line(problem));
         }
-        for unread in found.iter().flat_map(|f| &f.unread) {
-            match &unread.sentence {
-                Some(sentence) => println!(
-                    "{origin}:{}: {}: \"{sentence}\" read; not used by this version",
-                    unread.line, unread.name
-                ),
-                None => println!(
-                    "{origin}:{}: {}: no sentence; not used by this version",
-                    unread.line, unread.name
-                ),
+        for row in rows {
+            // a shipped file has many idle rows and they are not the user's to fix: only a broken one is said
+            let said = match &row.state {
+                StubState::Matched { declarations } if !is_shipped => {
+                    let Some((file, line)) = declarations.first() else {
+                        continue;
+                    };
+                    let more = if declarations.len() > 1 {
+                        format!(" ({} declarations)", declarations.len())
+                    } else {
+                        String::new()
+                    };
+                    Some(format!("matched: {file}:{line}{more}"))
+                }
+                StubState::Idle { why } if !is_shipped => Some(format!("idle: {why}")),
+                StubState::Broken { why } => Some(format!("broken: {why}")),
+                _ => None,
+            };
+            if let Some(said) = said {
+                println!("{origin}:{}: {}: {said}", row.line, row.name);
+            }
+            for clash in &report.clashes {
+                let [winner, losers @ ..] = &clash.rows[..] else {
+                    continue;
+                };
+                if losers.iter().any(|(f, l)| f == origin && *l == row.line) {
+                    failed = true;
+                    println!(
+                        "{origin}:{}: {}: clashes with {}:{} on {}:{}; that row is used",
+                        row.line,
+                        row.name,
+                        winner.0,
+                        winner.1,
+                        clash.declaration.0,
+                        clash.declaration.1
+                    );
+                }
+            }
+            for unread in &row.unread {
+                match unread {
+                    Some(sentence) => println!(
+                        "{origin}:{}: {}: \"{sentence}\" read; not used by this version",
+                        row.line, row.name
+                    ),
+                    None => println!(
+                        "{origin}:{}: {}: no sentence; not used by this version",
+                        row.line, row.name
+                    ),
+                }
             }
         }
     }
-    if loaded.problems.is_empty() && loaded.unreadable.is_empty() {
-        ExitCode::SUCCESS
-    } else {
+    if failed {
         ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
     }
 }
 

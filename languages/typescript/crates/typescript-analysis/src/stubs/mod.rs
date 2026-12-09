@@ -3,7 +3,9 @@
 mod model;
 mod parse;
 mod place;
+mod report;
 mod shipped;
 
 pub(crate) use model::{Base, Flow, Place, Plain, Row, Sentence, Source, TargetKind, Wraps};
-pub use model::{StubFile, StubProblem, StubProblemKind, Stubs, UnreadSentence};
+pub use model::{StubProblem, StubProblemKind, Stubs};
+pub use report::{StubClash, StubFile, StubReport, StubRow, StubState};

@@ -31,7 +31,9 @@ pub use analyzer_core::wire::{Frame, LineSpan, Sources, WireOptions, WireStyle, 
 pub use calls::{Breakdown, Options, Precision, breakdown, call_graph};
 pub use key::CONTEXT_ID_VERSION;
 pub use session::{Refreshed, Session};
-pub use stubs::{StubFile, StubProblem, StubProblemKind, Stubs, UnreadSentence};
+pub use stubs::{
+    StubClash, StubFile, StubProblem, StubProblemKind, StubReport, StubRow, StubState, Stubs,
+};
 pub use typescript_syntax::{DefKind, MarkerStyle, Placement, Span};
 
 /// Config, package and lock files whose change means "load again". The last two are bun's text and binary lock files.
@@ -106,8 +108,15 @@ impl Project {
         })
     }
 
+    /// What each row of the stubs this program was opened with found in it: matched to declarations, idle (its library is not in the program) or broken
+    /// (its library has no such name), with the rows that name one declaration twice. The table is built by the first call and kept for the life of the
+    /// program, so asking again gives an equal report and costs no search. Files are in the order of `stubs check`: shipped first, then the user's by name.
+    pub fn stubs_report(&self) -> StubReport {
+        self.sem.stub_report(&self.stubs)
+    }
+
     /// The stubs this program was opened with.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by S2"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by S3"))]
     pub(crate) fn stubs(&self) -> &Stubs {
         &self.stubs
     }

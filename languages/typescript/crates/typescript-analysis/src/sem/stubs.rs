@@ -13,7 +13,7 @@
     )
 )]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use tsrs_ast::{self as ast, Kind, Node, SourceFile, Symbol, SymbolFlags};
 use tsrs_checker::{Checker, SignatureKind, TypeFlags};
@@ -27,7 +27,10 @@ use super::project::relative_to;
 use super::resolve::symbol_of_callee;
 use super::view::{CallOrNew, ElementAccess, TaggedTemplate, tag_name_of};
 use super::{File, Sem};
-use crate::stubs::{Base, Flow, Place, Plain, Row, Sentence, Source, Stubs, TargetKind, Wraps};
+use crate::stubs::{
+    Base, Flow, Place, Plain, Row, Sentence, Source, StubClash, StubFile, StubReport, StubRow,
+    StubState, Stubs, TargetKind, Wraps,
+};
 use std::marker::PhantomData;
 
 /// The module name of the bundled libraries: matched by a later step (a global has no module to resolve).
@@ -194,6 +197,91 @@ impl Sem {
             "a program's table is built from one set of stubs"
         );
         matched
+    }
+
+    /// What `stubs check` prints: the table of this program (`matched`, built by the first call and kept) read as owned data, with the rows of each file in
+    /// line order. The checker is this method's own for the call; nothing but the table's declarations is asked of the engine, and no file text is read
+    /// beyond what `place_of_node` read when the table was built.
+    pub(crate) fn stub_report(&self, stubs: &Stubs) -> StubReport {
+        let Some(mut checker) = self.checker() else {
+            return StubReport::default();
+        };
+        let matched = self.matched(&mut checker, stubs);
+        // the checker is not asked again: let go of the handle before the files of the program are walked
+        drop(checker);
+        let rows = stubs.rows();
+        // 🦀 a `BTreeMap` walks its keys in order, so (source, file) puts the shipped files first and the user's by name, and nothing here depends on a hash.
+        let mut files: BTreeMap<(Source, &str), StubFile> = BTreeMap::new();
+        // the number of files of a package that are in the program: counted at most once for each package, however many rows are idle
+        let mut package_files: HashMap<&str, u32> = HashMap::new();
+        for (row, state) in rows.iter().zip(matched.states()) {
+            let state = match state {
+                RowState::Matched(declarations) => StubState::Matched {
+                    declarations: declarations.clone(),
+                },
+                RowState::Broken(why) => StubState::Broken { why: why.clone() },
+                RowState::Idle(why) => {
+                    let package = &*row.target.package;
+                    let mut why = why.clone();
+                    if package != BUNDLED {
+                        let count = *package_files
+                            .entry(package)
+                            .or_insert_with(|| self.files_of_package(package));
+                        if count > 0 {
+                            why.push_str(&format!(
+                                "; {count} other files of the package \"{package}\" are in this program: a row names the module that declares its function (03 §3.3a)"
+                            ));
+                        }
+                    }
+                    StubState::Idle { why }
+                }
+            };
+            let file = files
+                .entry((row.origin.source, &row.origin.file))
+                .or_insert_with(|| StubFile {
+                    origin: row.origin.file.to_string(),
+                    shipped: row.origin.source == Source::Shipped,
+                    rows: Vec::new(),
+                });
+            file.rows.push(StubRow {
+                line: row.origin.line,
+                name: row.written_name(),
+                state,
+                unread: row.unread(),
+            });
+        }
+        let mut files: Vec<StubFile> = files.into_values().collect();
+        for file in &mut files {
+            // stable, and a header's line is unique in its file: the order is the file's
+            file.rows.sort_by_key(|r| r.line);
+        }
+        let at = |row: u32| {
+            let origin = &rows[row as usize].origin;
+            (origin.file.to_string(), origin.line)
+        };
+        let clashes = matched
+            .clashes()
+            .iter()
+            .map(|clash| StubClash {
+                declaration: clash.declaration.clone(),
+                calls: clash.calls,
+                rows: std::iter::once(clash.winner)
+                    .chain(clash.losers.iter().copied())
+                    .map(at)
+                    .collect(),
+            })
+            .collect();
+        StubReport { files, clashes }
+    }
+
+    /// How many files of the program are under a `node_modules/<package>/` folder: names only, no text.
+    fn files_of_package(&self, package: &str) -> u32 {
+        let folder = format!("/node_modules/{package}/");
+        let count = self
+            .files()
+            .filter(|file| file.node.file_name().contains(&folder))
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
     }
 
     fn match_stubs(&self, checker: &mut Checker, stubs: &Stubs) -> Matched {
@@ -818,6 +906,16 @@ mod tests {
         let first: *const Matched = sem.matched(&mut checker, &stubs);
         let second: *const Matched = sem.matched(&mut checker, &stubs);
         assert!(std::ptr::eq(first, second));
+        assert_eq!(MATCHES.with(std::cell::Cell::get), before + 1);
+    }
+
+    #[test]
+    fn the_report_is_built_from_the_table_once_and_twice_is_equal() {
+        let (sem, stubs) = (open(), user_rows());
+        let before = MATCHES.with(std::cell::Cell::get);
+        let first = sem.stub_report(&stubs);
+        let second = sem.stub_report(&stubs);
+        assert_eq!(first, second);
         assert_eq!(MATCHES.with(std::cell::Cell::get), before + 1);
     }
 

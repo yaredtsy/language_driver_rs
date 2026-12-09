@@ -1,5 +1,5 @@
-//! `typescript-cli stubs check` and `--stubs` / `--no-shipped-stubs` (S1 step 4): stub files are read and reported, and nothing reads a row yet, so
-//! `calls` prints the same with or without them.
+//! `typescript-cli stubs check` and `--stubs` / `--no-shipped-stubs` (S1 step 4, complete in S2 step 5: the project is opened and each row says what it found),
+//! and nothing reads a row in a request yet, so `calls` prints the same with or without them.
 //!
 //! The commands run in the crate's folder with a relative path, so an origin in a snapshot is `tests/fixtures/stubs/two/b-bad.toml`, not a machine's path.
 //! `tests/fixtures/stubs/two/` holds one good file and one with a row that is refused. The expected text in `tests/snapshots/stubs/` was read by a person.
@@ -8,6 +8,10 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 const TWO: &str = "tests/fixtures/stubs/two";
+/// A project that opens: `stubs check` loads it now (S2 step 5). The files of `two/` name libraries it does not have, so their rows are idle.
+const SCENARIO: &str = "../../../../scenarios/two-callers/typescript";
+/// The fixture of `Sem::matched`'s tests, in the analysis crate: every state of a row, a clash, a user row over a shipped one.
+const MATCH: &str = "../typescript-analysis/tests/fixtures/stubs/match";
 
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_typescript-cli"))
@@ -30,7 +34,7 @@ fn text(bytes: &[u8]) -> String {
 
 #[test]
 fn check_reads_the_shipped_files_and_both_of_the_folder() {
-    let out = run(&["stubs", "check", ".", "x.ts", "--stubs", TWO]);
+    let out = run(&["stubs", "check", SCENARIO, "main.ts", "--stubs", TWO]);
     assert_eq!(text(&out.stdout), snapshot("check-two.stdout"));
     assert_eq!(text(&out.stderr), "");
     assert_eq!(out.status.code(), Some(1), "a file has a problem");
@@ -41,8 +45,8 @@ fn no_shipped_stubs_drops_the_shipped_lines() {
     let out = run(&[
         "stubs",
         "check",
-        ".",
-        "x.ts",
+        SCENARIO,
+        "main.ts",
         "--stubs",
         TWO,
         "--no-shipped-stubs",
@@ -55,10 +59,10 @@ fn no_shipped_stubs_drops_the_shipped_lines() {
 
 #[test]
 fn check_with_no_problem_exits_0() {
-    let out = run(&["stubs", "check", ".", "x.ts"]);
+    let out = run(&["stubs", "check", SCENARIO, "main.ts"]);
     assert_eq!(text(&out.stdout), snapshot("check-shipped.stdout"));
     assert_eq!(out.status.code(), Some(0));
-    let none = run(&["stubs", "check", ".", "x.ts", "--no-shipped-stubs"]);
+    let none = run(&["stubs", "check", SCENARIO, "main.ts", "--no-shipped-stubs"]);
     assert_eq!(text(&none.stdout), "");
     assert_eq!(none.status.code(), Some(0));
 }
@@ -68,8 +72,8 @@ fn a_missing_folder_is_said_on_stderr_and_the_others_are_still_read() {
     let out = run(&[
         "stubs",
         "check",
-        ".",
-        "x.ts",
+        SCENARIO,
+        "main.ts",
         "--stubs",
         "tests/fixtures/stubs/missing",
         "--stubs",
@@ -88,8 +92,8 @@ fn a_missing_folder_is_said_on_stderr_and_the_others_are_still_read() {
     let only = run(&[
         "stubs",
         "check",
-        ".",
-        "x.ts",
+        SCENARIO,
+        "main.ts",
         "--stubs",
         "tests/fixtures/stubs/missing",
         "--no-shipped-stubs",
@@ -140,10 +144,29 @@ fn every_other_command_refuses_the_stub_flags() {
 fn stub_flags_belong_to_calls_and_stubs_check() {
     let out = run(&["files", ".", "x.ts", "--no-shipped-stubs"]);
     assert_eq!(out.status.code(), Some(2));
-    let out = run(&["stubs", "check", ".", "x.ts", "--stubs"]);
+    let out = run(&["stubs", "check", SCENARIO, "main.ts", "--stubs"]);
     assert_eq!(
         out.status.code(),
         Some(2),
         "a flag with no folder is a usage error"
     );
+}
+
+/// Every state of a row, a clash and a user row over a shipped one, on the analysis crate's `match` fixture. Exit 1: user rows are broken.
+#[test]
+fn check_on_the_match_fixture_says_every_state() {
+    let stubs = format!("{MATCH}/stubs");
+    let out = run(&["stubs", "check", MATCH, "src/main.ts", "--stubs", &stubs]);
+    assert_eq!(text(&out.stdout), snapshot("check-match.stdout"));
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(1), "a user row is broken");
+}
+
+/// A project that does not open is the open error on stderr, exit 1, and nothing on stdout.
+#[test]
+fn a_project_that_does_not_open_is_an_error() {
+    let out = run(&["stubs", "check", SCENARIO, "nowhere.ts"]);
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(text(&out.stderr), "nowhere.ts: no such file\n");
+    assert_eq!(out.status.code(), Some(1));
 }
