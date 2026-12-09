@@ -375,7 +375,7 @@ impl Sem {
     /// The written row that describes the call at `site` (a call, a JSX element or a tagged template): it is found by the **name** that is called, not
     /// by the resolved signature (06 §3). No cache: nothing in a request asks yet (W2 puts one beside the site's targets).
     ///
-    /// Several declarations of the base with different rows: the user's level first, then the row of the declaration that is first by (file, line).
+    /// Several declarations of the base with different rows: the user's level first, then the row that is first by its own (file, line).
     pub(crate) fn row_at(
         &self,
         checker: &mut Checker,
@@ -402,19 +402,18 @@ impl Sem {
             return Err(NoRow::ProjectName);
         }
         let matched = self.matched(checker, stubs);
-        let mut found: Vec<((String, u32), Winner)> = declarations
-            .iter()
-            .filter_map(|&declaration| {
-                let winner = matched.winner(declaration, calls)?;
-                Some((self.place_of_node(declaration), winner))
-            })
-            .collect();
-        // sorted by place, so "the first" does not depend on the order the checker lists declarations in (rule 9)
-        found.sort_by(|a, b| a.0.cmp(&b.0));
-        found
-            .iter()
-            .find_map(|(_, winner)| winner.user)
-            .or_else(|| found.iter().find_map(|(_, winner)| winner.shipped))
+        let rows = stubs.rows();
+        // the first row of each level by the row's own (file, line): no file text is read here. Overloads share one winner, so the usual case is
+        // the same row each time round.
+        // 🦀 `Origin` derives `Ord` (source, then file, then line), and within one level the source is the same, so `min_by_key` on it is that order.
+        let first = |level: fn(Winner) -> Option<u32>| {
+            declarations
+                .iter()
+                .filter_map(|&declaration| matched.winner(declaration, calls).and_then(level))
+                .min_by_key(|&row| &rows[row as usize].origin)
+        };
+        first(|winner| winner.user)
+            .or_else(|| first(|winner| winner.shipped))
             .map(RowRef::Written)
             .ok_or(NoRow::NotDescribed)
     }
