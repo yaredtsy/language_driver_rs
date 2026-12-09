@@ -95,6 +95,11 @@ For each row, once per program, as spike 2 found it can be done (the items are w
 
 The bundled libraries (`module = "typescript:lib"`) have no module: step 1 is "the global scope", step 2 a global name.
 
+**Step 3 widened (2026-12-09, review of step 1):** a further part is a member of a namespace (`exports`), of an interface or class
+(`members`), **or a property of the declared type of a value** (`declare const toolbox: Api`, `console` of type `Console`,
+`Promise.resolve` on `PromiseConstructor`). The call side finds a member by the name that is called, and for `console.log(x)` the
+checker names `log` of `Console`; the row side must reach the same declaration, or such a row is broken while its calls exist.
+
 **The identity of a declaration** is its node, `P<Node>`, kept inside `Sem` (point 1 above). (First written as (file, position) so
 the map could live outside `sem`; it does not need to.)
 
@@ -102,6 +107,18 @@ the map could live outside `sem`; it does not need to.)
 is resolved as an import written in a file at the program's root, with the program's options; the file it resolves to is looked up
 among the program's source files (`Program::get_source_file`). A specifier that resolves to no file, or to a file the program did not
 load, gives **idle**.
+
+**As built (step 1, `62611de`; reviewed 2026-12-09; 673 / 0 / 13).** `sem/stubs.rs`: `Matched { by_declaration: (P<Node>, calls) →
+Winner { user, shipped }, states, clashes, digest }`, `RowState::{Matched(sorted (file, line)), Idle(why), Broken(why)}`, `Clash`;
+`Sem::matched(&self, &mut Checker, &Stubs)` fills a `OnceCell` and never takes a checker. The module is resolved by
+`tsrs_module::new_resolver(…).resolve_module_name` (the crate is now a direct dependency) with a host over the program's file system:
+`Program::get_resolved_module_from_module_specifier` only reads imports the program already resolved and cannot find `lib/Hidden`. The
+resolved file must be `program.get_source_file`, else idle. `export =` is looked through. A `typescript:lib` row is idle until step 2.
+Every case of spike 2's table in scope behaves as written; deep module and main file clash on one declaration, as intended.
+**Found in review, fixed in 1b:** the specifier is resolved from `<root>/index.ts` with the ESM mode. The analysis root can be above
+the program (V-NOC's only `node_modules` is in `src/frontend`; which root its driver passes was not checked); resolution walks up from the containing file, never down, so a package
+installed below the root would be idle. It is resolved from the program's entry file instead (the file the project was opened for),
+with that file's mode where the engine gives it.
 
 **Sized in S0** ([`engine/15-stubs.md`](../../../languages/typescript/engine/15-stubs.md), spike 2): the `[check]` of how `stubs missing`
 spells a declaring file nobody imported by name (`03` §3.3a). On V-NOC 668 library sites (126 names) have no known specifier that
@@ -234,8 +251,9 @@ only as far as a test needs it.
 
 | # | Do | Proof |
 |---|---|---|
-| 1 | `Sem::matched`: §2 steps 1 to 3 and 5, the three states, clashes, `[[type]]` rows; the cell of point 2 | spike 2's table as tests |
-| 2 | curried rows and the bundled libraries | their fixtures |
+| 1 | `Sem::matched`: §2 steps 1 to 3 and 5, the three states, clashes, `[[type]]` rows; the cell of point 2 | spike 2's table as tests. **Accepted `62611de`** |
+| 1b | resolve from the entry file (review of step 1) | a root above the program's `node_modules`: matched |
+| 2 | the bundled libraries; members through a value's declared type (§2 step 3 widened). Curried rows need nothing more here: the count is in the key (step 1); a call of one is step 3 | their fixtures |
 | 3 | `row_at`: the base of the call (the split of `external_declarations`), the lookup by name, the precedence | the import spellings; user over shipped |
 | 4 | the derived classes, in `sem/stubs.rs` | spike A's table |
 | 5 | `stubs check` complete (loads the project) | its snapshot on the fixture |
