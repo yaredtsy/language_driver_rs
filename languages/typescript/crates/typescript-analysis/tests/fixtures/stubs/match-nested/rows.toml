@@ -1,0 +1,7 @@
+format = 1
+package = "match-nested"
+
+[[function]]
+module = "lib"
+name = "nested"
+flow = ["arg0 -> return"]

@@ -238,6 +238,8 @@ impl<'p> Func<'p> {
 
 pub struct Sem {
     root: PathBuf,
+    /// The file the program was opened for, as the engine spells it: what a stub row's module is resolved from (`stubs.rs`).
+    entry: String,
     /// The program is freed by `Drop`. A `P<…>` taken from it must not outlive `self`.
     program: &'static Program,
     /// Every config file that fed this program: the ones the owner search read (a broken one too) and the ones they extend. Relative to the root
@@ -377,6 +379,7 @@ impl Sem {
             .collect();
         let config_file = config_name.as_ref().map(|name| relative_to(&root, name));
         let sem = Sem {
+            entry: to_engine_path(file),
             root,
             program,
             config_files,

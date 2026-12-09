@@ -23,7 +23,7 @@ use tsrs_module::{ResolutionHost, ResolverOptions};
 use tsrs_vfs::FS;
 
 use super::Sem;
-use super::project::{relative_to, to_engine_path};
+use super::project::relative_to;
 use crate::stubs::{Row, Source, Stubs, TargetKind};
 
 /// The module name of the bundled libraries: matched by a later step (a global has no module to resolve).
@@ -220,7 +220,7 @@ impl Sem {
         }
     }
 
-    /// The source file `module` names, as an import written at the program's root would resolve it (the program's own options): idle, saying why, when
+    /// The source file `module` names, as an import written in the program's entry file would resolve it (the program's own options): idle, saying why, when
     /// it names no file or a file this program did not load (nothing is loaded to find it).
     fn find_module(&self, module: &str) -> Result<P<SourceFile>, RowState> {
         if module == BUNDLED {
@@ -237,8 +237,15 @@ impl Sem {
             extra_extensions: Vec::new(),
             package_json_cache: None,
         });
-        let containing = format!("{}/index.ts", to_engine_path(&self.root));
-        match resolver.resolve_module_name(module, &containing, RESOLUTION_MODE_ESM, None) {
+        // Resolution walks up from the containing file, never down: the root can be above the program's `node_modules`, so it starts from the entry
+        // file, in the mode the program gives that file (ESM when the file is not held, which `open` rules out).
+        let mode = self
+            .program
+            .get_source_file(&self.entry)
+            .map_or(RESOLUTION_MODE_ESM, |file| {
+                self.program.get_default_resolution_mode_for_file(file)
+            });
+        match resolver.resolve_module_name(module, &self.entry, mode, None) {
             Ok((resolved, _)) if resolved.is_resolved() => {
                 let name = resolved.resolved_file_name;
                 self.program.get_source_file(name).ok_or_else(|| {
@@ -608,5 +615,18 @@ mod tests {
         let mut checker = sem.checker().unwrap();
         sem.matched(&mut checker, &stubs);
         sem.matched(&mut checker, &Stubs::none());
+    }
+
+    #[test]
+    fn a_package_below_the_root_is_found_from_the_program_entry_file() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stubs/match-nested");
+        let sem = Sem::open(&root, Path::new("app/src/main.ts")).unwrap();
+        let text = std::fs::read_to_string(root.join("rows.toml")).unwrap();
+        let (stubs, problems) = Stubs::none().with(&[("rows.toml", &text)]);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(
+            places(&state_of(&sem, &stubs, "lib", "nested")),
+            [("app/node_modules/lib/index.d.ts".to_string(), 1)]
+        );
     }
 }
