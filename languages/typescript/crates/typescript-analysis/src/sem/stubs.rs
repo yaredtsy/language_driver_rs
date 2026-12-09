@@ -138,7 +138,8 @@ impl Sem {
     fn match_stubs(&self, checker: &mut Checker, stubs: &Stubs) -> Matched {
         let rows = stubs.rows();
         // one resolution per module, whatever the number of rows that name it
-        let mut modules: HashMap<&str, Result<P<SourceFile>, RowState>> = HashMap::new();
+        // (`None` is the bundled libraries: a global has no file)
+        let mut modules: HashMap<&str, Result<Option<P<SourceFile>>, RowState>> = HashMap::new();
         let mut states = Vec::with_capacity(rows.len());
         // [shipped, user] row indexes per (declaration, calls)
         let mut claims: HashMap<(P<Node>, u32), [Vec<u32>; 2]> = HashMap::new();
@@ -222,11 +223,9 @@ impl Sem {
 
     /// The source file `module` names, as an import written in the program's entry file would resolve it (the program's own options): idle, saying why, when
     /// it names no file or a file this program did not load (nothing is loaded to find it).
-    fn find_module(&self, module: &str) -> Result<P<SourceFile>, RowState> {
+    fn find_module(&self, module: &str) -> Result<Option<P<SourceFile>>, RowState> {
         if module == BUNDLED {
-            return Err(RowState::Idle(format!(
-                "the bundled libraries (`{BUNDLED}`) are not matched yet"
-            )));
+            return Ok(None);
         }
         let host = ProgramHost(&**self.program.host());
         let resolver = tsrs_module::new_resolver(ResolverOptions {
@@ -248,7 +247,7 @@ impl Sem {
         match resolver.resolve_module_name(module, &self.entry, mode, None) {
             Ok((resolved, _)) if resolved.is_resolved() => {
                 let name = resolved.resolved_file_name;
-                self.program.get_source_file(name).ok_or_else(|| {
+                self.program.get_source_file(name).map(Some).ok_or_else(|| {
                     RowState::Idle(format!(
                         "the module \"{module}\" is the file {}, which this program does not hold",
                         relative_to(&self.root, name)
@@ -261,33 +260,43 @@ impl Sem {
         }
     }
 
-    /// Every declaration the row's name finds in `file`: the first part as an export of the module, each further part as a member of what was found.
+    /// Every declaration the row's name finds in `file` (`None`: among the globals of the bundled libraries): the first part as an export of the module
+    /// or as a global, each further part as a member of what was found.
     fn declarations_of(
         &self,
         checker: &mut Checker,
-        file: P<SourceFile>,
+        file: Option<P<SourceFile>>,
         row: &Row,
     ) -> Result<Vec<P<Node>>, RowState> {
         let module = &row.target.module;
-        let Some(module_symbol) = file.symbol() else {
-            return Err(RowState::Idle(format!(
-                "the module \"{module}\" is a file that is not a module"
-            )));
-        };
-        let mut exports = checker.get_exports_of_module_exported(module_symbol);
-        // `export = X`: the module's exports are X's
-        if let Some(equals) = exports.iter().find(|s| s.name() == "export=").copied() {
-            let target = resolve_alias(checker, equals);
-            exports = checker.get_exports_of_module_exported(target);
-        }
         let first = &*row.target.name[0];
-        let mut current: Vec<P<Symbol>> =
-            exports.into_iter().filter(|s| s.name() == first).collect();
-        if current.is_empty() {
-            return Err(RowState::Broken(format!(
-                "the module \"{module}\" has no export \"{first}\""
-            )));
-        }
+        let mut current: Vec<P<Symbol>> = if let Some(file) = file {
+            let Some(module_symbol) = file.symbol() else {
+                return Err(RowState::Idle(format!(
+                    "the module \"{module}\" is a file that is not a module"
+                )));
+            };
+            let mut exports = checker.get_exports_of_module_exported(module_symbol);
+            // `export = X`: the module's exports are X's
+            if let Some(equals) = exports.iter().find(|s| s.name() == "export=").copied() {
+                let target = resolve_alias(checker, equals);
+                exports = checker.get_exports_of_module_exported(target);
+            }
+            let found: Vec<P<Symbol>> = exports.into_iter().filter(|s| s.name() == first).collect();
+            if found.is_empty() {
+                return Err(RowState::Broken(format!(
+                    "the module \"{module}\" has no export \"{first}\""
+                )));
+            }
+            found
+        } else {
+            // `Option::into_iter` is an iterator of zero or one item: `collect` makes it a `Vec`
+            let global = checker.get_global_symbol_exported(first, SymbolFlags::All, None);
+            if global.is_none() {
+                return Err(RowState::Broken(format!("no global {first}")));
+            }
+            global.into_iter().collect()
+        };
         for window in row.target.name.windows(2) {
             let (owner, member) = (&*window[0], &*window[1]);
             let mut next = Vec::new();
@@ -297,6 +306,16 @@ impl Sem {
                 // a namespace keeps its members in `exports`, an interface or a class in `members`
                 for table in [symbol.exports(), symbol.members()].into_iter().flatten() {
                     if let Some(found) = table.lookup(member) {
+                        next.push(resolve_alias(checker, found));
+                    }
+                }
+                // a value (`declare var console: Console`) has the properties of its declared type: the declaration a call on it reaches
+                if symbol
+                    .flags()
+                    .intersects(SymbolFlags::Variable | SymbolFlags::Property)
+                {
+                    let declared = checker.get_type_of_symbol_exported(symbol);
+                    if let Some(found) = checker.get_property_of_type_exported(declared, member) {
                         next.push(resolve_alias(checker, found));
                     }
                 }
@@ -354,6 +373,7 @@ fn resolve_alias(checker: &mut Checker, symbol: P<Symbol>) -> P<Symbol> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::project::to_engine_path;
     use super::*;
     use std::path::{Path, PathBuf};
 
@@ -628,5 +648,91 @@ mod tests {
             places(&state_of(&sem, &stubs, "lib", "nested")),
             [("app/node_modules/lib/index.d.ts".to_string(), 1)]
         );
+    }
+
+    fn bundled_rows() -> Stubs {
+        let text = std::fs::read_to_string(fixture().join("stubs/bundled.toml")).unwrap();
+        let (stubs, problems) = Stubs::none().with(&[("stubs/bundled.toml", &text)]);
+        assert!(problems.is_empty(), "{problems:?}");
+        stubs
+    }
+
+    /// Every `a.b` access in `src/main.ts` that reads `written`, in source order: the name node of each.
+    fn accesses_named(sem: &Sem, written: &str) -> Vec<P<Node>> {
+        fn walk(node: P<Node>, text: &str, written: &str, found: &mut Vec<P<Node>>) {
+            if node.kind() == ast::Kind::PropertyAccessExpression {
+                let start = tsrs_scanner::skip_trivia(text, node.pos().source_offset().unwrap());
+                let end = node.end().source_offset().unwrap();
+                if text[start as usize..end as usize] == *written {
+                    found.extend(node.name());
+                }
+            }
+            node.for_each_child(&mut |child| {
+                walk(child, text, written, found);
+                false
+            });
+        }
+        let file = sem
+            .program
+            .get_source_file(&to_engine_path(
+                &fixture().join("src/main.ts").canonicalize().unwrap(),
+            ))
+            .unwrap();
+        let mut found = Vec::new();
+        walk(file.as_node(), file.text(), written, &mut found);
+        found
+    }
+
+    /// The agreement step 3 relies on: the symbol the checker gives the call's callee has a declaration in the row's set.
+    fn callee_is_in_row(sem: &Sem, stubs: &Stubs, module: &str, row: &str, written: &str) {
+        let places_of_row = places(&state_of(sem, stubs, module, row)).to_vec();
+        let names = accesses_named(sem, written);
+        assert!(!names.is_empty(), "no `{written}` in main.ts");
+        let mut checker = sem.checker().unwrap();
+        for name in names {
+            let symbol = checker.get_symbol_at_location_exported(name).unwrap();
+            let symbol = resolve_alias(&mut checker, symbol);
+            let symbol = checker.get_merged_symbol_exported(symbol);
+            let reached: Vec<(String, u32)> = symbol
+                .declarations()
+                .iter()
+                .map(|&d| sem.place_of_node(d))
+                .collect();
+            assert!(
+                reached.iter().any(|r| places_of_row.contains(r)),
+                "`{written}` reaches {reached:?}, the row {row} has {places_of_row:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_bundled_libraries_match_a_global_and_members_through_the_declared_type() {
+        let (sem, stubs) = (open(), bundled_rows());
+        let name = |s: &str| state_of(&sem, &stubs, "typescript:lib", s);
+        // spike 2: the overloads of `stringify`
+        assert_eq!(places(&name("JSON.stringify")).len(), 2);
+        for row in ["console.log", "Promise.resolve", "Promise.then"] {
+            let state = name(row);
+            assert!(!places(&state).is_empty(), "{row}");
+        }
+        assert_eq!(name("nope"), RowState::Broken("no global nope".into()));
+        assert_eq!(
+            places(&state_of(&sem, &stubs, "lib", "toolbox.run")),
+            [("node_modules/lib/index.d.ts".to_string(), 20)]
+        );
+    }
+
+    #[test]
+    fn a_row_finds_the_declaration_the_call_reaches() {
+        let (sem, stubs) = (open(), bundled_rows());
+        for (module, row, written) in [
+            ("typescript:lib", "JSON.stringify", "JSON.stringify"),
+            ("typescript:lib", "console.log", "console.log"),
+            ("typescript:lib", "Promise.resolve", "Promise.resolve"),
+            ("typescript:lib", "Promise.then", "Promise.resolve(1).then"),
+            ("lib", "toolbox.run", "toolbox.run"),
+        ] {
+            callee_is_in_row(&sem, &stubs, module, row, written);
+        }
     }
 }
