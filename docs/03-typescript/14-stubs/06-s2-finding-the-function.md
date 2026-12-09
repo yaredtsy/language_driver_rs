@@ -160,6 +160,9 @@ resolved signature.**
 - The answer is cached per site for the request, as the site's targets are. **Not in S2** (decided 2026-12-09): nothing in a request
   asks yet; W2 puts the cache beside the site's targets when it reads the answer.
 - A `new` asked anyway answers `NoRow::Construct` (point 8).
+- **The derived class (step 4) is asked only at a call expression**, after no written row, whatever the reason (`NotDescribed`,
+  `ProjectName`, `NotAName`: each has a resolved signature). Not at a JSX element or a tagged template: their first argument is a props
+  object or a strings array, never the function the two classes speak of. Class 3 keeps the reason it had (`NoRow` has no `Class3`).
 - Several declarations of the base (overloads, merged declarations) with different winners: the user level first, then the first row
   by (file, line). Overloads of one function carry one row, so this is the rare case of two rows on two declarations of one symbol.
 - No row found: the derived class of §4.
@@ -258,7 +261,7 @@ only as far as a test needs it.
 | 1 | `Sem::matched`: §2 steps 1 to 3 and 5, the three states, clashes, `[[type]]` rows; the cell of point 2 | spike 2's table as tests. **Accepted `62611de`** |
 | 1b | resolve from the entry file (review of step 1) | a root above the program's `node_modules`: matched. **Accepted `9d711a8`** (failed first, as predicted; mode from `Program::get_default_resolution_mode_for_file`) |
 | 2 | the bundled libraries; members through a value's declared type (§2 step 3 widened). Curried rows need nothing more here: the count is in the key (step 1); a call of one is step 3 | their fixtures. **Accepted `081a81d`**: globals by `get_global_symbol_exported(name, SymbolFlags::All, None)`; a variable's or property's member by `get_type_of_symbol_exported` + `get_property_of_type_exported`; a test that each matched row holds a declaration its calls' callee symbol reaches. `console` is a DOM global: the `match` fixture's `lib` gained `DOM` |
-| 3 | `row_at`: the base of the call (the split of `external_declarations`), the lookup by name, the precedence | the import spellings; user over shipped |
+| 3 | `row_at`: the base of the call (the split of `external_declarations`), the lookup by name, the precedence | the import spellings; user over shipped **Accepted `b906310`** (+ `0ef74a2`, debug profile): `symbol_of_callee(checker, callee) -> Option<P<Symbol>>` in `sem/resolve.rs`, shared with `external_declarations` (no snapshot moved); `NoRow::{NotASite, Construct, NotAName, NoDeclaration, ProjectName, NotDescribed}`; for `Tools["id"]` the checker names the property at the string literal, so a literal key is asked there and any other key is `NotAName` without asking. **Fixed in 3b:** several declarations were ordered by the declaration's (file, line), which counts the lines of the `.d.ts` once per site; ordered instead by the row's own (file, line) (`Row::origin`), no text read |
 | 4 | the derived classes, in `sem/stubs.rs` | spike A's table |
 | 5 | `stubs check` complete (loads the project) | its snapshot on the fixture |
 | 6 | `stubs missing`, with the module spelling of §2 | its snapshot; the `?` names of V-NOC (supervisor) |
