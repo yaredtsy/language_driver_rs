@@ -230,6 +230,15 @@ the row's `package` has other files in the program (files under a `node_modules/
 line is printed at the line of each row after the first: `<origin>:<line>: <name>: clashes with <origin>:<line> on <file>:<line>; that
 row is used`. Exit code as above.
 
+**As built (step 5, `b0c598f`; reviewed 2026-12-10; 698 / 0 / 13).** As decided, with the public enum named `StubState` (the
+crate-private `RowState` keeps its name) and the types in `stubs/report.rs`. `stubs check` opens the project; a project that does not
+open prints `<file>: <why>` on stderr and exits 1, as `calls` does. The S1 CLI tests now open `scenarios/two-callers/typescript`
+(their old `. x.ts` no longer opens). The long idle form is given for every idle reason. A bundled declaration prints as the engine
+spells it (`bundled:///libs/lib.es5.d.ts:1169`): an engine bump may move those lines in the snapshot. **Fixed in 5b:** the count also
+takes `node_modules/@types/<package>/` (`@types/scope__name` for `@scope/name`), where most packages' declarations are; "1 other file
+… is"; no reference to this plan in the message (a user has no `03`); `StubClash` says whether it is a clash of shipped rows, and a
+shipped clash is printed and does not change the exit code, as a broken shipped row.
+
 ## 6. `stubs missing`
 
 For a user who wants to know what to write. It lists the declarations outside the project that have **no row and class 3**, and where
@@ -245,6 +254,27 @@ $ typescript-cli stubs missing . src/main.ts
 
 It reads the whole program's project files, so it is a command, never part of a request. The module of each line is written as §2's
 "Where that fallback sits" says; spike 1's flags are read at the site by syntax, as `engine/15-stubs.md` "Spike 1" defines them.
+
+**Decided for step 6 (2026-12-10, read at `b0c598f`).**
+
+1. **The sites** are the call expressions of the program's project code (`is_project_code`, D33), tests included: a library a test
+   calls is a library the user may want a row for. Not JSX, not tagged templates, not `new`: the classes exist only at a call.
+2. **A site counts** when `row_at`'s first half finds a library declaration (not project code, not `NoDeclaration`), there is no
+   written row at any level (a row with no sentence counts as a row), and the derived class is 3. Grouped by (the declaration chosen
+   as `row_at` chooses, the number of `()`).
+3. **The flags, by syntax at the site** (spike 1): F, an argument is a function or class written in place; N, an argument is a name
+   whose declaration is a project function or class, or a `const` holding an arrow, a function, a class or a call with a function
+   argument; C, the call is itself the callee of a call; M, the call is the object of a property access. A group is printed when its
+   F or N count or its C or M count is above 0. "given a function" = sites with F or N; "value used" = sites with C or M.
+4. **The name printed is a row's name**: the export path from the module (`create`, `Svc.of`), then one `()` per call counted. The
+   test that holds it: for every printed line, a row made from its module and name is matched by `Sem::matched` to the group's
+   declaration (one copy of the rule, checked against the other).
+5. **The module printed**: a bundled declaration is `typescript:lib`. Otherwise `get_module_specifiers` for the declaring file's
+   module symbol, from the entry file; with none, a module the program imports by a bare specifier of the same package whose exports
+   reach the declaration through aliases; with neither, the declaring file's path and the mark `(through a re-export)`.
+6. **Public**: `Project::stubs_missing(&self) -> Vec<MissingStub>` (`#[non_exhaustive]`, owned: module, name, declaration
+   (file, line), sites, given_function, value_used, through_reexport). Sorted by sites (most first), then module, then name.
+7. Output as the block above, one line per group, declaration in parentheses. Exit 0 (it reports; nothing is wrong).
 
 ## 7. Fixtures and tests
 
