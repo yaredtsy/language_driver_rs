@@ -16,7 +16,7 @@
 | **S0** | five spikes: the census, row → declaration, the words on real rows, keys, the ground | nothing; runs beside W1's tag | no | `engine/15-stubs.md` written; [02](02-the-conditions.md) §9 filled | [04](04-s0-measure-and-spikes.md) |
 | | **your decisions**: Q-ST2 (the format), Q-WF5 | S0 | | | §3 |
 | **S1** (**done** 2026-12-08, 658 / 0 / 13) | the format, the parser, the shipped files, `--stubs` | Q-ST2 | no | every refusal reported with its line; the suite unchanged | [05](05-s1-the-format-and-the-parser.md) |
-| **S2** | a row finds its function; the derived classes; `stubs check`, `stubs missing` | S1, spike 2 | no | spike 2's table as tests; four import spellings, one row | [06](06-s2-finding-the-function.md) |
+| **S2** (**done** 2026-12-10, 705 / 0 / 13) | a row finds its function; the derived classes; `stubs check`, `stubs missing` | S1, spike 2 | no | spike 2's table as tests; four import spellings, one row | [06](06-s2-finding-the-function.md) |
 | **W2** | a call of a wrapped name reaches its def | S2, W1's tag, Q-WF5 | **yes**, at every precision | the edge dump: only library leaves and holder calls change | [07](07-w2-links-by-name.md) |
 | | **tag**, yours | | | | |
 | TC6 | return values (its own plan) | | yes | [`12-context-layer/10`](../12-context-layer/10-tc6-return-values.md) | |

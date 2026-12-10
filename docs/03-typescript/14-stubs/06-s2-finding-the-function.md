@@ -12,6 +12,9 @@ S2  (engine side; still no change to any graph)
 └── 8. steps
 ```
 
+**Done 2026-12-10** (`62611de`..`4260788`, 705 / 0 / 13; step 7 by the supervisor). Engine items and measures:
+[`engine/15-stubs.md`](../../../languages/typescript/engine/15-stubs.md) "S2"; the commands: [`docs/stubs.md`](../../../languages/typescript/docs/stubs.md).
+
 **Depends on:** S1, and S0's spike 2 (which engine items resolve a module and list its exports). **Changes no graph.** After S2 the
 analyzer can say, for any call into a library, which row describes it. Nothing uses the answer until W2.
 
@@ -369,6 +372,33 @@ Two faults, fixed in 6d:
 Nit: `module_named` maps `find_module`'s `Ok(None)` to `Bundled`, an arm that cannot happen (only `typescript:lib` gives `None`, and it is
 handled first); `find_module` stops returning an `Option`.
 
+**6d as built (`4260788`, reviewed 2026-12-10).** Pass 1: every module with the cheap names; pass 2: every module with the export walk,
+for the outermost part only. `Indexed`: per module, each export's merged, alias-resolved symbol → its export names (sorted), built once
+per run in a cache `stubs_missing` makes; pass 1 asks `declarations_of` only for a name the index says the module exports, and
+`declarations_of` still checks every answer. `find_module` returns the file without an `Option`. Fixture `pkgc` (`b2` exported by a
+chunk as `l` and by the main module as `b2`) → `pkgc: b2`. 705 / 0 / 13.
+
+What held the memory (the coder's measure, temporary counters): not the export walk (6c with it off: 3.22 GB) but the number of
+`declarations_of` probes (loop skipped: 1.28 GB), about 24 KB each, which allocation inside a probe keeps it not found. On T3:
+`declarations_of` calls 70,946 → 884; exports iterated 802,986 → 11,482 (471 module indexes).
+
+Rerun by the supervisor (release binaries of `bc05c2b` and `4260788`, one after the other):
+
+| | 6c | 6d |
+|---|---|---|
+| T3 server | 12.0 s, 3.01 GB, 117.7 G instructions | **7.2 s, 1.30 GB**, 72.1 G instructions; output identical (0 diff lines) |
+| V-NOC | 5.35 G instructions, 158 MB | 4.46 G, 153 MB; one line changed: `@vitest/runner/dist/tasks.d-C7UxawJ9.js: l` → **`vitest: beforeEach`** |
+
+T3's 7.2 s is below 6b's 9.9 s though 6b searched less: those runs were hours apart on a machine with 5 GB free then and 11 GB now
+(why it differs: not checked), so only the 6c/6d pair, run back to back, is a comparison. Lines with no module: V-NOC 2, T3 74, all read as right (§6 "6c as built"). One line kept though it is not a
+name a user writes: V-NOC `@hookform/resolvers/zod/dist/zod.js: zodResolver` (what `get_module_specifiers` answers; a row naming it
+matches). **Accepted.**
+
+**Step 7 (supervisor, 2026-12-10).** Times: `stubs check` with and without the shipped rows differs by less than the noise (V-NOC
+0.07 / 0.21 s, T3 0.19 / 0.40 s, the first run cold): matching two rows is not measurable, and a program with no row request pays
+nothing (point 2). Matching many rows is S0's 29 ms for 100 rows on T3. `stubs missing`: above. Engine items into
+[`engine/15-stubs.md`](../../../languages/typescript/engine/15-stubs.md) "S2"; both commands into the user's guide. **S2 closed.**
+
 ## 7. Fixtures and tests
 
 A fixture project `tests/fixtures/stubs/match/` with a fake package `lib` (and `@types/react`) under `node_modules/`, holding every
@@ -404,7 +434,7 @@ only as far as a test needs it.
 | 3 | `row_at`: the base of the call (the split of `external_declarations`), the lookup by name, the precedence | the import spellings; user over shipped **Accepted `b906310`** (+ `0ef74a2`, debug profile): `symbol_of_callee(checker, callee) -> Option<P<Symbol>>` in `sem/resolve.rs`, shared with `external_declarations` (no snapshot moved); `NoRow::{NotASite, Construct, NotAName, NoDeclaration, ProjectName, NotDescribed}`; for `Tools["id"]` the checker names the property at the string literal, so a literal key is asked there and any other key is `NotAName` without asking. **Fixed in 3b:** several declarations were ordered by the declaration's (file, line), which counts the lines of the `.d.ts` once per site; ordered instead by the row's own (file, line) (`Row::origin`), no text read |
 | 4 | the derived classes, in `sem/stubs.rs` | spike A's table. **Accepted `14d33af`** (+ 3b `5b4f72e`: among declarations by `Row::origin`, no text read; a test of two winners on one symbol cannot be built, since a row finds every declaration of a merged symbol). `derived_class` is spike A's rule word for word; `Derived::sentence()` builds the two sentences from the model types. A library function held in a project name (`const k = keep("y"); k(f)`) and a project wrapper (`mine(f)`) now answer their class, as §3 says; 692 / 0 / 13 |
 | 5 | `stubs check` complete (loads the project) | its snapshot on the fixture. **Accepted `b0c598f`** + 5b `cc7e102` (`@types/<package>` counted, singular wording, no plan reference, `StubClash.shipped`: a shipped clash does not change the exit code; that exit rule has no test, the CLI crate cannot build a `StubClash`) |
-| 6 | `stubs missing`, with the module spelling of §2 | its snapshot; the `?` names of V-NOC (supervisor). **Accepted `2d493bf`** + 6b `dd9233f` (see §6 "As built"); 6c `bc05c2b`, 6d from the rerun |
-| 7 | (supervisor) the engine items into `engine/15-stubs.md`; the commands into `docs/stubs.md`; the time on the two projects | reviewed |
+| 6 | `stubs missing`, with the module spelling of §2 | its snapshot; the `?` names of V-NOC (supervisor). **Accepted `2d493bf`** + 6b `dd9233f` (see §6 "As built"); 6c `bc05c2b`, 6d `4260788` |
+| 7 | (supervisor) the engine items into `engine/15-stubs.md`; the commands into `docs/stubs.md`; the time on the two projects | **Done 2026-12-10** (§6 "Step 7") |
 
 Next: [07 step W2](07-w2-links-by-name.md)
