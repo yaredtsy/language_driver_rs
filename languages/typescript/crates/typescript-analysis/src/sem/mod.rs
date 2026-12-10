@@ -110,16 +110,28 @@ pub(crate) struct FileDefs {
     /// the same text is named by where it is (D34), so a def's id is the same in every request, whatever else the request reaches. `false` for a def with no
     /// marker.
     pub(crate) owns_marker: Vec<bool>,
+    /// The wrapped defs (`Def::wrappers` not empty) by their `name_range`, which is the holder's name: the index into `outline.defs`. Read by key only, never
+    /// iterated (rule 9), so `wrapped_def_named_at` is a lookup, not a scan of the file's defs for each name the layer reads.
+    wrapped_by_name: HashMap<Span, usize>,
 }
 
 impl FileDefs {
+    /// The map of `wrapped_by_name` for an outline.
+    fn wrapped_by_name_of(outline: &Outline) -> HashMap<Span, usize> {
+        let mut map = HashMap::new();
+        for (index, def) in outline.defs.iter().enumerate() {
+            if !def.wrappers.is_empty() {
+                // 🦀 `entry().or_insert` keeps the first def when two have one name span, as the scan it replaces (`position`) found the first.
+                map.entry(def.name_range).or_insert(index);
+            }
+        }
+        map
+    }
+
     /// The def the outline made of a function written inside the call that the holder named at `name` holds (`Def::wrappers` not empty): `make` for
     /// the name `make` in `const make = gen(function* () { … })`. The holder's name is the def's `name_range`.
     pub(crate) fn wrapped_def_named_at(&self, name: Span) -> Option<usize> {
-        self.outline
-            .defs
-            .iter()
-            .position(|def| !def.wrappers.is_empty() && def.name_range == name)
+        self.wrapped_by_name.get(&name).copied()
     }
 }
 
@@ -516,11 +528,13 @@ impl Sem {
             .filter_map(|(index, node)| Some((((*node)?), index)))
             .collect();
         let owns_marker = marker_owners(&outline);
+        let wrapped_by_name = FileDefs::wrapped_by_name_of(&outline);
         let made = Arc::new(FileDefs {
             outline,
             nodes,
             def_of,
             owns_marker,
+            wrapped_by_name,
         });
         self.file_defs
             .borrow_mut()
@@ -584,6 +598,7 @@ impl Sem {
             nodes,
             def_of,
             owns_marker: defs.owns_marker.clone(),
+            wrapped_by_name: defs.wrapped_by_name.clone(),
         });
         for cached in self
             .file_defs

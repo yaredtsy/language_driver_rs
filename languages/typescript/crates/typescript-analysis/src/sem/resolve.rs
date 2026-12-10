@@ -4,6 +4,7 @@ use tsrs_ast::{Symbol, SymbolFlags};
 use tsrs_checker::{Checker, TypeFlags};
 
 use super::collect::{Access, AccessCandidate, CallNode, SiteKind, unwrap_expression};
+use super::handed::carrying_calls;
 use super::hierarchy::{
     declarations_of, declarations_of_signature, declarations_of_union_symbol,
     is_property_function_value, symbol_of_declaration,
@@ -356,7 +357,27 @@ impl Sem {
             return Fits::Unchecked;
         };
         let callee = checker.get_type_at_location(site.expr);
-        let Some(symbol) = checker.get_symbol_of_declaration_exported(target_node) else {
+        // a wrapped def (`Def::wrappers` not empty) is drawn where its **holder** is called, and the engine's type there is the holder's: the generator inside
+        // `fn("x")(function* () {…})` never fits it. So the type compared is the symbol's type of the declaration the carrying calls stop at (07 §4); where they
+        // stop at anything else the answer is `Unchecked`.
+        let declared = if self.wrappers_of(target, style).is_some_and(|n| n > 0) {
+            match carrying_calls(target_node).1 {
+                Some(holder)
+                    if matches!(
+                        holder.kind(),
+                        Kind::VariableDeclaration
+                            | Kind::PropertyDeclaration
+                            | Kind::PropertyAssignment
+                    ) =>
+                {
+                    holder
+                }
+                _ => return Fits::Unchecked,
+            }
+        } else {
+            target_node
+        };
+        let Some(symbol) = checker.get_symbol_of_declaration_exported(declared) else {
             return Fits::Unchecked;
         };
         let target_type = checker.get_type_of_symbol(symbol);

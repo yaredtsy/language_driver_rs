@@ -965,9 +965,16 @@ impl Reader<'_, '_> {
             found.escapes = true;
             return;
         }
-        let (functions, classes) = self
-            .sem
-            .functions_named(&mut *self.checker, target, self.style);
+        let (mut functions, classes) =
+            self.sem
+                .functions_named(&mut *self.checker, target, self.style);
+        if functions.is_empty() && classes == 0 {
+            // a name that holds what a wrapping call returned is the wrapped def (W2, `07-w2-links-by-name.md` §3b); the resolver counts the site
+            functions = self
+                .sem
+                .wrapped_named(&mut *self.checker, target, self.style)
+                .defs;
+        }
         if functions.is_empty() || classes > 0 {
             found.escapes = true;
             return;
@@ -1507,9 +1514,17 @@ impl Reader<'_, '_> {
                 if !is_access && let Some(index) = self.param_index(node) {
                     return Expr::Param(index);
                 }
-                let (functions, classes) =
+                let (mut functions, classes) =
                     self.sem
                         .functions_named(&mut *self.checker, node, self.style);
+                if functions.is_empty() && classes == 0 {
+                    // where the engine names no function and no class, a name that holds what a wrapping call returned stands for the wrapped def, and the code
+                    // below treats it as any function: an access naming exactly one is a field read (W2, `07-w2-links-by-name.md` §3b; D75). Not counted here.
+                    functions = self
+                        .sem
+                        .wrapped_named(&mut *self.checker, node, self.style)
+                        .defs;
+                }
                 // a name whose symbol is itself a class (not a variable that holds one): the class, where no function is named too (TC4 step 7)
                 if classes > 0 && functions.is_empty() {
                     let named = self.sem.classes_named(&mut *self.checker, node, self.style);

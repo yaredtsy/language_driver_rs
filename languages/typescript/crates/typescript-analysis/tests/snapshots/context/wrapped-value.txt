@@ -16,9 +16,11 @@ main
     send
   record
     send
+  record
+    send
 edges:
 main | record | pass record
-main | o.record | unresolved function_typed_value
+main | o.record | call record
 main | record | call record
 record | send | call send
 == Panel.run
@@ -39,8 +41,10 @@ Panel.run
     save
   Panel.load
     save
+  Panel.load
+    save
 edges:
 Panel.load | save | call save
 Panel.run | this.load | pass Panel.load
-Panel.run | f | unresolved function_typed_value
+Panel.run | f | call Panel.load
 Panel.run | this.load | call Panel.load

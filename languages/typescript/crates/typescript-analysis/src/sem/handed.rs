@@ -496,7 +496,7 @@ impl Sem {
     }
 
     /// How many wrappers the outline gave `def`.
-    fn wrappers_of(&self, def: Func<'_>, style: MarkerStyle<'_>) -> Option<usize> {
+    pub(super) fn wrappers_of(&self, def: Func<'_>, style: MarkerStyle<'_>) -> Option<usize> {
         let defs = self.file_defs(def.file, style)?;
         Some(defs.outline.defs.get(def.outline_index()?)?.wrappers.len())
     }
@@ -793,24 +793,31 @@ pub(super) struct WrappedName<'p> {
     pub(super) not_outermost: bool,
 }
 
-/// The calls that carry `function` up to `holder` (07 §2.2), innermost first: the function is the first argument of a call; that call is either the first
-/// argument of another (a wrapper inside a wrapper, D88) or the whole initializer of `holder`. `None` when anything else is met: the name then holds
-/// something no wrapper returned (the object of `.bind`, the callee of a further call). One helper for the rule and, in step 2, for `fits`.
-pub(super) fn wrapping_calls(function: P<Node>, holder: P<Node>) -> Option<Vec<P<Node>>> {
+/// The calls that carry `function` up (07 §2.2), innermost first, and the node the walk stopped at. The function is the first argument of a call; that call
+/// is the first argument of another (a wrapper inside a wrapper, D88), and so on; the walk stops at the first node that is not such a call's parent. No
+/// calls is a function that no call carries. The stopping node is the holder's declaration when the calls are the whole value of a holder; anything else (the
+/// object of a `.bind`, the callee of a further call) means the name holds something no wrapper returned. One walk for the rule (`wrapping_calls`) and for
+/// `fits` (`Sem::fits`).
+pub(super) fn carrying_calls(function: P<Node>) -> (Vec<P<Node>>, Option<P<Node>>) {
     let mut calls = Vec::new();
     let mut at = function;
-    loop {
-        let call = at
-            .parent()
-            .filter(|call| call.kind() == Kind::CallExpression)
-            .filter(|call| arguments_of(*call).first() == Some(&at))?;
+    while let Some(call) = at
+        .parent()
+        .filter(|call| call.kind() == Kind::CallExpression)
+        .filter(|call| arguments_of(*call).first() == Some(&at))
+    {
         calls.push(call);
-        let up = call.parent()?;
-        if up == holder {
-            return (initializer_of(holder) == Some(call)).then_some(calls);
-        }
         at = call;
     }
+    (calls, at.parent())
+}
+
+/// The calls that carry `function` up to `holder` (07 §2.2), innermost first: the walk of `carrying_calls` must stop at `holder`, and the last call must be
+/// the whole initializer of `holder`. `None` when anything else is met: the name then holds something no wrapper returned.
+pub(super) fn wrapping_calls(function: P<Node>, holder: P<Node>) -> Option<Vec<P<Node>>> {
+    let (calls, stop) = carrying_calls(function);
+    let last = *calls.last()?;
+    (stop? == holder && initializer_of(holder) == Some(last)).then_some(calls)
 }
 
 /// The member a destructured name stands for: `load` in `const { load } = api` is `api`'s `load`, `inner` in `const { a: { inner } } = api` is the `inner` of
