@@ -118,8 +118,17 @@ object bound to a key has `record` as a member.
 **Not inside `functions_of_declaration`**, which is what W1b refused (`sem/handed.rs`, its doc on `wrapped_def_of_declaration`) and still
 holds: that function also feeds the uncovered counters (`bind`, `call`/`apply`, a literal element access: `Uncovered::*` in
 `sem/handed.rs`), `holds_def` (does a type hold project functions), `uncovered.rs`'s `render` check and `field.rs`'s field reads. Putting
-the rule there would move those counters, against proof 4. So in W2 a **field read** of a wrapped class property (`const f = this.load;
-f()`) is not carried by the layer; a direct call `this.load()` is (a). Named here, not built.
+the rule there would move those counters, against proof 4.
+
+*(step 2 decided, after 1b)* In `expr_of` the defs `wrapped_named` gives (when `functions_named` gives no function and no class) take the
+place of `functions` **before** the code that follows, not as a return of their own: so an access that names exactly one of them is a field
+read (`field_read`, D75) as for any function a class property holds, and `const f = this.load; f()` is carried. `field.rs`'s own
+`functions_named` (what a constructor writes into a field) is not changed. The layer does not count `wrapped_call_not_outermost`: the
+resolver counts the site once.
+
+**The lookup gets a map.** `wrapped_def_of_declaration` finds the def by a scan of the file's defs for the name's span
+(`FileDefs::wrapped_def_named_at`, `position`). Asked from `expr_of` that is once per name the layer reads, so `FileDefs` keeps the wrapped
+defs by `name_range` (a `HashMap<Span, usize>` built with the outline, read by key only).
 
 **(c) The stubs reach the resolver.** *(step 0)* `row_at` takes `&Stubs`, and today `Project` holds them beside `Sem`
 (`lib.rs` `Project { sem, stubs }`); `Sem::matched` keeps the table built from the first stubs it is given and asserts the digest of every
@@ -144,6 +153,12 @@ never will; the type of `const record` does.
 A wrapped def's node is its **function** (the outline's `hold` sets `Entry.node` to the wrapped function's span, `outline.rs`), so today
 `fits` compares the generator's type and would mark every right answer. The fix: for a def with `wrappers`, `fits` takes the symbol of the
 holder's declaration, found by the same walk up as §2.2 (one helper, two users).
+
+*(step 2 decided)* The helper of 1b, `wrapping_calls(function, holder)`, needs the holder. `fits` has only the def, so the walk is split:
+one function goes up from the function node through the carrying calls and answers the calls and the node it stopped at; `wrapping_calls`
+checks that node is the holder and its initializer is the last call, and `fits` takes the node when it is a `VariableDeclaration`,
+`PropertyDeclaration` or `PropertyAssignment` (otherwise `Unchecked`). Only for a def whose `wrappers` is not empty: any other def is read
+as today.
 
 *(step 0)* **What the tripwire cannot catch.** 03 §7 says the tripwire catches a row that says a value flows where it does not. For a W2
 row it does not: the site's type comes from the holder (the value flowed unchanged), and the holder's type is what `fits` now reads, so
@@ -207,10 +222,30 @@ Dropped from the first draft: `wrapped-engine-only` (the first table is engine-o
 | # | Do | Proof |
 |---|---|---|
 | 0 | (supervisor) Q-WF5 answered and recorded (D84); this file re-read against `4260788`; the two `[check]`s of §3 and §4 answered here; the rows of §5 in `policy.md` | **done 2026-12-10** (rows: `policy.md`, `wrapped-call` … `wrapped-jsx`, and `wrapped-value` in the context table) |
-| 1 | the fixture's stubs in the test helpers; `Sem` owns the stubs (§3c); `Sem::wrapped_named` with its per-holder answer; rule §2 in the resolver | the first-table rows of §5 |
-| 2 | the same in `sem/flow.rs`: `expr_of` and `pass_to` (§3b); `fits` reads the holder's type (§4) | `wrapped-value` |
+| 1 | the fixture's stubs in the test helpers; `Sem` owns the stubs (§3c); `Sem::wrapped_named` with its per-holder answer; rule §2 in the resolver | the first-table rows of §5. **Done**: 1a `8a10c1c`, 1b `68dbf43`, accepted 2026-12-10 (705 passed; only the named flips; mutations a, b, c red) |
+| 2 | `READ_SENTENCES` and `READS_ROW_WITHOUT_SENTENCE` (below); the same rule in `sem/flow.rs`: `expr_of` and `pass_to` (§3b), with the map; `fits` reads the holder's type (§4) | `wrapped-value`'s "on" half |
 | 3 | the proofs 2 to 6 | the dumps; the counters |
 | 4 | (supervisor) `policy.md` as built, `engine/15-stubs.md`, 03 §7 amended, the tag notes | reviewed |
 | | **tag**, the owner's | calls of wrapped names resolve; the default trees changed |
 
 Next: [08 step S3](08-s3-values-through-a-library.md)
+
+## 8. As built
+
+**Step 1** (1a `8a10c1c`, 1b `68dbf43`, accepted 2026-12-10). As §2 and §3 say, with these facts of the code:
+
+- `Sem::wrapped_named` is in `sem/handed.rs` and answers a `WrappedName { defs, not_outermost }`, not a bare list, so the caller can count
+  the site; the answer per holder is `Sem.wrapped_rule` (`Held::{Is, Not, NotOutermost}`); the walk is the free function `wrapping_calls`.
+  `callee_found` asks it after `declarations_of` answers empty, skipping `new` and decorator sites; `SiteFacts.wrapped_not_outermost` is
+  counted in `walk.rs` (`note_body`, `wrapped_call_not_outermost`).
+- `Sem` owns the stubs (`with_stubs`, `Sem::stubs`); `matched`, `row_at`, `stub_report` and `stubs_missing` take none, and `Matched.digest`
+  is gone. `Sem::open` alone has `Stubs::none()`: the Sem-level tests (and `calls/keyed.rs`'s bit-off snapshots) run without shipped rows.
+  Every program a user can open (`Project::open`, `open_with`, a session's open and reload) gets its stubs through `Project`.
+- The test helpers read a fixture's `stubs/*.toml` (`common::fixture_stubs`, `open_fixture`). `stubs check` on `fixtures/wrapped`: 3
+  matched, 0 idle, 0 broken. Every new snapshot showed the row's "Before W2" in 1a; 1b changed only the named flips.
+
+**Decided after step 1: the sentences W2 reads.** `stubs/model.rs` `READ_SENTENCES` was still empty, so `stubs check` said of
+`arg0 -> return` "read; not used by this version", now false. Step 2 puts `arg0 -> return` and `return wraps arg0` in it (its own comment
+said W2 would), and `READS_ROW_WITHOUT_SENTENCE` becomes true: a written row with no sentence (`flow = []`) switches the derived row off at
+a wrapping call, which W2 reads (`wrapped-call-row-off`). The guide (`languages/typescript/docs/stubs.md`) marks the two sentences and an
+empty row "fixed" at step 4.
