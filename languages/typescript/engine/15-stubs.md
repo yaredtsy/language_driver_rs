@@ -309,3 +309,30 @@ with Effect linked (`src/bin.ts`).
 
 Matching is not measurable with two rows (the difference is under the cold/warm noise of opening the program). `stubs missing` costs what
 the checker costs to resolve every call of the project; how it got there (6c's search at 3.0 GB, 6d's per-module index) is in `06` §6.
+
+## W2: a call of a wrapped name (built)
+
+Plan: [`07`](../../../docs/03-typescript/14-stubs/07-w2-links-by-name.md). Built `8a10c1c`..`694bc01` (2026-12-10), pin `13a31a4`, in
+`sem/handed.rs` (`wrapped_named`, `carrying_calls`, `wrapping_calls`), `sem/resolve.rs` (`callee_found`, `fits`), `sem/flow.rs`
+(`expr_of`, `pass_to`) and `sem/mod.rs` (`FileDefs::wrapped_by_name`, `Sem` owns the stubs). No new engine item; what each part asks:
+
+| For | Engine items |
+|---|---|
+| the name's symbol | `get_symbol_at_location_exported`, `get_shorthand_assignment_value_symbol` (a shorthand `{ record }`), `get_aliased_symbol`, `Symbol::declarations` (as `functions_named`) |
+| the walk up from the def's function to the holder | `Node::parent`, the call's arguments (`view::arguments_of`), `view::initializer_of`; no type is asked |
+| each wrapper's row | `row_at` (S2's items above) |
+| the tripwire, by the holder's type | `get_symbol_of_declaration_exported` on the holder declaration, `get_type_of_symbol`, `get_type_at_location` on the callee, `is_type_assignable_to_exported` (as before W2, on another node) |
+
+**Engine answers found while building W2.**
+- `declarations_of` (the port of the call hierarchy) answers nothing for a `const` whose initializer is a call, and the checker's resolved
+  signature names the function **inside** the wrapper (a class-1 wrapper instantiates `T` with it), which is no valid call-hierarchy
+  declaration: so a call of a wrapped name has no declaration from the engine, and W2 is asked right after `declarations_of` (W0's
+  finding, confirmed in 07 §3a).
+- A wrapped def's node is its **function** (the outline's span), so the type the checker gives it is the function's own: for an
+  `Effect.fn` body, a generator function. A generator function **is** assignable to a function type returning `void`
+  (`(e) => Generator<…>` to `(e) => void`), so a tripwire on the wrong node can pass by accident; a body that returns a value is what
+  tells the two apart (row `wrapped-value`, 07 §8 mutation d).
+- On T3's server checkout, `provider/CodexProvider.ts` cannot resolve its three imports of the workspace package
+  `effect-codex-app-server` (TS2307: `t3code-effect/node_modules` does not link it). The `Effect.fn` holders there then infer
+  `Effect<…, unknown, unknown>`, and tsrs reports the parameter default `= probeCodexAppServerProvider` as TS2719/TS2375. The tripwire's
+  mark at `yield* probe({…})` agrees with that diagnostic. Not checked against tsc.

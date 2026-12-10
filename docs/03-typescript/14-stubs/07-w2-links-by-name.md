@@ -313,3 +313,11 @@ Layer on: the same, and three sites gain lines. Two in `AgentSessionScanner.ts` 
 `= probeCodexAppServerProvider` (an `Effect.fn` holder): the layer draws the holder (D72, defaults joined) and the tripwire marks it
 `value_type_mismatch`. TypeScript checks a default against its parameter's type, so if T3 compiles the mark is false; whether tsrs's
 assignability differs from tsc's there, or T3 has a type error, is **not checked** (coder's probe, below).
+
+**The T3 mark, probed** (coder, 2026-12-10, a reverted patch on a release build). `fits` stopped at the holder's `VariableDeclaration`
+(the right node). The holder's type and the parameter's print alike, `(input: {…}) => Effect<…>`, and are not assignable either way: the
+holder's `Effect` has `E = unknown` and `R = unknown`, and `R = unknown` does not fit the services the parameter requires. tsrs's own
+diagnostics of `CodexProvider.ts` report the default itself (TS2719 / TS2375 over `= probeCodexAppServerProvider`), because the file's three
+imports of the workspace package `effect-codex-app-server` do not resolve in this checkout (TS2307: `t3code-effect/node_modules` links
+`effect` and not that package), so the generator's yields are `any`/error values. **The mark is right for this checkout**: the default does
+not type-check here, and the tripwire says so. Not checked: that tsc gives the same error, and that linking the package removes the mark.

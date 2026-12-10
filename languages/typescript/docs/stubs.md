@@ -5,9 +5,20 @@ A **stub** is a small TOML file that says what a library function does with the 
 into a library is lost there. A stub is data: it cannot run, and it can add an edge to a call graph, never a def.
 
 **What this version does with a stub: it reads it, checks it, finds the library function each row names in your project, and
-reports what is wrong. It uses no row yet**, so no tree changes. `stubs check` says so of every sentence ("read; not used by this
-version"), and `stubs missing` lists the library functions worth a row. The first release that uses rows reads the two sentences
-marked **fixed** below; the others are read by the step that needs them and may change until then.
+uses two sentences** to link a call of a **wrapped name** to the function written inside the wrapper (W2). With
+`const save = wrap(() => { … })`, a call `save()` (or `<Save />`) reaches the def `save` when the row of every wrapping call says the
+name is the function: `flow = ["arg0 -> return"]` (it gives back its argument) or `wraps = ["return wraps arg0"]` (what it gives calls
+its argument with the same arguments). The row is yours, a shipped one, or the one read from the wrapper's own types: `<T>(f: T): T` is
+the first (React's `useCallback`), a function whose argument and result take the same parameters is the second (Effect's
+`Effect.fn("x")(…)`). A row with no sentence (`flow = []`) says the wrapper gives something else, and the call stays a leaf. A wrapping call
+that is not the whole value (`wrap(f).bind(x)`, `wrap(f)(opts)`) is not linked; it is counted `wrapped_call_not_outermost`. This
+changes the default trees, with or without the context layer. `stubs check` says of every other sentence "read; not used by this
+version", and `stubs missing` lists the library functions worth a row. The words marked **fixed** below are the ones a release reads;
+the others are read by the step that needs them and may change until then.
+
+**A row is believed.** Nothing checks a W2 row against the types: a row that says `memo` gives back its argument is right exactly where
+the types cannot say so, so a check would refuse it. A wrong row draws a wrong edge, at a call the engine could not resolve, and nowhere
+else: it cannot rename or move a def or change a call the engine resolved.
 
 Every rule below is a test: `crates/typescript-analysis/src/stubs/` (one fixture per refusal under
 `crates/typescript-analysis/tests/fixtures/stubs/parse/`) and `crates/typescript-cli/tests/stubs.rs` (the command's output).
@@ -104,7 +115,7 @@ The file is refused whole (one problem, no row) when it is not TOML, has an unkn
 ## Which rows are used
 
 The analyzer has three sources of rows, and for one call uses the first that has a row for the function: **yours**, then the **shipped**
-ones, then the one it reads from the function's types (from the first release that uses rows; this one uses none). A row replaces the ones below it whole; sentences are not merged.
+ones, then the one it reads from the function's types (the classes above; it is read for any function, a library's or one of your project's own, such as a `memoizeOne` you wrote). A row replaces the ones below it whole; sentences are not merged.
 
 Shipped in this version: `react.toml` (`memo`, `forwardRef`), the rows above. More are added by the release that first uses their words.
 
