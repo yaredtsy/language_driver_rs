@@ -249,3 +249,9 @@ Next: [08 step S3](08-s3-values-through-a-library.md)
 said W2 would), and `READS_ROW_WITHOUT_SENTENCE` becomes true: a written row with no sentence (`flow = []`) switches the derived row off at
 a wrapping call, which W2 reads (`wrapped-call-row-off`). The guide (`languages/typescript/docs/stubs.md`) marks the two sentences and an
 empty row "fixed" at step 4.
+
+**Step 2, a change the prompt did not list (decided 2026-12-10).** With the layer's change, the bit-off snapshots (`captures`, `locals`,
+`modules`, `relevance`) of row `wrapped-capture` show the leaf `register` in `start` with a non-zero context digest, the one `wrap`
+already had; no edge changes and `wrapped-capture.txt` is unchanged. It is W2's answer: `wrap` is class 2 there, so the name `record`
+in `register(record)` is the def `start.<locals>.record`, the same function `wrap(() => …)` is handed, and a leaf's key holds the
+functions its arguments are. Blessed, after the coder confirms the cause by mutation.
