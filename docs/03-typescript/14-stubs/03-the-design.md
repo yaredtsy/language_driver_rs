@@ -427,7 +427,10 @@ that the value is taken after the program ran, and on a key it is where the read
 
 A wrapped def is compared by the type of its **holder**: for `const record = Effect.fn("x")(function* (e: string) {…})` the check uses
 the type of `record` (a function that returns an Effect), not the type of the generator inside. It is the holder's value that flows.
-`[check]` in W2: where the tripwire reads a def's type today.
+`[check]` in W2: where the tripwire reads a def's type today. **Answered (W2 step 0, [07](07-w2-links-by-name.md) §4)**: `Sem::fits`
+reads the function's own type, and W2 makes it read the holder's. **Amended there too**: a row that says *the name is the function*
+(W2's `flow`/`wraps` on a wrapper) is **not** caught by the tripwire. The site's type comes from the holder, and so does the type `fits`
+compares, so a lying row draws an edge nothing marks. The tripwire catches a value drawn where a different value's type stands (S3, S4).
 
 What a stub cannot hurt, whatever it says: a def's name, range or parent; a site the engine resolved; another project.
 
