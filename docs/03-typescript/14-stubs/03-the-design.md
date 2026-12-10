@@ -363,10 +363,11 @@ What keeps the rule from being a trap for the person who writes a row:
   loaded, and 212 other files of the package are. A function is found through the module that declares it."
 - The shipped files have a test: every row is matched when only its own module is imported (S5, "keeping shipped files true").
 
-**Not checked:** how `stubs missing` gets the import spelling of a declaring file that the project itself never imported by name (a
-project that writes only `from "effect"`). The spike's row column is built from the spellings the project wrote. Whether tsrs has, at
-the pin, the function an editor uses to write an import for a file is a `[check]` for S2. Until it is answered, `stubs missing` prints
-the spelling the project used and marks the row "through a re-export".
+**Checked in S2 step 6 (2026-12-10, `2d493bf`):** tsrs has the function an editor uses, `get_module_specifiers`. For a package's
+main file it answers the bare name (`pkg`); for a file the package's `exports` hides it answers a relative path
+(`../node_modules/pkg/internal/impl`), which a row cannot use. So `stubs missing` asks it first, then tries the bare modules of the
+same package that the project imports, and keeps a module only when a row naming it would match the declaration. With none, it prints
+the declaring file's path, marked `(no module a row can name)` ([06](06-s2-finding-the-function.md) §6).
 
 ### 3.4 A project with no dependencies installed
 

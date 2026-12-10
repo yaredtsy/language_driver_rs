@@ -134,7 +134,7 @@ the idle message of §5. There, first `tsrs_modulespecifiers::get_module_specifi
 `ModuleSpecifierGenerationHost` and `Checker` its `CheckerShape`, `checker_program.rs:153`, `nodebuilder_types.rs:289`: the function
 the declaration emitter uses); when it gives none (a file the package's `exports` does not let be imported: **read, not run**), a
 module the program imported by a bare specifier of the same package whose exports reach the declaration through aliases. With
-neither, the declaring file's path and "through a re-export" (03 §3.3a).
+neither, the declaring file's path, marked `(no module a row can name)` (03 §3.3a; §6 point 5).
 
 ## 3. A call → its row
 
@@ -271,10 +271,34 @@ It reads the whole program's project files, so it is a command, never part of a 
    declaration (one copy of the rule, checked against the other).
 5. **The module printed**: a bundled declaration is `typescript:lib`. Otherwise `get_module_specifiers` for the declaring file's
    module symbol, from the entry file; with none, a module the program imports by a bare specifier of the same package whose exports
-   reach the declaration through aliases; with neither, the declaring file's path and the mark `(through a re-export)`.
+   reach the declaration through aliases; with neither, the declaring file's path and the mark `(no module a row can name)`
+   (was `(through a re-export)`, changed at the step 6 review: the fixture's `Thing.run` is re-exported by nothing).
 6. **Public**: `Project::stubs_missing(&self) -> Vec<MissingStub>` (`#[non_exhaustive]`, owned: module, name, declaration
-   (file, line), sites, given_function, value_used, through_reexport). Sorted by sites (most first), then module, then name.
+   (file, line), sites, given_function, value_used, no_module). Sorted by sites (most first), then module, then name.
 7. Output as the block above, one line per group, declaration in parentheses. Exit 0 (it reports; nothing is wrong).
+
+**As built (step 6, `2d493bf`, reviewed 2026-12-10).** `sem/missing.rs`. The site test is `row_at(site) == Err(NotDescribed)`, and
+the declarations and `()` count come from `library_base`, the first half of `row_at` split out: one copy of the rule. The name is
+`declared_name` (moved out of `classify` in `resolve.rs`, so an `External` edge and a printed line name a declaration one way). The
+module: `get_module_specifiers` from the entry file (relative answers dropped), then the project's bare imports of the same package;
+a candidate is kept only when `declarations_of` (what `Sem::matched` runs) finds the declaration through it, so a printed module is
+one a row would match by construction. `tsrs_modulespecifiers` is now a direct dependency (same rev as `tsrs_compiler`'s, one lock
+line; its preferences and options take their defaults).
+
+The `[check]` of 03 §3.3a, answered: `get_module_specifiers` answers for every file, but for a file the package's `exports` hides it
+answers a **relative path** (`["../node_modules/pkg/internal/impl"]`), not a name a row can use; for a package's main file it answers
+the bare name (`["pkg"]`). So the re-export fallback is what finds `pkg` for `hidden`.
+
+**A bug the agreement test found:** `declarations_of` did not look through an alias for a one-part name, so a row on a function its
+module only re-exports (`export { hidden } from "./internal/impl"`) matched the export specifier, never the function, and no call
+of it found the row. Fixed in the same commit (`resolve_alias` before merging); no earlier test moved. A `row_at` test of it is in 6b.
+
+The fixture `tests/fixtures/stubs/missing` (snapshot `typescript-cli/tests/snapshots/stubs/missing.stdout`): `configure` (F, 2 sites),
+`register` (N), `build` (C), `open` (M), `Svc.of`, `hidden` (module `pkg` by the fallback), `make` (M), `Thing.run` (an interface no
+module exports: the path); absent `written` (row), `ident` (class 1), `datum` (data only). 704 / 0 / 13.
+
+**6b (from the review):** the mark becomes `(no module a row can name)` and the field `no_module` (point 5); a `row_at` test of a row
+on a re-exported function.
 
 ## 7. Fixtures and tests
 
@@ -310,8 +334,8 @@ only as far as a test needs it.
 | 2 | the bundled libraries; members through a value's declared type (§2 step 3 widened). Curried rows need nothing more here: the count is in the key (step 1); a call of one is step 3 | their fixtures. **Accepted `081a81d`**: globals by `get_global_symbol_exported(name, SymbolFlags::All, None)`; a variable's or property's member by `get_type_of_symbol_exported` + `get_property_of_type_exported`; a test that each matched row holds a declaration its calls' callee symbol reaches. `console` is a DOM global: the `match` fixture's `lib` gained `DOM` |
 | 3 | `row_at`: the base of the call (the split of `external_declarations`), the lookup by name, the precedence | the import spellings; user over shipped **Accepted `b906310`** (+ `0ef74a2`, debug profile): `symbol_of_callee(checker, callee) -> Option<P<Symbol>>` in `sem/resolve.rs`, shared with `external_declarations` (no snapshot moved); `NoRow::{NotASite, Construct, NotAName, NoDeclaration, ProjectName, NotDescribed}`; for `Tools["id"]` the checker names the property at the string literal, so a literal key is asked there and any other key is `NotAName` without asking. **Fixed in 3b:** several declarations were ordered by the declaration's (file, line), which counts the lines of the `.d.ts` once per site; ordered instead by the row's own (file, line) (`Row::origin`), no text read |
 | 4 | the derived classes, in `sem/stubs.rs` | spike A's table. **Accepted `14d33af`** (+ 3b `5b4f72e`: among declarations by `Row::origin`, no text read; a test of two winners on one symbol cannot be built, since a row finds every declaration of a merged symbol). `derived_class` is spike A's rule word for word; `Derived::sentence()` builds the two sentences from the model types. A library function held in a project name (`const k = keep("y"); k(f)`) and a project wrapper (`mine(f)`) now answer their class, as §3 says; 692 / 0 / 13 |
-| 5 | `stubs check` complete (loads the project) | its snapshot on the fixture |
-| 6 | `stubs missing`, with the module spelling of §2 | its snapshot; the `?` names of V-NOC (supervisor) |
+| 5 | `stubs check` complete (loads the project) | its snapshot on the fixture. **Accepted `b0c598f`** + 5b `cc7e102` (`@types/<package>` counted, singular wording, no plan reference, `StubClash.shipped`: a shipped clash does not change the exit code; that exit rule has no test, the CLI crate cannot build a `StubClash`) |
+| 6 | `stubs missing`, with the module spelling of §2 | its snapshot; the `?` names of V-NOC (supervisor). **Accepted `2d493bf`** (see §6 "As built"), 6b pending |
 | 7 | (supervisor) the engine items into `engine/15-stubs.md`; the commands into `docs/stubs.md`; the time on the two projects | reviewed |
 
 Next: [07 step W2](07-w2-links-by-name.md)
