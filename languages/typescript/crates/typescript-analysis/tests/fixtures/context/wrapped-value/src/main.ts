@@ -2,7 +2,7 @@ import { fn, id } from "wrapkit";
 
 declare function send(e: string): void;
 
-export const record = fn("record")(function* (e: string) { send(e); });
+export const record = fn("record")(function* (e: string) { send(e); return 1; });
 
 export function main() {
   const o = { record };
