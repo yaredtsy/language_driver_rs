@@ -8,13 +8,14 @@ use serde::Serialize;
 use super::parse;
 use super::shipped;
 
-/// The sentences a step of this version reads, by their printed form ([`Sentence`]'s `Display`). Empty in S1: nothing reads a row yet. W2 adds
-/// `arg0 -> return` and `return wraps arg0`; S3 and S4 add theirs. This is the one table: `stubs check` says which sentences are not in it, and the
-/// guide of S1 step 5 takes its "fixed" and "may change" marks from it.
-const READ_SENTENCES: &[&str] = &[];
+/// The sentences a step of this version reads, by their printed form ([`Sentence`]'s `Display`). W2 reads `arg0 -> return` and `return wraps arg0`
+/// (a call of a name a wrapping call returned, `Sem::wrapped_named`); S3 and S4 add theirs. This is the one table: `stubs check` says which
+/// sentences are not in it, and the guide of S1 step 5 takes its "fixed" and "may change" marks from it.
+const READ_SENTENCES: &[&str] = &["arg0 -> return", "return wraps arg0"];
 
-/// Whether this version reads a row that has no sentence at all (a row written only to be named). False in S1.
-const READS_ROW_WITHOUT_SENTENCE: bool = false;
+/// Whether this version reads a row that has no sentence at all. True since W2: a written row with no sentence (`flow = []`) switches the derived
+/// row off at a wrapping call.
+const READS_ROW_WITHOUT_SENTENCE: bool = true;
 
 /// Which kind of row a sentence belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -506,7 +507,7 @@ mod tests {
 
     #[test]
     fn a_row_names_what_this_version_does_not_read() {
-        const BOTH: &str = "format = 1\npackage = \"p\"\n\n[[function]]\nmodule = \"p\"\nname = \"S.of()\"\nflow = [\"arg0 -> return\"]\nwraps = [\"return wraps arg0\"]\n\n[[function]]\nmodule = \"p\"\nname = \"bare\"\n";
+        const BOTH: &str = "format = 1\npackage = \"p\"\n\n[[function]]\nmodule = \"p\"\nname = \"S.of()\"\nflow = [\"arg0 -> return\"]\nwraps = [\"return wraps arg0\"]\n\n[[function]]\nmodule = \"p\"\nname = \"bare\"\n\n[[type]]\nmodule = \"p\"\nname = \"Key\"\nflow = [\"key(this) -> this.result\"]\n";
         let (stubs, problems) = Stubs::none().with(&[("b.toml", BOTH)]);
         assert!(problems.is_empty());
         let mut rows: Vec<_> = stubs.rows().iter().collect();
@@ -518,15 +519,15 @@ mod tests {
         assert_eq!(
             said,
             [
+                // W2 reads both sentences, and a row with no sentence
+                (4, "S.of()".to_owned(), vec![]),
+                (10, "bare".to_owned(), vec![]),
+                // S3 and S4's sentences are still not read
                 (
-                    4,
-                    "S.of()".to_owned(),
-                    vec![
-                        Some("arg0 -> return".to_owned()),
-                        Some("return wraps arg0".to_owned())
-                    ]
+                    14,
+                    "Key".to_owned(),
+                    vec![Some("key(this) -> this.result".to_owned())]
                 ),
-                (10, "bare".to_owned(), vec![None]),
             ]
         );
     }

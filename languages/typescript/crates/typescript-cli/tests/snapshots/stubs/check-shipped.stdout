@@ -1,3 +1,1 @@
 stubs/react.toml (shipped): 2 rows: 0 matched, 2 idle, 0 broken
-stubs/react.toml:5: memo: "arg0 -> return" read; not used by this version
-stubs/react.toml:11: forwardRef: "return wraps arg0" read; not used by this version

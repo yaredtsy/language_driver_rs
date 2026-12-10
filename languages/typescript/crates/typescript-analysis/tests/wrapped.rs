@@ -154,7 +154,7 @@ fn every_def_without_a_former_name_is_led_to_by_the_body_it_is_written_in() {
 }
 
 const LED_TO: usize = 33;
-const IN_A_CLASS_BODY: usize = 2;
+const IN_A_CLASS_BODY: usize = 3;
 
 /// The rows `wrapped-call` and `wrapped-jsx`: the wrapping call's own result is a library-made function, counted once, as before W1, **unless** W2 reaches the
 /// def: a call of `record` is the def (`src/call.ts`, class 2), so it counts 0; `<Fwd />` stays a leaf (`forwardRef` is class 3 and has no row in the fixture),
