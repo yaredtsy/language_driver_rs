@@ -206,7 +206,7 @@ Dropped from the first draft: `wrapped-engine-only` (the first table is engine-o
 
 | # | Do | Proof |
 |---|---|---|
-| 0 | (supervisor) Q-WF5 answered and recorded (D84); this file re-read against `4260788`; the two `[check]`s of §3 and §4 answered here; the rows of §5 in `policy.md` | **done 2026-12-10** except the rows |
+| 0 | (supervisor) Q-WF5 answered and recorded (D84); this file re-read against `4260788`; the two `[check]`s of §3 and §4 answered here; the rows of §5 in `policy.md` | **done 2026-12-10** (rows: `policy.md`, `wrapped-call` … `wrapped-jsx`, and `wrapped-value` in the context table) |
 | 1 | the fixture's stubs in the test helpers; `Sem` owns the stubs (§3c); `Sem::wrapped_named` with its per-holder answer; rule §2 in the resolver | the first-table rows of §5 |
 | 2 | the same in `sem/flow.rs`: `expr_of` and `pass_to` (§3b); `fits` reads the holder's type (§4) | `wrapped-value` |
 | 3 | the proofs 2 to 6 | the dumps; the counters |
