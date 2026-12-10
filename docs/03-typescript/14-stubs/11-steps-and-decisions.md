@@ -17,7 +17,7 @@
 | | **your decisions**: Q-ST2 (the format), Q-WF5 | S0 | | | §3 |
 | **S1** (**done** 2026-12-08, 658 / 0 / 13) | the format, the parser, the shipped files, `--stubs` | Q-ST2 | no | every refusal reported with its line; the suite unchanged | [05](05-s1-the-format-and-the-parser.md) |
 | **S2** (**done** 2026-12-10, 705 / 0 / 13) | a row finds its function; the derived classes; `stubs check`, `stubs missing` | S1, spike 2 | no | spike 2's table as tests; four import spellings, one row | [06](06-s2-finding-the-function.md) |
-| **W2** | a call of a wrapped name reaches its def | S2, W1's tag, Q-WF5 | **yes**, at every precision | the edge dump: only library leaves and holder calls change | [07](07-w2-links-by-name.md) |
+| **W2** (**done** 2026-12-10, `8a10c1c`..`694bc01`) | a call of a wrapped name reaches its def | S2, W1's tag, Q-WF5 | **yes**, at every precision | the edge dump: only library leaves and holder calls change (V-NOC 47 sites, T3 4,151; cost flat) | [07](07-w2-links-by-name.md) |
 | | **tag**, yours | | | | |
 | TC6 | return values (its own plan) | | yes | [`12-context-layer/10`](../12-context-layer/10-tc6-return-values.md) | |
 | **S3** | the value of a library call; `yield*`; `keeps`; `bind` as a row | S2, TC6 steps 1–6, a design round | yes, layer on | the bound-function fixtures unchanged; the per-site measure | [08](08-s3-values-through-a-library.md) |

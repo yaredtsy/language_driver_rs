@@ -16,7 +16,7 @@ stubs
 │     │                                is fixed
 │     ├── S1  the format, the parser ─ rows as data; no engine ─────────────────────────── 05-s1-the-format-and-the-parser.md
 │     ├── S2  finding the function ─── a row → the library's declaration; two commands ─── 06-s2-finding-the-function.md
-│     ├── W2  links by name ────────── `record()` reaches the def `record`: the first ──── 07-w2-links-by-name.md
+│     ├── W2  links by name ────────── `record()` reaches the def `record` (DONE) ──────── 07-w2-links-by-name.md
 │     │                                user of rows
 │     ├── S3  values through a call ── after TC6: `useMemo`, `Effect.gen`, `yield*` ────── 08-s3-values-through-a-library.md
 │     ├── S4  keys ─────────────────── services, React context: this is W3 ─────────────── 09-s4-keys-and-services.md

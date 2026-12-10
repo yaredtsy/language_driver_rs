@@ -224,8 +224,8 @@ Dropped from the first draft: `wrapped-engine-only` (the first table is engine-o
 | 0 | (supervisor) Q-WF5 answered and recorded (D84); this file re-read against `4260788`; the two `[check]`s of §3 and §4 answered here; the rows of §5 in `policy.md` | **done 2026-12-10** (rows: `policy.md`, `wrapped-call` … `wrapped-jsx`, and `wrapped-value` in the context table) |
 | 1 | the fixture's stubs in the test helpers; `Sem` owns the stubs (§3c); `Sem::wrapped_named` with its per-holder answer; rule §2 in the resolver | the first-table rows of §5. **Done**: 1a `8a10c1c`, 1b `68dbf43`, accepted 2026-12-10 (705 passed; only the named flips; mutations a, b, c red) |
 | 2 | `READ_SENTENCES` and `READS_ROW_WITHOUT_SENTENCE` (below); the same rule in `sem/flow.rs`: `expr_of` and `pass_to` (§3b), with the map; `fits` reads the holder's type (§4) | `wrapped-value`'s "on" half |
-| 3 | the proofs 2 to 6 | the dumps; the counters |
-| 4 | (supervisor) `policy.md` as built, `engine/15-stubs.md`, 03 §7 amended, the tag notes | reviewed |
+| 3 | the proofs 2 to 6 | the dumps; the counters. **Done** 2026-12-10 (§8: coder's 2–4, supervisor's V-NOC, T3 and cost) |
+| 4 | (supervisor) `policy.md` as built, `engine/15-stubs.md`, 03 §7 amended, the tag notes | reviewed. **Done** 2026-12-10; tag notes drafted (`handoffs/stubs/tag-notes-typescript-v0.6.0.md`, the supervisor's notes) |
 | | **tag**, the owner's | calls of wrapped names resolve; the default trees changed |
 
 Next: [08 step S3](08-s3-values-through-a-library.md)
