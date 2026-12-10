@@ -9,6 +9,7 @@
      1                 1           0  pkg: hidden                                         (node_modules/pkg/internal/impl.d.ts:1)
      1                 0           1  pkg: open                                           (node_modules/pkg/index.d.ts:6)
      1                 1           0  pkg: register                                       (node_modules/pkg/index.d.ts:3)
+     1                 1           0  pkgc: b2                                            (node_modules/pkgc/dist/chunk.d.ts:2)
      1                 1           0  ren: catch                                          (node_modules/ren/index.d.ts:3)
      1                 1           0  ren: run                                            (node_modules/ren/index.d.ts:2)
      1                 1           0  rns: useThing                                       (node_modules/rns/index.d.ts:5)

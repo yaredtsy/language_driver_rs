@@ -43,7 +43,7 @@ fn each_case_is_listed_or_left_out_as_it_says() {
     let missing = project(stubs()).stubs_missing();
     // F `configure` (two sites), F `Svc.of`, N `register`, C `build`, M `open`; `hidden` is reached through the package's main module; `make`'s result has a member
     // read (M); `Thing.run` is declared in a file no module names. 6c: `rns useThing` (declared `R.useThing` under `export =`), `ren run` and `ren catch` (exported
-    // under another name, one a keyword), `b deep` (declared in `a`, which only `b` can import), `amb on` (an ambient `declare module`). Left out: `written` (a row),
+    // under another name, one a keyword), `b deep` (declared in `a`, which only `b` can import), `amb on` (an ambient `declare module`). 6d: `pkgc b2` (a chunk module `pkgc/dist/chunk` exports it as `l`, the main module as `b2`: the plain name in a later module beats the renamed one in an earlier). Left out: `written` (a row),
     // `ident` (class 1), `datum` (data only).
     assert_eq!(
         summary(&missing),
@@ -65,6 +65,7 @@ fn each_case_is_listed_or_left_out_as_it_says() {
             ("pkg", "hidden", 1, 1, 0, false),
             ("pkg", "open", 1, 0, 1, false),
             ("pkg", "register", 1, 1, 0, false),
+            ("pkgc", "b2", 1, 1, 0, false),
             ("ren", "catch", 1, 1, 0, false),
             ("ren", "run", 1, 1, 0, false),
             ("rns", "useThing", 1, 1, 0, false),

@@ -4,6 +4,7 @@ import { useThing } from "rns";
 import { run, catch as caught } from "ren";
 import { deep } from "b";
 import { on } from "amb";
+import { b2 } from "pkgc";
 
 function named() {}
 
@@ -23,3 +24,4 @@ run(() => {});
 caught(() => {});
 deep(() => {});
 on(() => {});
+b2(() => {});

@@ -424,16 +424,10 @@ impl Sem {
         if let Some(ambient) = checker.try_find_ambient_module_exported(module) {
             return Ok(Module::Ambient(ambient));
         }
-        match self.find_module(module)? {
-            Some(file) => Ok(Module::File(file)),
-            None => Ok(Module::Bundled),
-        }
+        self.find_module(module).map(Module::File)
     }
 
-    pub(super) fn find_module(&self, module: &str) -> Result<Option<P<SourceFile>>, RowState> {
-        if module == BUNDLED {
-            return Ok(None);
-        }
+    pub(super) fn find_module(&self, module: &str) -> Result<P<SourceFile>, RowState> {
         let host = ProgramHost(&**self.program.host());
         let resolver = tsrs_module::new_resolver(ResolverOptions {
             host: &host,
@@ -454,7 +448,7 @@ impl Sem {
         match resolver.resolve_module_name(module, &self.entry, mode, None) {
             Ok((resolved, _)) if resolved.is_resolved() => {
                 let name = resolved.resolved_file_name;
-                self.program.get_source_file(name).map(Some).ok_or_else(|| {
+                self.program.get_source_file(name).ok_or_else(|| {
                     RowState::Idle(format!(
                         "the module \"{module}\" is the file {}, which this program does not hold",
                         relative_to(&self.root, name)
