@@ -76,6 +76,9 @@ pub(crate) const NAMED_NOT_CALLED: &str = "def_named_not_called";
 /// The key of the counter, in `Stats.language`, for a call of a function a library made (`setOpen` from `useState`, D56): drawn as an `External` named after the
 /// call that made it, and counted beside the edge so how it is drawn is decided in one place (`target`).
 pub(crate) const LIBRARY_MADE: &str = "library_made_function";
+/// A call of a name whose wrapped def has a wrapping call that is not the holder's whole value (`.bind(null)` after it, a call of its result): `Stats.language`,
+/// said only when above 0 (`docs/03-typescript/14-stubs/07-w2-links-by-name.md` §2.2). The site keeps the answer it had.
+pub(crate) const WRAPPED_NOT_OUTERMOST: &str = "wrapped_call_not_outermost";
 
 /// Read `f`'s body once: its sites, each with its targets. The solver does the recursion. Says (`engine_kind_unhandled`) how many nodes of a kind the engine's
 /// accessors do not handle were met where one was expected: while reading the body, and while resolving what it calls and hands over.
@@ -167,6 +170,9 @@ fn resolve<'p>(
     }
     for _ in 0..facts.outside_root {
         lang.note_body(OUTSIDE_ROOT);
+    }
+    if facts.wrapped_not_outermost {
+        lang.note_body(WRAPPED_NOT_OUTERMOST);
     }
     // the ceiling of step 2b: a site that reads a variable with more than one source
     if let Some(env) = env

@@ -6,8 +6,8 @@ use super::collect::unwrap_expression;
 use super::hierarchy::{callable_declarations, is_variable_like};
 use super::resolve::is_signature_without_a_body;
 use super::view::{
-    Binary, Binding, Conditional, ElementAccess, NameToken, expression_of, initializer_of,
-    properties_of,
+    Binary, Binding, Conditional, ElementAccess, NameToken, arguments_of, expression_of,
+    initializer_of, properties_of,
 };
 use super::*;
 
@@ -398,6 +398,109 @@ impl Sem {
         self.is_function_with_body(held, style).then_some(held)
     }
 
+    /// The defs a **name** holds when its declarations are the holders of wrapped defs and the row of every wrapping call says the name is the function
+    /// (`docs/03-typescript/14-stubs/07-w2-links-by-name.md` §2). The symbol is found as `functions_named` finds it. Every declaration of the symbol must be
+    /// the holder of a wrapped def (`wrapped_def_of_declaration`), or the answer is empty: an answer is never part guessed. The rule is asked once for each
+    /// holder (`wrapped_rule`).
+    ///
+    /// `not_outermost` is true when a wrapping call is not the whole value of the holder (`.bind(null)` after it, a call of its result): the caller counts the
+    /// site (`wrapped_call_not_outermost`).
+    pub(super) fn wrapped_named<'p>(
+        &'p self,
+        checker: &mut Checker,
+        node: P<Node>,
+        style: MarkerStyle<'_>,
+    ) -> WrappedName<'p> {
+        let none = WrappedName {
+            defs: Vec::new(),
+            not_outermost: false,
+        };
+        let symbol = if node.kind() == Kind::ShorthandPropertyAssignment {
+            checker.get_shorthand_assignment_value_symbol(Some(node))
+        } else {
+            checker.get_symbol_at_location_exported(node)
+        };
+        let Some(mut symbol) = symbol else {
+            return none;
+        };
+        if symbol.flags().intersects(SymbolFlags::Alias) {
+            symbol = checker.get_aliased_symbol(symbol);
+        }
+        let mut defs = Vec::new();
+        for declaration in symbol.declarations().to_vec() {
+            let Some(def) = self.wrapped_def_of_declaration(declaration, style) else {
+                return none;
+            };
+            match self.held_by(checker, declaration, def, style) {
+                Held::Is => {
+                    if !defs.contains(&def) {
+                        defs.push(def);
+                    }
+                }
+                Held::Not => return none,
+                Held::NotOutermost => {
+                    return WrappedName {
+                        not_outermost: true,
+                        ..none
+                    };
+                }
+            }
+        }
+        WrappedName {
+            defs,
+            not_outermost: false,
+        }
+    }
+
+    /// What the rule says of one holder: the answer of `wrapped_rule` when it was asked before, else the walk of `wrapping_calls` and the row of each call.
+    fn held_by(
+        &self,
+        checker: &mut Checker,
+        holder: P<Node>,
+        def: Func<'_>,
+        style: MarkerStyle<'_>,
+    ) -> Held {
+        // 🦀 the `borrow()` guard lives to the end of the statement it is in, and `copied` leaves a plain `Held` (it is `Copy`), so no borrow is held while the
+        // checker is asked below, where `borrow_mut` must be free.
+        if let Some(held) = self.wrapped_rule.borrow().get(&holder).copied() {
+            return held;
+        }
+        let held = self.ask_the_rows(checker, holder, def, style);
+        self.wrapped_rule.borrow_mut().insert(holder, held);
+        held
+    }
+
+    fn ask_the_rows(
+        &self,
+        checker: &mut Checker,
+        holder: P<Node>,
+        def: Func<'_>,
+        style: MarkerStyle<'_>,
+    ) -> Held {
+        let Some(function) = self.node_of(def, style) else {
+            return Held::Not;
+        };
+        let Some(calls) = wrapping_calls(function, holder) else {
+            return Held::NotOutermost;
+        };
+        debug_assert_eq!(
+            Some(calls.len()),
+            self.wrappers_of(def, style),
+            "the calls met on the way up are the def's wrappers"
+        );
+        let all_say_so = calls.into_iter().all(|call| {
+            self.row_at(checker, call)
+                .is_ok_and(|row| self.says_it_is_the_function(row))
+        });
+        if all_say_so { Held::Is } else { Held::Not }
+    }
+
+    /// How many wrappers the outline gave `def`.
+    fn wrappers_of(&self, def: Func<'_>, style: MarkerStyle<'_>) -> Option<usize> {
+        let defs = self.file_defs(def.file, style)?;
+        Some(defs.outline.defs.get(def.outline_index()?)?.wrappers.len())
+    }
+
     /// Whether a member of `ty` is a project function with a body.
     fn holds_defs(&self, checker: &mut Checker, ty: P<Type>, style: MarkerStyle<'_>) -> bool {
         let properties = checker.get_properties_of_type_exported(ty).to_vec();
@@ -668,6 +771,45 @@ impl Sem {
                     | Kind::MethodDeclaration
             ) && node.body().is_some()
         })
+    }
+}
+
+/// What the rule of `07-w2-links-by-name.md` §2 says of one holder declaration.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Held {
+    /// Every wrapping call is the whole value on the way up, and the row of each says the name is the function.
+    Is,
+    /// Some row says otherwise, or has no sentence about it.
+    Not,
+    /// Some wrapping call is not the holder's whole value (§2.2).
+    NotOutermost,
+}
+
+/// What `Sem::wrapped_named` found.
+pub(super) struct WrappedName<'p> {
+    /// The wrapped defs the name holds; empty when the rule does not apply.
+    pub(super) defs: Vec<Func<'p>>,
+    /// A wrapping call is not the outermost one of its holder: the site is counted `wrapped_call_not_outermost`.
+    pub(super) not_outermost: bool,
+}
+
+/// The calls that carry `function` up to `holder` (07 §2.2), innermost first: the function is the first argument of a call; that call is either the first
+/// argument of another (a wrapper inside a wrapper, D88) or the whole initializer of `holder`. `None` when anything else is met: the name then holds
+/// something no wrapper returned (the object of `.bind`, the callee of a further call). One helper for the rule and, in step 2, for `fits`.
+pub(super) fn wrapping_calls(function: P<Node>, holder: P<Node>) -> Option<Vec<P<Node>>> {
+    let mut calls = Vec::new();
+    let mut at = function;
+    loop {
+        let call = at
+            .parent()
+            .filter(|call| call.kind() == Kind::CallExpression)
+            .filter(|call| arguments_of(*call).first() == Some(&at))?;
+        calls.push(call);
+        let up = call.parent()?;
+        if up == holder {
+            return (initializer_of(holder) == Some(call)).then_some(calls);
+        }
+        at = call;
     }
 }
 

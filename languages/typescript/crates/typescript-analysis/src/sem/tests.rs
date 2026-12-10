@@ -879,10 +879,7 @@ fn the_seen_paths_after_a_call_graph_are_the_seen_paths_after_open() {
     let mut inputs = BTreeSet::new();
     let sem = Sem::build(&root, &root.join("src/main.ts"), fs, &mut inputs).unwrap();
     let after_open = seen(&tracker);
-    let project = Project {
-        sem,
-        stubs: crate::Stubs::none(),
-    };
+    let project = Project { sem };
     let entry = Entry::Def {
         qualname: "main",
         occurrence: 0,

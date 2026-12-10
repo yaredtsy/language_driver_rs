@@ -59,6 +59,9 @@ pub(crate) struct SiteFacts {
     pub(crate) outside_root: u64,
     /// Where the function of a `function_typed_value` answer comes from, when the site has one (`FunctionOrigin`).
     pub(crate) function_typed: Option<FunctionOrigin>,
+    /// The callee's name holds a wrapped def, but a wrapping call is not the whole value of its holder (`wrapped_call_not_outermost`, W2 `07` §2.2): the
+    /// site keeps the answer it had.
+    pub(crate) wrapped_not_outermost: bool,
 }
 
 /// Where the function a `function_typed_value` call goes through comes from, told by the **leftmost name** of the callee expression: `onClose` in `onClose()`,
@@ -425,6 +428,25 @@ impl Sem {
             );
         }
         let mut declarations = self.prefer_project_bodies(declarations_of(&mut checker, callee));
+        // W2 (`07-w2-links-by-name.md` §3a): a call of a name that holds a wrapped def reaches the def when the row of every wrapping call says the name is the
+        // function. Asked here, where `declarations_of` found nothing for the holder's initializer (a call, not a function), and before the union symbol and the
+        // signature, which would only reach the generator inside the wrapper. Not a `new` (no row is about a construct), and not an accessor or a decorator.
+        if declarations.is_empty()
+            && call.call.kind() != Kind::NewExpression
+            && call.kind != SiteKind::Decorator
+        {
+            let wrapped = self.wrapped_named(&mut checker, unwrap_expression(callee), style);
+            facts.wrapped_not_outermost = wrapped.not_outermost;
+            if !wrapped.defs.is_empty() {
+                let found = wrapped
+                    .defs
+                    .into_iter()
+                    .filter_map(|def| self.node_of(def, style))
+                    .map(|node| self.classify(&mut checker, node, style))
+                    .collect();
+                return (found, facts);
+            }
+        }
         let mut unresolved_members = false;
         if declarations.is_empty()
             && let Some((members, all_resolved)) =

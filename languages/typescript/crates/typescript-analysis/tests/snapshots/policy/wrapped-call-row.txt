@@ -1,4 +1,7 @@
 == callRow
 callRow
+  c
+    a
 edges:
-callRow | c | external wrapkit cache()
+c | a | call a
+callRow | c | call c

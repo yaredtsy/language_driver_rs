@@ -19,7 +19,7 @@ use super::view::{
     string_literal_text,
 };
 use super::{BUNDLED_LIBS, File, Sem};
-use crate::stubs::{MissingStub, Origin, Row, Source, Stubs, Target, TargetKind};
+use crate::stubs::{MissingStub, Origin, Row, Source, Target, TargetKind};
 
 /// What a candidate module exports, read once for the whole run: for each symbol a name of the module stands for (the export, with aliases followed), the
 /// names it is exported under. A group looks its own symbols up here instead of walking the module's exports.
@@ -41,7 +41,7 @@ struct Group {
 
 impl Sem {
     /// See `Project::stubs_missing`. One pass over the call expressions of every file of the project; the checker is held for the whole pass, as for `stub_report`.
-    pub(crate) fn stubs_missing(&self, stubs: &Stubs) -> Vec<MissingStub> {
+    pub(crate) fn stubs_missing(&self) -> Vec<MissingStub> {
         let Some(mut held) = self.checker() else {
             return Vec::new();
         };
@@ -62,7 +62,7 @@ impl Sem {
                     continue;
                 }
                 // a library function, no written row, class 3: exactly the answer `NotDescribed` of `row_at`
-                if !matches!(self.row_at(checker, stubs, node), Err(NoRow::NotDescribed)) {
+                if !matches!(self.row_at(checker, node), Err(NoRow::NotDescribed)) {
                     continue;
                 }
                 let Ok((declarations, calls)) = self.library_base(checker, node) else {

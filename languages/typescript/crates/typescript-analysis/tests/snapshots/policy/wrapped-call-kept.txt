@@ -1,4 +1,7 @@
 == callKept
 callKept
+  k
+    a
 edges:
-callKept | k | external wrapkit keep()()
+callKept | k | call k
+k | a | call a

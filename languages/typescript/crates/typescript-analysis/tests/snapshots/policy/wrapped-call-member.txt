@@ -1,4 +1,7 @@
 == callMember
 callMember
+  api.load
+    a
 edges:
-callMember | api.load | unresolved function_typed_value
+api.load | a | call a
+callMember | api.load | call api.load

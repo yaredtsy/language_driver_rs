@@ -162,8 +162,6 @@ pub(crate) struct Matched {
     states: Vec<RowState>,
     /// Sorted by (file, line, calls, level, winner).
     clashes: Vec<Clash>,
-    /// The `Stubs` this was built from.
-    digest: [u8; 16],
 }
 
 impl Matched {
@@ -200,38 +198,32 @@ thread_local! {
 }
 
 impl Sem {
-    /// The table of what `stubs` say about this program's libraries, built by the first call and kept for the life of the program. A later call with
-    /// stubs of another digest is a bug of the caller (a `Project` always passes its own): a debug build stops, a release build answers the table it has.
+    /// The table of what this program's stubs (`Sem::stubs`) say about its libraries, built by the first call and kept for the life of the program. The
+    /// stubs are the program's own, given once when it was opened, so there is no other set to be asked about.
     ///
     /// The checker is the caller's (one handle at a time, H1): this never asks for one.
-    pub(crate) fn matched(&self, checker: &mut Checker, stubs: &Stubs) -> &Matched {
+    pub(crate) fn matched(&self, checker: &mut Checker) -> &Matched {
         // 🦀 `OnceCell` is a slot that is empty until the first `get_or_init`, which runs the closure and keeps its answer; every later call returns a
         // reference to that same answer, and the closure is not run again. Setting it needs only `&self`, which is why `Sem` can fill it from a `&self`
         // method, as `bodies` is filled behind a `RefCell`.
-        let matched = self.matched.get_or_init(|| {
+        self.matched.get_or_init(|| {
             #[cfg(test)]
             MATCHES.with(|n| n.set(n.get() + 1));
-            self.match_stubs(checker, stubs)
-        });
-        debug_assert_eq!(
-            matched.digest,
-            stubs.digest(),
-            "a program's table is built from one set of stubs"
-        );
-        matched
+            self.match_stubs(checker, &self.stubs)
+        })
     }
 
     /// What `stubs check` prints: the table of this program (`matched`, built by the first call and kept) read as owned data, with the rows of each file in
     /// line order. The checker is this method's own for the call; nothing but the table's declarations is asked of the engine, and no file text is read
     /// beyond what `place_of_node` read when the table was built.
-    pub(crate) fn stub_report(&self, stubs: &Stubs) -> StubReport {
+    pub(crate) fn stub_report(&self) -> StubReport {
         let Some(mut checker) = self.checker() else {
             return StubReport::default();
         };
-        let matched = self.matched(&mut checker, stubs);
+        let matched = self.matched(&mut checker);
         // the checker is not asked again: let go of the handle before the files of the program are walked
         drop(checker);
-        let rows = stubs.rows();
+        let rows = self.stubs.rows();
         // 🦀 a `BTreeMap` walks its keys in order, so (source, file) puts the shipped files first and the user's by name, and nothing here depends on a hash.
         let mut files: BTreeMap<(Source, &str), StubFile> = BTreeMap::new();
         // the number of files of a package that are in the program: counted at most once for each package, however many rows are idle
@@ -405,7 +397,6 @@ impl Sem {
             by_declaration,
             states,
             clashes,
-            digest: stubs.digest(),
         }
     }
 
@@ -554,13 +545,8 @@ impl Sem {
     /// When no row is written, a **call expression** (never a JSX element, a tagged template or a `new`: their first argument is not the function the
     /// classes speak of) is read for a class from the declared signature of what it resolved to. Class 3 keeps the reason it had; `NoDeclaration` never
     /// gets a class. A written row wins even when it has no sentence (`flow = []` switches the derived row off).
-    pub(crate) fn row_at(
-        &self,
-        checker: &mut Checker,
-        stubs: &Stubs,
-        site: P<Node>,
-    ) -> Result<RowRef, NoRow> {
-        match self.written_row_at(checker, stubs, site) {
+    pub(crate) fn row_at(&self, checker: &mut Checker, site: P<Node>) -> Result<RowRef, NoRow> {
+        match self.written_row_at(checker, site) {
             // 🦀 `why @ (A | B | C)` matches one of the three and also keeps the whole value under the name `why`
             Err(why @ (NoRow::NotDescribed | NoRow::ProjectName | NoRow::NotAName))
                 if site.kind() == Kind::CallExpression =>
@@ -571,15 +557,30 @@ impl Sem {
         }
     }
 
-    fn written_row_at(
-        &self,
-        checker: &mut Checker,
-        stubs: &Stubs,
-        site: P<Node>,
-    ) -> Result<RowRef, NoRow> {
+    /// Whether a row says that the value a call returns **is** the function it was given, or calls it with the arguments it was given (07 §2.3): the derived
+    /// classes 1 and 2, and a written row that has `arg0 -> return` in `flow` or `return wraps arg0` in `wraps`. A written row with neither (`flow = []`
+    /// included) says no, and wins over the class the types would give.
+    pub(super) fn says_it_is_the_function(&self, row: RowRef) -> bool {
+        match row {
+            RowRef::Derived(_) => true,
+            RowRef::Written(index) => {
+                let row = &self.stubs.rows()[index as usize];
+                // 🦀 `Derived::sentence` builds the sentence from the model's types, so the comparison reads no text. `Sentence` is not `Copy`, so the row's
+                // own sentence is cloned into one to be compared.
+                row.flow
+                    .iter()
+                    .any(|flow| Derived::Identity.sentence() == Sentence::Flow(flow.clone()))
+                    || row.wraps.iter().any(|wraps| {
+                        Derived::SameParameters.sentence() == Sentence::Wraps(wraps.clone())
+                    })
+            }
+        }
+    }
+
+    fn written_row_at(&self, checker: &mut Checker, site: P<Node>) -> Result<RowRef, NoRow> {
         let (declarations, calls) = self.library_base(checker, site)?;
-        let matched = self.matched(checker, stubs);
-        let rows = stubs.rows();
+        let matched = self.matched(checker);
+        let rows = self.stubs.rows();
         // the first row of each level by the row's own (file, line): no file text is read here. Overloads share one winner, so the usual case is
         // the same row each time round.
         // 🦀 `Origin` derives `Ord` (source, then file, then line), and within one level the source is the same, so `min_by_key` on it is that order.
@@ -740,8 +741,12 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stubs/match")
     }
 
-    fn open() -> Sem {
-        Sem::open(&fixture(), Path::new("src/main.ts")).unwrap()
+    /// The program of the `match` fixture, with `stubs` as its rows: a program's table is built from one set of stubs, so a test that asks about other rows opens
+    /// a program of its own.
+    fn open_with(stubs: &Stubs) -> Sem {
+        Sem::open(&fixture(), Path::new("src/main.ts"))
+            .unwrap()
+            .with_stubs(stubs.clone())
     }
 
     fn user_rows() -> Stubs {
@@ -754,7 +759,7 @@ mod tests {
     /// The state of the row spelled `module name` (`name` as written, `()` included) of the user's rows.
     fn state_of(sem: &Sem, stubs: &Stubs, module: &str, name: &str) -> RowState {
         let mut checker = sem.checker().unwrap();
-        let matched = sem.matched(&mut checker, stubs);
+        let matched = sem.matched(&mut checker);
         let index = stubs
             .rows()
             .iter()
@@ -776,7 +781,8 @@ mod tests {
 
     #[test]
     fn a_deep_module_and_the_main_file_find_the_same_declaration() {
-        let (sem, stubs) = (open(), user_rows());
+        let stubs = user_rows();
+        let sem = open_with(&stubs);
         let deep = state_of(&sem, &stubs, "lib/Tools", "id");
         let main = state_of(&sem, &stubs, "lib", "Tools.id");
         assert_eq!(
@@ -788,7 +794,8 @@ mod tests {
 
     #[test]
     fn a_module_only_re_exported_is_found_through_the_resolver() {
-        let (sem, stubs) = (open(), user_rows());
+        let stubs = user_rows();
+        let sem = open_with(&stubs);
         let hidden = state_of(&sem, &stubs, "lib/Hidden", "hid");
         assert_eq!(
             places(&hidden),
@@ -798,7 +805,8 @@ mod tests {
 
     #[test]
     fn a_module_on_disk_that_nothing_imports_is_idle() {
-        let (sem, stubs) = (open(), user_rows());
+        let stubs = user_rows();
+        let sem = open_with(&stubs);
         match state_of(&sem, &stubs, "lib/Unused", "x") {
             RowState::Idle(why) => assert!(why.contains("does not hold"), "{why}"),
             other => panic!("{other:?}"),
@@ -807,7 +815,8 @@ mod tests {
 
     #[test]
     fn a_module_that_resolves_to_nothing_is_idle_with_that_reason() {
-        let (sem, stubs) = (open(), user_rows());
+        let stubs = user_rows();
+        let sem = open_with(&stubs);
         assert_eq!(
             state_of(&sem, &stubs, "nowhere/at-all", "f"),
             RowState::Idle("the module \"nowhere/at-all\" resolves to no file".into())
@@ -816,18 +825,19 @@ mod tests {
 
     #[test]
     fn a_missing_name_is_broken_and_says_which() {
-        let (sem, stubs) = (open(), user_rows());
+        let stubs = user_rows();
+        let sem = open_with(&stubs);
         assert_eq!(
             state_of(&sem, &stubs, "lib/Tools", "nope"),
             RowState::Broken("the module \"lib/Tools\" has no export \"nope\"".into())
         );
         // a missing member says the owner and the member (a table is built from one set of stubs, so another program for these)
-        let sem = open();
         let (stubs, problems) = Stubs::none().with(&[(
             "m.toml",
             "format = 1\npackage = \"p\"\n\n[[function]]\nmodule = \"lib\"\nname = \"Svc.nope\"\nflow = [\"arg0 -> return\"]\n",
         )]);
         assert!(problems.is_empty());
+        let sem = open_with(&stubs);
         assert_eq!(
             state_of(&sem, &stubs, "lib", "Svc.nope"),
             RowState::Broken("\"Svc\" has no member \"nope\"".into())
@@ -836,7 +846,8 @@ mod tests {
 
     #[test]
     fn overloads_give_every_declaration() {
-        let (sem, stubs) = (open(), user_rows());
+        let stubs = user_rows();
+        let sem = open_with(&stubs);
         let over = state_of(&sem, &stubs, "lib/Tools", "over");
         let lines: Vec<u32> = places(&over).iter().map(|p| p.1).collect();
         assert_eq!(lines, [6, 7, 8]);
@@ -844,7 +855,8 @@ mod tests {
 
     #[test]
     fn a_member_of_an_interface_and_of_a_class_are_found() {
-        let (sem, stubs) = (open(), user_rows());
+        let stubs = user_rows();
+        let sem = open_with(&stubs);
         assert_eq!(
             places(&state_of(&sem, &stubs, "lib", "Svc.of")),
             [("node_modules/lib/index.d.ts".to_string(), 6)]
@@ -857,7 +869,8 @@ mod tests {
 
     #[test]
     fn export_equals_a_namespace_matches_its_members_and_not_the_namespace_name() {
-        let (sem, stubs) = (open(), user_rows());
+        let stubs = user_rows();
+        let sem = open_with(&stubs);
         assert_eq!(
             places(&state_of(&sem, &stubs, "react", "useCallback")),
             [("node_modules/@types/react/index.d.ts".to_string(), 4)]
@@ -870,14 +883,15 @@ mod tests {
 
     #[test]
     fn a_type_row_is_matched_and_is_not_in_the_map() {
-        let (sem, stubs) = (open(), user_rows());
+        let stubs = user_rows();
+        let sem = open_with(&stubs);
         let key = state_of(&sem, &stubs, "lib", "Key");
         assert_eq!(
             places(&key),
             [("node_modules/lib/index.d.ts".to_string(), 9)]
         );
         let mut checker = sem.checker().unwrap();
-        let matched = sem.matched(&mut checker, &stubs);
+        let matched = sem.matched(&mut checker);
         // every declaration in the map belongs to a function row
         for winner in matched.by_declaration.values() {
             let row = &stubs.rows()[winner.row().unwrap() as usize];
@@ -887,23 +901,25 @@ mod tests {
 
     #[test]
     fn a_count_of_calls_goes_in_the_key_and_not_in_the_match() {
-        let (sem, stubs) = (open(), user_rows());
+        let stubs = user_rows();
+        let sem = open_with(&stubs);
         let keep = state_of(&sem, &stubs, "lib/Tools", "keep()");
         assert_eq!(
             places(&keep),
             [("node_modules/lib/Tools.d.ts".to_string(), 2)]
         );
         let mut checker = sem.checker().unwrap();
-        let matched = sem.matched(&mut checker, &stubs);
+        let matched = sem.matched(&mut checker);
         let calls: Vec<u32> = matched.by_declaration.keys().map(|k| k.1).collect();
         assert!(calls.contains(&1) && calls.contains(&0));
     }
 
     #[test]
     fn two_spellings_of_one_declaration_are_one_clash_and_the_first_line_wins() {
-        let (sem, stubs) = (open(), user_rows());
+        let stubs = user_rows();
+        let sem = open_with(&stubs);
         let mut checker = sem.checker().unwrap();
-        let matched = sem.matched(&mut checker, &stubs);
+        let matched = sem.matched(&mut checker);
         assert_eq!(matched.clashes().len(), 1, "{:?}", matched.clashes());
         let clash = &matched.clashes()[0];
         assert_eq!(
@@ -937,12 +953,12 @@ mod tests {
 
     #[test]
     fn a_user_row_beats_the_shipped_row_on_one_declaration() {
-        let sem = open();
         let text = std::fs::read_to_string(fixture().join("stubs/user-react.toml")).unwrap();
         let (stubs, problems) = Stubs::shipped().with(&[("stubs/user-react.toml", &text)]);
         assert!(problems.is_empty());
+        let sem = open_with(&stubs);
         let mut checker = sem.checker().unwrap();
-        let matched = sem.matched(&mut checker, &stubs);
+        let matched = sem.matched(&mut checker);
         let rows = stubs.rows();
         let winners: Vec<(String, Winner)> = matched
             .by_declaration
@@ -962,10 +978,10 @@ mod tests {
 
     #[test]
     fn the_shipped_rows_do_not_clash_with_each_other() {
-        let sem = open();
         let stubs = Stubs::shipped();
+        let sem = open_with(&stubs);
         let mut checker = sem.checker().unwrap();
-        let matched = sem.matched(&mut checker, &stubs);
+        let matched = sem.matched(&mut checker);
         assert!(matched.clashes().is_empty(), "{:?}", matched.clashes());
         assert!(
             matched
@@ -977,57 +993,50 @@ mod tests {
 
     #[test]
     fn the_table_is_built_once_and_a_second_call_returns_it() {
-        let (sem, stubs) = (open(), user_rows());
+        let stubs = user_rows();
+        let sem = open_with(&stubs);
         let before = MATCHES.with(std::cell::Cell::get);
         let mut checker = sem.checker().unwrap();
-        let first: *const Matched = sem.matched(&mut checker, &stubs);
-        let second: *const Matched = sem.matched(&mut checker, &stubs);
+        let first: *const Matched = sem.matched(&mut checker);
+        let second: *const Matched = sem.matched(&mut checker);
         assert!(std::ptr::eq(first, second));
         assert_eq!(MATCHES.with(std::cell::Cell::get), before + 1);
     }
 
     #[test]
     fn a_clash_says_whether_its_rows_are_shipped() {
-        let sem = open();
         let text = "format = 1\npackage = \"match\"\n\n[[function]]\nmodule = \"lib/Tools\"\nname = \"id\"\nflow = [\"arg0 -> return\"]\n\n[[function]]\nmodule = \"lib\"\nname = \"Tools.id\"\nflow = [\"arg0 -> return\"]\n";
         let shipped = Stubs::none().with_shipped_text(&[("s.toml", text)]);
-        let report = sem.stub_report(&shipped);
+        let report = open_with(&shipped).stub_report();
         assert_eq!(report.clashes.len(), 1);
         assert!(report.clashes[0].shipped);
         let (user, problems) = Stubs::none().with(&[("u.toml", text)]);
         assert!(problems.is_empty());
-        let report = open().stub_report(&user);
+        let report = open_with(&user).stub_report();
         assert_eq!(report.clashes.len(), 1);
         assert!(!report.clashes[0].shipped);
     }
 
     #[test]
     fn the_report_is_built_from_the_table_once_and_twice_is_equal() {
-        let (sem, stubs) = (open(), user_rows());
+        let stubs = user_rows();
+        let sem = open_with(&stubs);
         let before = MATCHES.with(std::cell::Cell::get);
-        let first = sem.stub_report(&stubs);
-        let second = sem.stub_report(&stubs);
+        let first = sem.stub_report();
+        let second = sem.stub_report();
         assert_eq!(first, second);
         assert_eq!(MATCHES.with(std::cell::Cell::get), before + 1);
-    }
-
-    #[cfg(debug_assertions)]
-    #[test]
-    #[should_panic(expected = "built from one set of stubs")]
-    fn stubs_of_another_digest_are_refused_in_a_debug_build() {
-        let (sem, stubs) = (open(), user_rows());
-        let mut checker = sem.checker().unwrap();
-        sem.matched(&mut checker, &stubs);
-        sem.matched(&mut checker, &Stubs::none());
     }
 
     #[test]
     fn a_package_below_the_root_is_found_from_the_program_entry_file() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stubs/match-nested");
-        let sem = Sem::open(&root, Path::new("app/src/main.ts")).unwrap();
         let text = std::fs::read_to_string(root.join("rows.toml")).unwrap();
         let (stubs, problems) = Stubs::none().with(&[("rows.toml", &text)]);
         assert!(problems.is_empty(), "{problems:?}");
+        let sem = Sem::open(&root, Path::new("app/src/main.ts"))
+            .unwrap()
+            .with_stubs(stubs.clone());
         assert_eq!(
             places(&state_of(&sem, &stubs, "lib", "nested")),
             [("app/node_modules/lib/index.d.ts".to_string(), 1)]
@@ -1091,7 +1100,8 @@ mod tests {
 
     #[test]
     fn the_bundled_libraries_match_a_global_and_members_through_the_declared_type() {
-        let (sem, stubs) = (open(), bundled_rows());
+        let stubs = bundled_rows();
+        let sem = open_with(&stubs);
         let name = |s: &str| state_of(&sem, &stubs, "typescript:lib", s);
         // spike 2: the overloads of `stringify`
         assert_eq!(places(&name("JSON.stringify")).len(), 2);
@@ -1108,7 +1118,8 @@ mod tests {
 
     #[test]
     fn a_row_finds_the_declaration_the_call_reaches() {
-        let (sem, stubs) = (open(), bundled_rows());
+        let stubs = bundled_rows();
+        let sem = open_with(&stubs);
         for (module, row, written) in [
             ("typescript:lib", "JSON.stringify", "JSON.stringify"),
             ("typescript:lib", "console.log", "console.log"),
@@ -1127,15 +1138,17 @@ mod tests {
     #[test]
     fn a_row_on_a_re_exported_name_describes_calls_of_the_function() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stubs/missing");
-        let sem = Sem::open(&root, Path::new("src/main.ts")).unwrap();
         let stubs = rows_from(&format!(
             "format = 1\npackage = \"pkg\"\n\n{}",
             function_row("pkg", "hidden")
         ));
+        let sem = Sem::open(&root, Path::new("src/main.ts"))
+            .unwrap()
+            .with_stubs(stubs.clone());
         let call = site_in(&sem, &root.join("src/main.ts"), "hidden(() => {})");
         let mut checker = sem.checker().unwrap();
         assert!(matches!(
-            sem.row_at(&mut checker, &stubs, call),
+            sem.row_at(&mut checker, call),
             Ok(RowRef::Written(_))
         ));
     }
@@ -1178,16 +1191,16 @@ mod tests {
 
     /// `row_at` for the site written `written`, on a program of its own: a program's table is built from one set of stubs.
     fn row_in(stubs: &Stubs, written: &str) -> Result<RowRef, NoRow> {
-        let sem = open();
+        let sem = open_with(stubs);
         let mut checker = sem.checker().unwrap();
-        sem.row_at(&mut checker, stubs, site(&sem, written))
+        sem.row_at(&mut checker, site(&sem, written))
     }
 
     /// The same, without the class: only what a row says (`written_row_at`).
     fn written_in(stubs: &Stubs, written: &str) -> Result<RowRef, NoRow> {
-        let sem = open();
+        let sem = open_with(stubs);
         let mut checker = sem.checker().unwrap();
-        sem.written_row_at(&mut checker, stubs, site(&sem, written))
+        sem.written_row_at(&mut checker, site(&sem, written))
     }
 
     /// A row as its file spells it: `module name`, `()` included.
@@ -1336,10 +1349,12 @@ mod tests {
 
     /// `row_at` on a site of `derived/src/main.tsx`, with the given rows, on a program of its own.
     fn class_with(stubs: &Stubs, written: &str) -> Result<RowRef, NoRow> {
-        let sem = Sem::open(&derived_fixture(), Path::new("src/main.tsx")).unwrap();
+        let sem = Sem::open(&derived_fixture(), Path::new("src/main.tsx"))
+            .unwrap()
+            .with_stubs(stubs.clone());
         let mut checker = sem.checker().unwrap();
         let site = site_in(&sem, &derived_fixture().join("src/main.tsx"), written);
-        sem.row_at(&mut checker, stubs, site)
+        sem.row_at(&mut checker, site)
     }
 
     fn class_of_site(written: &str) -> Result<RowRef, NoRow> {
@@ -1404,7 +1419,7 @@ mod tests {
         let mut checker = sem.checker().unwrap();
         let site = site_in(&sem, &derived_fixture().join("src/main.tsx"), "mine(f)");
         assert_eq!(
-            sem.written_row_at(&mut checker, &Stubs::none(), site),
+            sem.written_row_at(&mut checker, site),
             Err(NoRow::ProjectName)
         );
         assert_eq!(class_of_site("mine(f)"), ONE);

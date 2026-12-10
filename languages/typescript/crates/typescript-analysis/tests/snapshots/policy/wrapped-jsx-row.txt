@@ -1,4 +1,7 @@
 == List
 List
+  Row
+    a
 edges:
-List | Row | external wrapkit memo()
+List | Row | call Row
+Row | a | call a

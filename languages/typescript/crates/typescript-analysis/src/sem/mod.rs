@@ -32,7 +32,7 @@ use tsrs_vfs::{FS, bundled, cachedvfs, osvfs, trackingvfs};
 
 use typescript_syntax::{Def, DefKind, Dialect, MarkerStyle, Outline, Placement, Span};
 
-use crate::OpenError;
+use crate::{OpenError, Stubs};
 
 mod collect;
 #[cfg(test)]
@@ -263,6 +263,12 @@ pub struct Sem {
     flows: flow::Flows,
     /// What the stub rows say about this program's libraries, made by the first caller of `Sem::matched` (`stubs.rs`).
     matched: OnceCell<stubs::Matched>,
+    /// The library behaviour (rows) this program is analysed with: given by `with_stubs` when the project is opened and kept for the program's life.
+    /// `Sem::open` alone has none, which is what every release before stubs did. The resolver asks it (`wrapped_named`), so it is `Sem`'s and not `Project`'s.
+    stubs: Stubs,
+    /// For each holder declaration, what the rule of `07-w2-links-by-name.md` §2 says of it (`handed.rs`, `wrapped_named`): one answer per holder, not per
+    /// site. Read by key only, never iterated (rule 9), as `bodies` is.
+    wrapped_rule: RefCell<HashMap<P<Node>, handed::Held>>,
     // Fields drop in this order, after `Drop::drop` has freed the program: the loaders' regions, then the program's own.
     _loaders: Arc<ProgramRegions>,
     region: Region,
@@ -275,6 +281,18 @@ impl Sem {
     /// with type errors is not an error.
     pub fn open(root: &Path, file: &Path) -> Result<Sem, OpenError> {
         Sem::open_tracked(root, file).0
+    }
+
+    /// This program with `stubs` as its library rows (a program opened by `open` has none). Called once, right after the program is built, before any
+    /// request: the table of matches (`matched`) is built from them by the first caller and kept.
+    pub(crate) fn with_stubs(mut self, stubs: Stubs) -> Sem {
+        self.stubs = stubs;
+        self
+    }
+
+    /// The stubs this program was given.
+    pub(crate) fn stubs(&self) -> &Stubs {
+        &self.stubs
     }
 
     /// `open`, and the paths a later look must stamp to know the program is out of date (`docs/03-typescript/11-step6-text-and-disk.md` §4), sorted, with
@@ -392,6 +410,8 @@ impl Sem {
             bodies: RefCell::new(HashMap::new()),
             flows: flow::Flows::new(),
             matched: OnceCell::new(),
+            stubs: Stubs::none(),
+            wrapped_rule: RefCell::new(HashMap::new()),
             _loaders: loaders,
             region,
         };

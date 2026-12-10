@@ -1,4 +1,7 @@
 == callIdentity
 callIdentity
+  f
+    a
 edges:
-callIdentity | f | unresolved function_typed_value
+callIdentity | f | call f
+f | a | call a

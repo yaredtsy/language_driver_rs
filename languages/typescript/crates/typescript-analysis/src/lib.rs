@@ -83,9 +83,8 @@ fn matches_a_glob(path: &str) -> bool {
 
 /// A loaded TypeScript / JavaScript program. Dropping it frees the program.
 pub struct Project {
+    /// The program, which also holds the library behaviour written as rows (`Sem::stubs`): the resolver asks them.
     sem: sem::Sem,
-    /// The library behaviour written as rows, given when the project was opened and kept for its life.
-    stubs: Stubs,
 }
 
 impl Project {
@@ -104,8 +103,7 @@ impl Project {
     /// to the program and live as long as it does.
     pub fn open_with(root: &Path, file: &Path, stubs: Stubs) -> Result<Project, OpenError> {
         Ok(Project {
-            sem: sem::Sem::open(root, file)?,
-            stubs,
+            sem: sem::Sem::open(root, file)?.with_stubs(stubs),
         })
     }
 
@@ -113,19 +111,19 @@ impl Project {
     /// (its library has no such name), with the rows that name one declaration twice. The table is built by the first call and kept for the life of the
     /// program, so asking again gives an equal report and costs no search. Files are in the order of `stubs check`: shipped first, then the user's by name.
     pub fn stubs_report(&self) -> StubReport {
-        self.sem.stub_report(&self.stubs)
+        self.sem.stub_report()
     }
 
     /// The library functions that have no row (in these stubs) and that the project's calls give a function to, or use the value of: what to write a row
     /// for, most calls first. It reads every file of the project, so it is a command's question and never part of a request.
     pub fn stubs_missing(&self) -> Vec<MissingStub> {
-        self.sem.stubs_missing(&self.stubs)
+        self.sem.stubs_missing()
     }
 
     /// The stubs this program was opened with.
     #[cfg_attr(not(test), expect(dead_code, reason = "read by S3"))]
     pub(crate) fn stubs(&self) -> &Stubs {
-        &self.stubs
+        self.sem.stubs()
     }
 
     /// `open`, and the paths a [`Session`] stamps to know the program is out of date (`Sem::open_tracked`), given when the build fails too.
@@ -135,7 +133,12 @@ impl Project {
         stubs: Stubs,
     ) -> (Result<Project, OpenError>, Vec<String>) {
         let (built, paths) = sem::Sem::open_tracked(root, file);
-        (built.map(|sem| Project { sem, stubs }), paths)
+        (
+            built.map(|sem| Project {
+                sem: sem.with_stubs(stubs),
+            }),
+            paths,
+        )
     }
 
     /// The project's own code, relative to the root with `/`, sorted: source code under the root (D33). Left out: `node_modules`, declaration files

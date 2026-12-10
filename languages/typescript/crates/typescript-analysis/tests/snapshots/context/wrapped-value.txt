@@ -3,17 +3,21 @@
 main
   record [Passed]
     send
+  record
+    send
 edges:
 main | record | pass record
 main | o.record | unresolved function_typed_value
-main | record | external wrapkit fn()()
+main | record | call record
 record | send | call send
 -- on
 main
   record [Passed]
     send
+  record
+    send
 edges:
 main | record | pass record
 main | o.record | unresolved function_typed_value
-main | record | external wrapkit fn()()
+main | record | call record
 record | send | call send

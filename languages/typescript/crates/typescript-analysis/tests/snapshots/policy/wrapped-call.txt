@@ -1,7 +1,10 @@
 == caller
 caller
+  record
+    send
 edges:
-caller | record | external wrapkit fn()()
+caller | record | call record
+record | send | call send
 == record
 record
   send
