@@ -262,3 +262,54 @@ returned nothing, and `(e) => Generator<…>` is assignable to `(e) => void`. Th
 defs directly, without `field_read`, gave the same `Panel.run` tree: no constructor writes `load`, so the field read and the def are one
 answer. The D75 path for a wrapped field is **not guarded by a row**; it is the same code as for any function a field holds (the defs
 take the place of `functions`), which review checks. A row for it would need a constructor that writes the field; not added.
+
+**Step 2** (2a `bbf1032`, 2b `64e06a6`, fixture `694bc01`; accepted 2026-12-10; 705 passed). As §3b and §4 decided: `FileDefs`
+keeps `wrapped_by_name`; `expr_of` and `pass_to` take `wrapped_named(..).defs` in place of `functions`; `carrying_calls` answers the calls
+and the node the walk stopped at, `wrapping_calls` and `Sem::fits` both use it. `READ_SENTENCES` holds the two sentences and
+`READS_ROW_WITHOUT_SENTENCE` is true; the CLI's `stubs check` snapshots lost their 29 "read; not used" lines for them. `Panel.load` counts
+in `IN_A_CLASS_BODY` (2 → 3), not `LED_TO`. Mutation (d) is red since `694bc01`; the cause of the `register` digest was confirmed by undoing
+the `expr_of` change alone (the six bit-off snapshots went back).
+
+**Proof 2, the edge dumps** (layer off, depth 1, `TS_SWEEP_FILE_CODE=1`; before `sweep-w1c`, which has the same edges as the code before
+1a because S1 and S2 change no graph; after, 2b's code; files in `corpus/proof4/`, V-NOC's in `corpus/proof4/w2/`):
+
+| Project | Edge lines | Sites changed | From | To | Lost / gained / other |
+|---|---|---|---|---|---|
+| Effect probe | 37 | 3 | `external effect Effect.fn()()` | def (`onTurn`, `send` ×2) | 0 / 0 / 0 |
+| compiler sample | 56,669 | 71 | `unresolved function_typed_value` | def: 70 calls of 12 `memoizeOne(…)` holders in `nodeFactory.ts`, 1 in `moduleSpecifiers.ts` | 0 / 0 / 0 |
+| V-NOC (supervisor, `f4d6e154`) | 7,266 | 47 | 38 `function_typed_value`, 9 `external react (React.)forwardRef()` | def, 34 defs (mostly `useCallback`, then `useEffectEvent`; `forwardRef` through the shipped `wraps` row) | 0 / 0 / 0 |
+
+`memoizeOne` is the compiler's **own** function (`core.ts`): a wrapper written in the project is read by its derived class too
+(`row_at`'s `ProjectName` case, 06), so W2 links through it as Python links through a decorator that keeps the signature. No `Def` target
+changed anywhere. **Proof 3**: the Effect probe's `start` ▸ `onTurn` (its call of the service stays open: S4), and `make` (in
+`src/store.ts`) ▸ `make.<locals>.record [Passed]` ▸ `send` ▸ `hash`. **Proof 4**, compiler: `function_typed_value`,
+`function_typed_value_from_call_result` and `unresolved` −71 each; `contexts` and `frontier` +71 (the reached defs are walked);
+`wrapped_call_not_outermost` 0; no uncovered counter moved. Effect probe: `library_made_function` 3 → 0, `contexts` 20 → 23. V-NOC's 38
+calls of class-1 holders are fewer than spike A's 95 class-1 **wrappers**; why (holders handed over rather than called by name is the
+likely reading) is **not checked**. Read, not predicted.
+
+**Proof 6, the cost** (supervisor, 2026-12-10, release builds: before `cli-s2d` / `sweep-w1c`, after `cli-w2` / `sweep-w2` built from
+`694bc01`; `/usr/bin/time -l`). The coder's first `cli-w2`/`sweep-w2` were **dev** builds (23.5 MB against 19.2 MB, our crates at
+`opt-level = 1`) and showed +17% to +25% instructions even for opening a project with no request; they were replaced by release builds,
+and every number below is release against release.
+
+| Run | Before | After |
+|---|---|---|
+| V-NOC, cold request `useNodeHandlers` (3 runs) | 2.36–2.84 G instr., 103–106 MB | 2.37–2.41 G, 105–106 MB |
+| V-NOC sweep, layer off (3 runs) | 5.23–5.31 G, 150–154 MB | 5.24–5.28 G, 148–151 MB |
+| V-NOC sweep, layer on (3 runs) | 5.90–5.92 G, 156–160 MB | 5.95–5.96 G, 156–158 MB |
+| T3 server (Effect linked), sweep, layer off (1 run) | 71.9 G, 1,149 MB, 7.1 s | 71.1 G, 1,148 MB, 6.4 s |
+| T3 server, sweep, layer on (1 run) | 116.7 G, 1,433 MB, 10.5 s | 121.8 G, 1,427 MB, 11.6 s |
+
+Flat, except T3 with the layer on: +4% instructions, no more memory, from the defs the layer now reaches. The stub table is not the
+cost: a cold request with `--no-shipped-stubs` costs what one with them does.
+
+**T3's edge dumps** (`corpus/proof4/w2/t3-p{0,1}-{w1c,w2}.edges`). Layer off: 4,151 sites changed, one line for one line, each to a
+`def`: 3,085 `external effect Effect.fn()()`, 835 `Effect.fnUntraced()`, 49 `Effect.fn()`, 179 `function_typed_value`. No site lost or
+gained a line; no `def` target changed (the three `def` lines `diff` shows are its alignment of sorted files: each is on both sides).
+Layer on: the same, and three sites gain lines. Two in `AgentSessionScanner.ts` (`yield* discover(…)`) draw the three
+`Effect.fn` holders `discover…Transcripts` a variable holds, unmarked. **One is marked**: in `provider/CodexProvider.ts`
+`checkCodexProviderStatus`, `yield* probe({…})`, where `probe` is a parameter with a declared function type and the default
+`= probeCodexAppServerProvider` (an `Effect.fn` holder): the layer draws the holder (D72, defaults joined) and the tripwire marks it
+`value_type_mismatch`. TypeScript checks a default against its parameter's type, so if T3 compiles the mark is false; whether tsrs's
+assignability differs from tsc's there, or T3 has a type error, is **not checked** (coder's probe, below).
