@@ -171,6 +171,18 @@ impl Stubs {
         (Stubs::sorted(rows), problems)
     }
 
+    /// Test only: like `with`, but the rows are read as shipped ones, so a test can make two shipped rows (a clash of shipped rows is our bug, and no shipped file has one).
+    #[cfg(test)]
+    pub(crate) fn with_shipped_text(self, files: &[(&str, &str)]) -> Stubs {
+        let mut rows = self.rows;
+        for (origin, text) in files {
+            let (read, problems) = parse::read(origin, text, Source::Shipped);
+            assert!(problems.is_empty(), "{problems:?}");
+            rows.extend(read);
+        }
+        Stubs::sorted(rows)
+    }
+
     /// Says which rows these are, as 16 bytes: it differs when any row, or the file and line it was read from, differs. A session
     /// keeps it in its stamp, so a changed stub is a changed input.
     pub fn digest(&self) -> [u8; 16] {

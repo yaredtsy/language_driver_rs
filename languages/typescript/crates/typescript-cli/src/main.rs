@@ -8,7 +8,7 @@
 //! - `stubs check <dir> <file> [--stubs <dir>]… [--no-shipped-stubs]`: reads the stub files, opens the project that owns `file` with them, and says, per file,
 //!   `N rows: a matched, b idle, c broken`, each problem as `<file>:<line>:<column>: <what>`, and for each row in line order its state (`matched:` with the first
 //!   declaration's `file:line`, `idle:` or `broken:` with why; a user file always, a shipped one only when broken), a line when the row loses a clash, and each
-//!   sentence of the row this version does not read. Exit 1 when there is a problem, a folder or file that cannot be read, a broken row of the user's or a clash;
+//!   sentence of the row this version does not read. Exit 1 when there is a problem, a folder or file that cannot be read, a broken row of the user's or a clash of the user's rows;
 //!   a broken shipped row does not change it. A project that does not open: `<file>: <why>` on stderr, exit 1.
 //! - `calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth N] [--max-contexts N] [--max-nodes N] [--graph | --wire [--merged] [--function-prefix P] [--class-prefix P]] [--timing] [--repeat N] [--precise | --engine-only] [--stubs <dir>]… [--no-shipped-stubs]`:
 //!   the call tree under a def, then the breakdown of the graph (edges by kind, unresolved edges by reason). `--depth` and `--max-contexts` are a
@@ -46,7 +46,7 @@ const USAGE: &str = "usage: typescript-cli outline <file> [--label <label>] [--f
   The context layer is on unless asked otherwise (Precision::Precise, D64). --precise is accepted and changes nothing.
   --stubs adds the rows of every *.toml directly in a folder (name order, folders in the order given) to the shipped ones; --no-shipped-stubs leaves those out.
   stubs check opens the project and says per file how many rows matched, are idle or broken, then each row's state (a user file always, a shipped one when broken), each problem, a clash,
-  and each sentence this version does not read; exit 1 on a problem, an unreadable path, a broken row of the user's, a clash, or a project that does not open.
+  and each sentence this version does not read; exit 1 on a problem, an unreadable path, a broken row of the user's, a clash of the user's rows, or a project that does not open.
   --engine-only asks for the engine's resolver alone (Precision::Default): what every release before the first tag with the layer gave.";
 
 /// Remove `--name value` from `args` and return the value.
@@ -365,7 +365,8 @@ fn check_stubs(dir: &Path, file: &str, dirs: &[String], no_shipped: bool) -> Exi
                     continue;
                 };
                 if losers.iter().any(|(f, l)| f == origin && *l == row.line) {
-                    failed = true;
+                    // a clash of shipped rows is ours to fix, like a broken shipped row: printed, and the exit code stays
+                    failed |= !clash.shipped;
                     println!(
                         "{origin}:{}: {}: clashes with {}:{} on {}:{}; that row is used",
                         row.line,

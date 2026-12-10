@@ -45,7 +45,7 @@ fn an_idle_row_whose_package_has_other_files_in_the_program_says_so() {
     // `index`, `Tools`, `Hidden` and `Shared` are the files of `lib` the program holds; `Unused` is on disk and not loaded
     assert!(
         why.ends_with(
-            "; 4 other files of the package \"lib\" are in this program: a row names the module that declares its function (03 §3.3a)"
+            "; 4 other files of the package \"lib\" are in this program: a row names the module that declares its function"
         ),
         "{why}"
     );
@@ -80,5 +80,21 @@ fn asking_twice_gives_equal_reports_in_the_order_stubs_check_prints() {
     assert_eq!(
         first.clashes[0].rows,
         [("rows.toml".to_owned(), 5), ("rows.toml".to_owned(), 10)]
+    );
+}
+
+/// The declarations of most packages are under `node_modules/@types/<package>/`: they count as the package's files.
+#[test]
+fn files_under_at_types_count_for_the_package_and_one_file_is_singular() {
+    // `react` is only in the program as `@types/react`, one file; its row names a module that resolves to nothing
+    let text = "format = 1\npackage = \"react\"\n\n[[function]]\nmodule = \"react/not-there\"\nname = \"x\"\nflow = [\"arg0 -> return\"]\n";
+    let (stubs, problems) = Stubs::none().with(&[("r.toml", text)]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let report = report(stubs);
+    assert!(
+        only_why(&report).ends_with(
+            "; 1 other file of the package \"react\" is in this program: a row names the module that declares its function"
+        ),
+        "{report:?}"
     );
 }

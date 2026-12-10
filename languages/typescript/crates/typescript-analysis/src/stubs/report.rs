@@ -56,6 +56,8 @@ pub struct StubClash {
     pub declaration: (String, u32),
     /// How many `()` follow the name in the rows.
     pub calls: u32,
+    /// Both rows are shipped ones (ours to fix, not the user's); otherwise both are the user's.
+    pub shipped: bool,
     /// The rows as (file, line): the first is the one used, the others are the ones that lose.
     pub rows: Vec<(String, u32)>,
 }

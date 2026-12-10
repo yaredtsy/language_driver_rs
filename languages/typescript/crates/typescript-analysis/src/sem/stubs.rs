@@ -228,8 +228,13 @@ impl Sem {
                             .entry(package)
                             .or_insert_with(|| self.files_of_package(package));
                         if count > 0 {
+                            let (many, verb) = if count == 1 {
+                                ("file", "is")
+                            } else {
+                                ("files", "are")
+                            };
                             why.push_str(&format!(
-                                "; {count} other files of the package \"{package}\" are in this program: a row names the module that declares its function (03 §3.3a)"
+                                "; {count} other {many} of the package \"{package}\" {verb} in this program: a row names the module that declares its function"
                             ));
                         }
                     }
@@ -265,6 +270,7 @@ impl Sem {
             .map(|clash| StubClash {
                 declaration: clash.declaration.clone(),
                 calls: clash.calls,
+                shipped: clash.shipped,
                 rows: std::iter::once(clash.winner)
                     .chain(clash.losers.iter().copied())
                     .map(at)
@@ -274,12 +280,23 @@ impl Sem {
         StubReport { files, clashes }
     }
 
-    /// How many files of the program are under a `node_modules/<package>/` folder: names only, no text.
+    /// How many files of the program are under a `node_modules/<package>/` folder, or under `node_modules/@types/<package>/` (`@types/scope__name` for
+    /// `@scope/name`), where most packages' declarations are: names only, no text.
     fn files_of_package(&self, package: &str) -> u32 {
-        let folder = format!("/node_modules/{package}/");
+        let own = format!("/node_modules/{package}/");
+        let types = format!(
+            "/node_modules/@types/{}/",
+            package.strip_prefix('@').map_or_else(
+                || package.to_owned(),
+                |scoped| scoped.replacen('/', "__", 1)
+            )
+        );
         let count = self
             .files()
-            .filter(|file| file.node.file_name().contains(&folder))
+            .filter(|file| {
+                let name = file.node.file_name();
+                name.contains(&own) || name.contains(&types)
+            })
             .count();
         u32::try_from(count).unwrap_or(u32::MAX)
     }
@@ -907,6 +924,21 @@ mod tests {
         let second: *const Matched = sem.matched(&mut checker, &stubs);
         assert!(std::ptr::eq(first, second));
         assert_eq!(MATCHES.with(std::cell::Cell::get), before + 1);
+    }
+
+    #[test]
+    fn a_clash_says_whether_its_rows_are_shipped() {
+        let sem = open();
+        let text = "format = 1\npackage = \"match\"\n\n[[function]]\nmodule = \"lib/Tools\"\nname = \"id\"\nflow = [\"arg0 -> return\"]\n\n[[function]]\nmodule = \"lib\"\nname = \"Tools.id\"\nflow = [\"arg0 -> return\"]\n";
+        let shipped = Stubs::none().with_shipped_text(&[("s.toml", text)]);
+        let report = sem.stub_report(&shipped);
+        assert_eq!(report.clashes.len(), 1);
+        assert!(report.clashes[0].shipped);
+        let (user, problems) = Stubs::none().with(&[("u.toml", text)]);
+        assert!(problems.is_empty());
+        let report = open().stub_report(&user);
+        assert_eq!(report.clashes.len(), 1);
+        assert!(!report.clashes[0].shipped);
     }
 
     #[test]
