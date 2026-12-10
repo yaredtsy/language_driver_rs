@@ -10,6 +10,10 @@
 //!   declaration's `file:line`, `idle:` or `broken:` with why; a user file always, a shipped one only when broken), a line when the row loses a clash, and each
 //!   sentence of the row this version does not read. Exit 1 when there is a problem, a folder or file that cannot be read, a broken row of the user's or a clash of the user's rows;
 //!   a broken shipped row does not change it. A project that does not open: `<file>: <why>` on stderr, exit 1.
+//! - `stubs missing <dir> <file> [--stubs <dir>]… [--no-shipped-stubs]`: opens the project and lists, most calls first, the library functions its files call that no row
+//!   (shipped, or from `--stubs`) describes and whose calls are given a function or have their value used: calls, how many were given a function, how many had the value
+//!   used, and `<module>: <name>` as a row would write it with the declaration's `file:line`. A module no name reaches is the declaring file's path and `(through a re-export)`.
+//!   Exit 0: it reports, nothing is wrong. A project that does not open: `<file>: <why>` on stderr, exit 1.
 //! - `calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth N] [--max-contexts N] [--max-nodes N] [--graph | --wire [--merged] [--function-prefix P] [--class-prefix P]] [--timing] [--repeat N] [--precise | --engine-only] [--stubs <dir>]… [--no-shipped-stubs]`:
 //!   the call tree under a def, then the breakdown of the graph (edges by kind, unresolved edges by reason). `--depth` and `--max-contexts` are a
 //!   [`Budget`] (whole numbers, 0 and up): a def past it is listed and not walked, drawn `[Cut]`, and counted in the `cuts in the graph` line of the breakdown; `--depth 0` is the
@@ -39,6 +43,7 @@ const USAGE: &str = "usage: typescript-cli outline <file> [--label <label>] [--f
        typescript-cli files <dir> <file>
        typescript-cli calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth <n>] [--max-contexts <n>] [--max-nodes <n>] [--graph | --wire [--merged] [--function-prefix <p>] [--class-prefix <p>]] [--timing] [--repeat <n>] [--precise | --engine-only] [--stubs <dir>]… [--no-shipped-stubs] [--label <label>]
        typescript-cli stubs check <dir> <file> [--stubs <dir>]… [--no-shipped-stubs]
+       typescript-cli stubs missing <dir> <file> [--stubs <dir>]… [--no-shipped-stubs]
   --former prints the outline the naming rule before typescript-v0.5.0 gave; --renames prints `former -> new` for each def that rule named otherwise.
   --depth and --max-contexts are the solver's budget: a def past it is listed and not walked, drawn [Cut] and counted in the breakdown's `cuts in the graph` line.
   --max-nodes is the renderer's limit on the tree or the wire (default 100000): the graph is complete, and a line says when the drawing was cut.
@@ -47,6 +52,7 @@ const USAGE: &str = "usage: typescript-cli outline <file> [--label <label>] [--f
   --stubs adds the rows of every *.toml directly in a folder (name order, folders in the order given) to the shipped ones; --no-shipped-stubs leaves those out.
   stubs check opens the project and says per file how many rows matched, are idle or broken, then each row's state (a user file always, a shipped one when broken), each problem, a clash,
   and each sentence this version does not read; exit 1 on a problem, an unreadable path, a broken row of the user's, a clash of the user's rows, or a project that does not open.
+  stubs missing lists the library functions the project calls that no row describes and whose calls are given a function or have their value used, most calls first; exit 0.
   --engine-only asks for the engine's resolver alone (Precision::Default): what every release before the first tag with the layer gave.";
 
 /// Remove `--name value` from `args` and return the value.
@@ -126,14 +132,15 @@ fn main() -> ExitCode {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        // the one place that says which commands take the stub flags: `calls` and `stubs check`; any other command refuses them
+        // the one place that says which commands take the stub flags: `calls`, `stubs check` and `stubs missing`; any other command refuses them
         [command, ..]
             if (no_shipped_stubs || !stub_dirs.is_empty())
                 && !(*command == "calls"
-                    || (*command == "stubs" && args.get(1).is_some_and(|a| a == "check"))) =>
+                    || (*command == "stubs"
+                        && args.get(1).is_some_and(|a| a == "check" || a == "missing"))) =>
         {
             eprintln!(
-                "--stubs and --no-shipped-stubs belong to `calls` and `stubs check`\n{USAGE}"
+                "--stubs and --no-shipped-stubs belong to `calls`, `stubs check` and `stubs missing`\n{USAGE}"
             );
             ExitCode::from(2)
         }
@@ -152,6 +159,9 @@ fn main() -> ExitCode {
         _ if former || renames => {
             eprintln!("--former and --renames belong to `outline`\n{USAGE}");
             ExitCode::from(2)
+        }
+        ["stubs", "missing", dir, file] => {
+            missing_stubs(Path::new(dir), file, &stub_dirs, no_shipped_stubs)
         }
         ["stubs", "check", dir, file] => {
             check_stubs(Path::new(dir), file, &stub_dirs, no_shipped_stubs)
@@ -397,6 +407,47 @@ fn check_stubs(dir: &Path, file: &str, dirs: &[String], no_shipped: bool) -> Exi
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// `stubs missing`: the library functions the project calls with no row and class 3, that are given a function or have their value used (S2 step 6). Exit 0.
+fn missing_stubs(dir: &Path, file: &str, dirs: &[String], no_shipped: bool) -> ExitCode {
+    let loaded = load_stubs(dirs, no_shipped);
+    for message in &loaded.unreadable {
+        eprintln!("{message}");
+    }
+    for problem in &loaded.problems {
+        eprintln!("{}", problem_line(problem));
+    }
+    let project = match Project::open_with(dir, Path::new(file), loaded.stubs) {
+        Ok(project) => project,
+        Err(e) => {
+            eprintln!("{file}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let missing = project.stubs_missing();
+    if missing.is_empty() {
+        println!("no library function is missing a row");
+        return ExitCode::SUCCESS;
+    }
+    let spelled: Vec<String> = missing
+        .iter()
+        .map(|m| format!("{}: {}", m.module, m.name))
+        .collect();
+    let width = spelled.iter().map(String::len).max().unwrap_or(0);
+    println!(" sites  given a function  value used  library function");
+    for (m, spelled) in missing.iter().zip(&spelled) {
+        let place = if m.through_reexport {
+            "(through a re-export)".to_owned()
+        } else {
+            format!("({}:{})", m.declaration.0, m.declaration.1)
+        };
+        println!(
+            "{:>6}  {:>16}  {:>10}  {spelled:<width$}  {place}",
+            m.sites, m.given_function, m.value_used
+        );
+    }
+    ExitCode::SUCCESS
 }
 
 /// What `calls` was asked.

@@ -61,3 +61,25 @@ pub struct StubClash {
     /// The rows as (file, line): the first is the one used, the others are the ones that lose.
     pub rows: Vec<(String, u32)>,
 }
+
+/// A library function that has no row and that the project's calls give a function to, or use the value of: a row someone could write. See
+/// `Project::stubs_missing`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MissingStub {
+    /// The module a row names (`zustand`, `@tanstack/react-query`; `typescript:lib` for a bundled declaration), or, when `through_reexport`, the path of the file
+    /// that declares it.
+    pub module: String,
+    /// The row's name: the export path from the module, then one `()` for each call written after it (`create`, `Svc.of`, `create()`).
+    pub name: String,
+    /// The declaration the calls reach: file (relative to the root, or as the engine spells it) and 1-based line.
+    pub declaration: (String, u32),
+    /// The calls of it in the project's files.
+    pub sites: u32,
+    /// Calls with a function or class written in place as an argument, or the name of one of the project's.
+    pub given_function: u32,
+    /// Calls whose result is itself called, or has a member read.
+    pub value_used: u32,
+    /// No module of the program reaches the declaration by a name a row can write: `module` is a path, and a row cannot name it.
+    pub through_reexport: bool,
+}

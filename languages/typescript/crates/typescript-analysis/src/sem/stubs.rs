@@ -389,7 +389,7 @@ impl Sem {
 
     /// The source file `module` names, as an import written in the program's entry file would resolve it (the program's own options): idle, saying why, when
     /// it names no file or a file this program did not load (nothing is loaded to find it).
-    fn find_module(&self, module: &str) -> Result<Option<P<SourceFile>>, RowState> {
+    pub(super) fn find_module(&self, module: &str) -> Result<Option<P<SourceFile>>, RowState> {
         if module == BUNDLED {
             return Ok(None);
         }
@@ -428,7 +428,7 @@ impl Sem {
 
     /// Every declaration the row's name finds in `file` (`None`: among the globals of the bundled libraries): the first part as an export of the module
     /// or as a global, each further part as a member of what was found.
-    fn declarations_of(
+    pub(super) fn declarations_of(
         &self,
         checker: &mut Checker,
         file: Option<P<SourceFile>>,
@@ -496,6 +496,8 @@ impl Sem {
         let mut seen = HashSet::new();
         let mut declarations = Vec::new();
         for symbol in current {
+            // a name the module only re-exports (`export { f } from "./impl"`) is an alias: the declarations are the ones it stands for
+            let symbol = resolve_alias(checker, symbol);
             let symbol = checker.get_merged_symbol_exported(symbol);
             for &declaration in symbol.declarations() {
                 if seen.insert(declaration) {
@@ -541,6 +543,32 @@ impl Sem {
         stubs: &Stubs,
         site: P<Node>,
     ) -> Result<RowRef, NoRow> {
+        let (declarations, calls) = self.library_base(checker, site)?;
+        let matched = self.matched(checker, stubs);
+        let rows = stubs.rows();
+        // the first row of each level by the row's own (file, line): no file text is read here. Overloads share one winner, so the usual case is
+        // the same row each time round.
+        // 🦀 `Origin` derives `Ord` (source, then file, then line), and within one level the source is the same, so `min_by_key` on it is that order.
+        let first = |level: fn(Winner) -> Option<u32>| {
+            declarations
+                .iter()
+                .filter_map(|&declaration| matched.winner(declaration, calls).and_then(level))
+                .min_by_key(|&row| &rows[row as usize].origin)
+        };
+        first(|winner| winner.user)
+            .or_else(|| first(|winner| winner.shipped))
+            .map(RowRef::Written)
+            .ok_or(NoRow::NotDescribed)
+    }
+
+    /// What a site calls, before any row is looked up: the declarations of the base of the call (all in libraries) and the number of `()` written after
+    /// its name. The reasons it can have none are `NoRow`'s: not a site, a `new`, not a name, no declaration, or a declaration in project code. `row_at` and
+    /// `stubs missing` both start here, so the two agree on what a library call is.
+    pub(super) fn library_base(
+        &self,
+        checker: &mut Checker,
+        site: P<Node>,
+    ) -> Result<(Vec<P<Node>>, u32), NoRow> {
         let (location, calls) = base_of(site)?;
         let symbol = symbol_of_callee(checker, location).ok_or(NoRow::NotAName)?;
         let symbol = checker.get_merged_symbol_exported(symbol);
@@ -560,25 +588,11 @@ impl Sem {
         if in_project {
             return Err(NoRow::ProjectName);
         }
-        let matched = self.matched(checker, stubs);
-        let rows = stubs.rows();
-        // the first row of each level by the row's own (file, line): no file text is read here. Overloads share one winner, so the usual case is
-        // the same row each time round.
-        // 🦀 `Origin` derives `Ord` (source, then file, then line), and within one level the source is the same, so `min_by_key` on it is that order.
-        let first = |level: fn(Winner) -> Option<u32>| {
-            declarations
-                .iter()
-                .filter_map(|&declaration| matched.winner(declaration, calls).and_then(level))
-                .min_by_key(|&row| &rows[row as usize].origin)
-        };
-        first(|winner| winner.user)
-            .or_else(|| first(|winner| winner.shipped))
-            .map(RowRef::Written)
-            .ok_or(NoRow::NotDescribed)
+        Ok((declarations.to_vec(), calls))
     }
 
     /// A declaration's file (relative to the root, or as the engine spells it) and its 1-based line.
-    fn place_of_node(&self, declaration: P<Node>) -> (String, u32) {
+    pub(super) fn place_of_node(&self, declaration: P<Node>) -> (String, u32) {
         let Some(file) = ast::get_source_file_of_node(declaration) else {
             return ("?".into(), 0);
         };
@@ -599,7 +613,7 @@ impl Sem {
 /// The class of a call that no row describes (spike A's rule, `engine/14-wrapped.md`), read from the signature the call resolved to: that signature is
 /// instantiated by the call's types, but its `declaration()` is the declaration's node, and the declaration's own signature still names its type parameters.
 /// `None` is class 3: no declaration, no parameter, or anything that is neither of the two.
-fn derived_class(checker: &mut Checker, call: P<Node>) -> Option<Derived> {
+pub(super) fn derived_class(checker: &mut Checker, call: P<Node>) -> Option<Derived> {
     let declaration = checker
         .get_resolved_signature_exported(call)
         .declaration()?;

@@ -42,6 +42,7 @@ mod field;
 mod flow;
 mod handed;
 mod hierarchy;
+mod missing;
 mod project;
 /// What a site calls, and what a def is (TS4 step 3). The resolver is a port of `tsrs_ls`'s `resolve_call_hierarchy_declaration` (`callhierarchy.rs`, a
 /// private module there, so it cannot be called: S-TS3 in `ENGINE.md`), which is what "follow the engine" (D7) means for a call: from the callee

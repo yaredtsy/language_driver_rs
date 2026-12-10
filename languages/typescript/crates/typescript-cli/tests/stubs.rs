@@ -135,7 +135,8 @@ fn every_other_command_refuses_the_stub_flags() {
         let out = run(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(
-            text(&out.stderr).contains("belong to `calls` and `stubs check`") || args[1] == "other"
+            text(&out.stderr).contains("belong to `calls`, `stubs check` and `stubs missing`")
+                || args[1] == "other"
         );
     }
 }
@@ -169,4 +170,23 @@ fn a_project_that_does_not_open_is_an_error() {
     assert_eq!(text(&out.stdout), "");
     assert_eq!(text(&out.stderr), "nowhere.ts: no such file\n");
     assert_eq!(out.status.code(), Some(1));
+}
+
+/// `stubs missing` on the analysis crate's `missing` fixture, with its user row (`written`, so it is not listed) and without the shipped rows. Exit 0.
+#[test]
+fn missing_lists_what_no_row_describes() {
+    let missing = "../typescript-analysis/tests/fixtures/stubs/missing";
+    let stubs = format!("{missing}/stubs");
+    let out = run(&[
+        "stubs",
+        "missing",
+        missing,
+        "src/main.ts",
+        "--stubs",
+        &stubs,
+        "--no-shipped-stubs",
+    ]);
+    assert_eq!(text(&out.stdout), snapshot("missing.stdout"));
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(0));
 }

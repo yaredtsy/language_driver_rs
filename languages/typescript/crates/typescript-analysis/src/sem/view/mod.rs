@@ -405,6 +405,20 @@ pub(super) fn parameters_of(node: P<Node>) -> &'static [P<Node>] {
     FunctionLike::cast(node).map_or(&[], FunctionLike::parameters)
 }
 
+/// The text of the string literal that names the module of an import or export declaration (`import … from "zustand"`); `None` for any other node, and for an
+/// `export { a }` with no `from`.
+pub(super) fn module_specifier_text(node: P<Node>) -> Option<&'static str> {
+    if !matches!(
+        node.kind(),
+        Kind::ImportDeclaration | Kind::ExportDeclaration
+    ) {
+        return None;
+    }
+    node.module_specifier()
+        .filter(|specifier| ast::is_string_literal_like(*specifier))
+        .map(|specifier| specifier.text())
+}
+
 /// `node.tag_name()` of a JSX element.
 pub(super) fn tag_name_of(node: P<Node>) -> Option<P<Node>> {
     JsxTag::expect(node).map(JsxTag::tag_name)

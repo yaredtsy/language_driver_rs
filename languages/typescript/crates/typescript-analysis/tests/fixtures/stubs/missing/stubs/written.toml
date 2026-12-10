@@ -1,0 +1,8 @@
+format = 1
+package = "pkg"
+
+# `written` has a row, so `stubs missing` does not list it
+[[function]]
+module = "pkg"
+name = "written"
+flow = ["arg0 -> return"]

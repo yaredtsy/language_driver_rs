@@ -6,6 +6,8 @@ mod place;
 mod report;
 mod shipped;
 
-pub(crate) use model::{Base, Flow, Place, Plain, Row, Sentence, Source, TargetKind, Wraps};
+pub(crate) use model::{
+    Base, Flow, Origin, Place, Plain, Row, Sentence, Source, Target, TargetKind, Wraps,
+};
 pub use model::{StubProblem, StubProblemKind, Stubs};
-pub use report::{StubClash, StubFile, StubReport, StubRow, StubState};
+pub use report::{MissingStub, StubClash, StubFile, StubReport, StubRow, StubState};

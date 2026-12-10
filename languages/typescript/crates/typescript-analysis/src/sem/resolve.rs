@@ -707,22 +707,7 @@ impl Sem {
         if !self.is_project_code(file) {
             // not in `node_modules` and not a bundled library: a `.d.ts` of the repo's, or a file outside the root, named by where it is
             let package = self.package_of(file).unwrap_or_else(|| self.place_of(file));
-            // an arrow held by a property of an object literal is named by the property
-            let named = if is_property_function_value(declaration) {
-                declaration.parent()
-            } else {
-                Some(declaration)
-            };
-            // the name as written, spelled by the one rule the outline uses (`typescript_syntax::spell_name`): `[Symbol.iterator]` for a computed name
-            let own = named
-                .and_then(|node| node.name())
-                .and_then(|name| spelled(source_file.text(), name))
-                .or_else(|| {
-                    symbol_of_declaration(checker, declaration)
-                        .map(|symbol| checker.symbol_to_string_exported(symbol))
-                })
-                .unwrap_or_default();
-            let name = qualified_name(declaration, own);
+            let name = declared_name(checker, declaration);
             return Resolved::External {
                 package,
                 name,
@@ -1154,6 +1139,29 @@ pub(super) fn is_signature_without_a_body(declaration: P<Node>) -> bool {
         Kind::MethodDeclaration => ast::has_abstract_modifier(declaration),
         _ => false,
     }
+}
+
+/// The name a library declaration has in a row: the name as written, spelled by the one rule the outline uses (`typescript_syntax::spell_name`: `[Symbol.iterator]`
+/// for a computed name), qualified by the classes, interfaces and namespaces around it (`Svc.of`). An arrow held by a property of an object literal is named by the
+/// property. `External` edges and `stubs missing` both name a declaration this way.
+pub(super) fn declared_name(checker: &mut Checker, declaration: P<Node>) -> String {
+    let Some(source_file) = ast::get_source_file_of_node(declaration) else {
+        return String::new();
+    };
+    let named = if is_property_function_value(declaration) {
+        declaration.parent()
+    } else {
+        Some(declaration)
+    };
+    let own = named
+        .and_then(|node| node.name())
+        .and_then(|name| spelled(source_file.text(), name))
+        .or_else(|| {
+            symbol_of_declaration(checker, declaration)
+                .map(|symbol| checker.symbol_to_string_exported(symbol))
+        })
+        .unwrap_or_default();
+    qualified_name(declaration, own)
 }
 
 /// The name of an external as the outline would qualify it: the names of the classes, interfaces and namespaces around the declaration, then its own

@@ -32,7 +32,8 @@ pub use calls::{Breakdown, Options, Precision, breakdown, call_graph};
 pub use key::CONTEXT_ID_VERSION;
 pub use session::{Refreshed, Session};
 pub use stubs::{
-    StubClash, StubFile, StubProblem, StubProblemKind, StubReport, StubRow, StubState, Stubs,
+    MissingStub, StubClash, StubFile, StubProblem, StubProblemKind, StubReport, StubRow, StubState,
+    Stubs,
 };
 pub use typescript_syntax::{DefKind, MarkerStyle, Placement, Span};
 
@@ -113,6 +114,12 @@ impl Project {
     /// program, so asking again gives an equal report and costs no search. Files are in the order of `stubs check`: shipped first, then the user's by name.
     pub fn stubs_report(&self) -> StubReport {
         self.sem.stub_report(&self.stubs)
+    }
+
+    /// The library functions that have no row (in these stubs) and that the project's calls give a function to, or use the value of: what to write a row
+    /// for, most calls first. It reads every file of the project, so it is a command's question and never part of a request.
+    pub fn stubs_missing(&self) -> Vec<MissingStub> {
+        self.sem.stubs_missing(&self.stubs)
     }
 
     /// The stubs this program was opened with.

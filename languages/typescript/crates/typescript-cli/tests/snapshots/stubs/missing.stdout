@@ -1,0 +1,9 @@
+ sites  given a function  value used  library function
+     2                 2           0  pkg: configure                                      (node_modules/pkg/index.d.ts:2)
+     1                 1           0  node_modules/other/internal/secret.d.ts: Thing.run  (through a re-export)
+     1                 0           1  other: make                                         (node_modules/other/index.d.ts:2)
+     1                 1           0  pkg: Svc.of                                         (node_modules/pkg/index.d.ts:10)
+     1                 0           1  pkg: build                                          (node_modules/pkg/index.d.ts:4)
+     1                 1           0  pkg: hidden                                         (node_modules/pkg/internal/impl.d.ts:1)
+     1                 0           1  pkg: open                                           (node_modules/pkg/index.d.ts:6)
+     1                 1           0  pkg: register                                       (node_modules/pkg/index.d.ts:3)
