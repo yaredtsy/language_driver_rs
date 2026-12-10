@@ -299,6 +299,49 @@ module exports: the path); absent `written` (row), `ident` (class 1), `datum` (d
 
 **6b (from the review):** the mark becomes `(no module a row can name)` and the field `no_module` (point 5); a `row_at` test of a row
 on a re-exported function.
+Accepted `dd9233f` (705 / 0 / 13).
+
+**Run on two projects (step 7, supervisor, 2026-12-10, release binary of `dd9233f`).**
+
+| | V-NOC frontend (`src/main.tsx`) | T3 Code server (`src/bin.ts`, Effect linked) |
+|---|---|---|
+| `stubs check`, no rows (`--no-shipped-stubs`) | 0.21 s, 109 MB | 0.40 s, 454 MB |
+| `stubs check`, the shipped rows | 0.07 s, 111 MB (react: 2 matched) | 0.19 s, 458 MB (react: 2 idle) |
+| `stubs missing` | 0.37 s, 145 MB: 98 lines, 13 with no module | 9.9 s, 1.40 GB: 1,023 lines (145,521 sites), 438 with no module (9,402 sites) |
+
+Matching costs nothing measurable: with the shipped rows it is under the run-to-run noise of opening the project (the first run of
+each pair was the cold one). `stubs missing` is the checker resolving every call of the project: 9.9 s on T3 is a command's cost,
+never a request's (§6).
+
+**What the lines with no module are** (read line by line on V-NOC, counted by folder on T3):
+
+| Cause | Examples | Count |
+|---|---|---|
+| the name is the declaration's, not the export's: an `export =` namespace | V-NOC `React.useState`, `React.useEffect` (row: `react` · `useState`) | V-NOC 6 |
+| the same: a renamed export | V-NOC `globalExpect` (exported as `expect`); T3 `_await`, `catch_` (Effect's `await`, `catch`) | T3 ~21 (`effect`) |
+| declared in one package, re-exported by another the project imports | V-NOC `QueryClient.setQueryData` (query-core, imported as `@tanstack/react-query`), `beforeEach` (`@vitest/runner` via `vitest`) | V-NOC 5 |
+| a workspace package of the monorepo (files outside `node_modules`, so no package) | T3 `packages/provider-core`, `packages/shared`, … | T3 ~280 |
+| `declare module "fs"` in `@types/node` | T3 `readFileSync` | part of T3's 137 `@types/node` |
+| a global a package declares (no row can name it: rows find globals only in `typescript:lib`) | T3 `process.cwd`, `Buffer.from` | the rest of `@types/node` |
+| a member of a type no module exports | V-NOC `handleSubmit` (a property of `useForm()`'s result), immer's `setState` | V-NOC 2 |
+
+The first four are fixed in 6c (below); the last two are right. One more line is right but not pleasant: V-NOC
+`@hookform/resolvers/zod/dist/zod.js: zodResolver` is what `get_module_specifiers` answered for the declaring file; a row naming it
+matches (the agreement rule), and it follows 03 §3.3a (the declaring module), so it stays.
+
+**Noted, not changed:** "value used" counts a member read of any result, so `String.trim` (V-NOC 63 sites, 8 used) is listed though
+no row about it changes a graph. Whether to count C and M only for a result that holds a function is a question for S3's `--used`,
+where the counts are read.
+
+**6c (decided 2026-12-10).** One rule for the printed (module, name), tried in order, the first pair that `declarations_of` matches to
+the declaration wins (the agreement rule stays the test):
+1. modules: `get_module_specifiers` (non-relative); then, for a declaration inside `declare module "x"`, `x`; then the project's bare
+   imports of the same package; then **every other bare import of the project**, sorted (a package that re-exports another's
+   function, a workspace package);
+2. names, for each module: the declared name; then that name with its leading parts dropped one at a time (`React.useState` →
+   `useState`); then each export of the module whose aliased symbol is the declaration's outermost symbol, spelled by the export's
+   name and the rest (`_await` → `await`).
+`declared_name` itself (the `External` edge's name) does not change.
 
 ## 7. Fixtures and tests
 
@@ -335,7 +378,7 @@ only as far as a test needs it.
 | 3 | `row_at`: the base of the call (the split of `external_declarations`), the lookup by name, the precedence | the import spellings; user over shipped **Accepted `b906310`** (+ `0ef74a2`, debug profile): `symbol_of_callee(checker, callee) -> Option<P<Symbol>>` in `sem/resolve.rs`, shared with `external_declarations` (no snapshot moved); `NoRow::{NotASite, Construct, NotAName, NoDeclaration, ProjectName, NotDescribed}`; for `Tools["id"]` the checker names the property at the string literal, so a literal key is asked there and any other key is `NotAName` without asking. **Fixed in 3b:** several declarations were ordered by the declaration's (file, line), which counts the lines of the `.d.ts` once per site; ordered instead by the row's own (file, line) (`Row::origin`), no text read |
 | 4 | the derived classes, in `sem/stubs.rs` | spike A's table. **Accepted `14d33af`** (+ 3b `5b4f72e`: among declarations by `Row::origin`, no text read; a test of two winners on one symbol cannot be built, since a row finds every declaration of a merged symbol). `derived_class` is spike A's rule word for word; `Derived::sentence()` builds the two sentences from the model types. A library function held in a project name (`const k = keep("y"); k(f)`) and a project wrapper (`mine(f)`) now answer their class, as §3 says; 692 / 0 / 13 |
 | 5 | `stubs check` complete (loads the project) | its snapshot on the fixture. **Accepted `b0c598f`** + 5b `cc7e102` (`@types/<package>` counted, singular wording, no plan reference, `StubClash.shipped`: a shipped clash does not change the exit code; that exit rule has no test, the CLI crate cannot build a `StubClash`) |
-| 6 | `stubs missing`, with the module spelling of §2 | its snapshot; the `?` names of V-NOC (supervisor). **Accepted `2d493bf`** (see §6 "As built"), 6b pending |
+| 6 | `stubs missing`, with the module spelling of §2 | its snapshot; the `?` names of V-NOC (supervisor). **Accepted `2d493bf`** + 6b `dd9233f` (see §6 "As built"); 6c from the run on two projects |
 | 7 | (supervisor) the engine items into `engine/15-stubs.md`; the commands into `docs/stubs.md`; the time on the two projects | reviewed |
 
 Next: [07 step W2](07-w2-links-by-name.md)
