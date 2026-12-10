@@ -67,7 +67,7 @@ pub struct StubClash {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MissingStub {
-    /// The module a row names (`zustand`, `@tanstack/react-query`; `typescript:lib` for a bundled declaration), or, when `through_reexport`, the path of the file
+    /// The module a row names (`zustand`, `@tanstack/react-query`; `typescript:lib` for a bundled declaration), or, when `no_module`, the path of the file
     /// that declares it.
     pub module: String,
     /// The row's name: the export path from the module, then one `()` for each call written after it (`create`, `Svc.of`, `create()`).
@@ -81,5 +81,5 @@ pub struct MissingStub {
     /// Calls whose result is itself called, or has a member read.
     pub value_used: u32,
     /// No module of the program reaches the declaration by a name a row can write: `module` is a path, and a row cannot name it.
-    pub through_reexport: bool,
+    pub no_module: bool,
 }

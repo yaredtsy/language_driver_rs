@@ -21,7 +21,7 @@ fn project(stubs: Stubs) -> Project {
     Project::open_with(&fixture(), Path::new("src/main.ts"), stubs).unwrap()
 }
 
-/// (module, name, sites, given a function, value used, through a re-export), in the order the command prints.
+/// (module, name, sites, given a function, value used, no module a row can name), in the order the command prints.
 fn summary(missing: &[MissingStub]) -> Vec<(&str, &str, u32, u32, u32, bool)> {
     missing
         .iter()
@@ -32,7 +32,7 @@ fn summary(missing: &[MissingStub]) -> Vec<(&str, &str, u32, u32, u32, bool)> {
                 m.sites,
                 m.given_function,
                 m.value_used,
-                m.through_reexport,
+                m.no_module,
             )
         })
         .collect()
@@ -82,7 +82,7 @@ fn every_printed_line_is_a_row_that_matches_its_declaration() {
     let project = project(Stubs::none());
     let missing = project.stubs_missing();
     let mut text = String::from("format = 1\npackage = \"x\"\n");
-    let named: Vec<&MissingStub> = missing.iter().filter(|m| !m.through_reexport).collect();
+    let named: Vec<&MissingStub> = missing.iter().filter(|m| !m.no_module).collect();
     assert!(named.len() >= 6, "{missing:?}");
     for m in &named {
         text.push_str(&format!(

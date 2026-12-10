@@ -1076,6 +1076,24 @@ mod tests {
 
     // ---- `row_at` (step 3)
 
+    /// `hidden` is declared in a file the package's `exports` hides and the package's main module only re-exports: a row on `pkg: hidden` is about the declaration
+    /// the re-exported name stands for, so a call of it in project code finds that row (the alias is resolved by `declarations_of`).
+    #[test]
+    fn a_row_on_a_re_exported_name_describes_calls_of_the_function() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stubs/missing");
+        let sem = Sem::open(&root, Path::new("src/main.ts")).unwrap();
+        let stubs = rows_from(&format!(
+            "format = 1\npackage = \"pkg\"\n\n{}",
+            function_row("pkg", "hidden")
+        ));
+        let call = site_in(&sem, &root.join("src/main.ts"), "hidden(() => {})");
+        let mut checker = sem.checker().unwrap();
+        assert!(matches!(
+            sem.row_at(&mut checker, &stubs, call),
+            Ok(RowRef::Written(_))
+        ));
+    }
+
     /// The one site (call, JSX element, tagged template, `new`) in `src/sites.tsx` whose source text is exactly `written`.
     fn site(sem: &Sem, written: &str) -> P<Node> {
         site_in(sem, &fixture().join("src/sites.tsx"), written)

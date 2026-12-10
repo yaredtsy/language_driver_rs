@@ -12,7 +12,7 @@
 //!   a broken shipped row does not change it. A project that does not open: `<file>: <why>` on stderr, exit 1.
 //! - `stubs missing <dir> <file> [--stubs <dir>]… [--no-shipped-stubs]`: opens the project and lists, most calls first, the library functions its files call that no row
 //!   (shipped, or from `--stubs`) describes and whose calls are given a function or have their value used: calls, how many were given a function, how many had the value
-//!   used, and `<module>: <name>` as a row would write it with the declaration's `file:line`. A module no name reaches is the declaring file's path and `(through a re-export)`.
+//!   used, and `<module>: <name>` as a row would write it with the declaration's `file:line`. A module no name reaches is the declaring file's path and `(no module a row can name)`.
 //!   Exit 0: it reports, nothing is wrong. A project that does not open: `<file>: <why>` on stderr, exit 1.
 //! - `calls <dir> <file> [--entry <qualname> [--id <marker>]] [--depth N] [--max-contexts N] [--max-nodes N] [--graph | --wire [--merged] [--function-prefix P] [--class-prefix P]] [--timing] [--repeat N] [--precise | --engine-only] [--stubs <dir>]… [--no-shipped-stubs]`:
 //!   the call tree under a def, then the breakdown of the graph (edges by kind, unresolved edges by reason). `--depth` and `--max-contexts` are a
@@ -437,8 +437,8 @@ fn missing_stubs(dir: &Path, file: &str, dirs: &[String], no_shipped: bool) -> E
     let width = spelled.iter().map(String::len).max().unwrap_or(0);
     println!(" sites  given a function  value used  library function");
     for (m, spelled) in missing.iter().zip(&spelled) {
-        let place = if m.through_reexport {
-            "(through a re-export)".to_owned()
+        let place = if m.no_module {
+            "(no module a row can name)".to_owned()
         } else {
             format!("({}:{})", m.declaration.0, m.declaration.1)
         };

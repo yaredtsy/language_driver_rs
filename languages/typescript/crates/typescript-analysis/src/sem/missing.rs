@@ -71,7 +71,7 @@ impl Sem {
             }
             let written = declared_name(checker, declaration);
             let name = format!("{written}{}", "()".repeat(calls as usize));
-            let (module, through_reexport) =
+            let (module, no_module) =
                 self.module_of(checker, declaration, &written, calls, &imported);
             found.push(MissingStub {
                 module,
@@ -80,7 +80,7 @@ impl Sem {
                 sites: group.sites,
                 given_function: group.given_function,
                 value_used: group.value_used,
-                through_reexport,
+                no_module,
             });
         }
         // 🦀 `Reverse` flips the order of one key: most sites first, the rest ascending
