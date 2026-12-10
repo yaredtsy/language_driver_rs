@@ -11,10 +11,12 @@ use tsrs_checker::Checker;
 use tsrs_core::P;
 use tsrs_modulespecifiers::{ModuleSpecifierOptions, UserPreferences, get_module_specifiers};
 
+use super::hierarchy::symbol_of_declaration;
 use super::resolve::declared_name;
-use super::stubs::NoRow;
+use super::stubs::{NoRow, exports_of_module, resolve_alias};
 use super::view::{
     arguments_of, expression_of, initializer_of, module_specifier_text, statements_of,
+    string_literal_text,
 };
 use super::{BUNDLED_LIBS, File, Sem};
 use crate::stubs::{MissingStub, Origin, Row, Source, Stubs, Target, TargetKind};
@@ -70,9 +72,9 @@ impl Sem {
                 continue;
             }
             let written = declared_name(checker, declaration);
-            let name = format!("{written}{}", "()".repeat(calls as usize));
-            let (module, no_module) =
+            let (module, spelled, no_module) =
                 self.module_of(checker, declaration, &written, calls, &imported);
+            let name = format!("{spelled}{}", "()".repeat(calls as usize));
             found.push(MissingStub {
                 module,
                 name,
@@ -165,11 +167,16 @@ impl Sem {
         found.into_iter().collect()
     }
 
-    /// The module a row about `declaration` would name, and whether none was found (then it is the declaring file's path).
+    /// The module and name a row about `declaration` would write, and whether none was found (then the module is the declaring file's path and the name is
+    /// the declared one).
     ///
-    /// A bundled declaration is `typescript:lib`. Otherwise the candidates are what `get_module_specifiers` says for the declaring file from the entry file, then
-    /// the bare specifiers of the same package that the project imports; the first one that **a row would match to this declaration** is the answer. That last test
-    /// is `declarations_of`, the code `Sem::matched` runs: the module printed is one the rule that reads rows accepts, whatever way it was found.
+    /// A bundled declaration is `typescript:lib`. Otherwise (module, name) pairs are tried in a fixed order and the first one that **a row would match to this
+    /// declaration** wins; that test is `declarations_of`, the code `Sem::matched` runs, so what is printed is what the rule that reads rows accepts.
+    /// Modules: what `get_module_specifiers` says for the declaring file from the entry file (the non-relative answers); the `declare module "x"` the declaration is
+    /// in; the project's bare imports of the declaration's package; every other bare import of the project, sorted (a package that re-exports another's function, a
+    /// workspace package that has no package of its own). Names, for each module: the declared name; that name with its leading parts dropped one at a time
+    /// (`React.useState` is `useState`); then, for each export of the module that stands for the declaration's outermost named part, the export's name and the
+    /// rest (`_await` is exported as `await`). The walk over the exports is last because it is the dearest.
     fn module_of(
         &self,
         checker: &mut Checker,
@@ -177,22 +184,20 @@ impl Sem {
         name: &str,
         calls: u32,
         imported: &[String],
-    ) -> (String, bool) {
+    ) -> (String, String, bool) {
         let Some(node) = ast::get_source_file_of_node(declaration) else {
-            return ("?".into(), true);
+            return ("?".into(), name.to_owned(), true);
         };
         let file = File {
             node,
             _sem: PhantomData,
             _one_thread: PhantomData,
         };
-        let Some(package) = self.package_of(file) else {
-            return (self.place_of(file), true);
-        };
-        if package == BUNDLED_LIBS {
-            return (package, false);
+        let package = self.package_of(file);
+        if package.as_deref() == Some(BUNDLED_LIBS) {
+            return (BUNDLED_LIBS.to_owned(), name.to_owned(), false);
         }
-        let mut candidates: Vec<String> = Vec::new();
+        let mut modules: Vec<String> = Vec::new();
         if let (Some(module_symbol), Some(entry)) =
             (node.symbol(), self.program.get_source_file(&self.entry))
         {
@@ -206,53 +211,121 @@ impl Sem {
                 ModuleSpecifierOptions::default(),
                 false,
             );
-            candidates.extend(
+            modules.extend(
                 result
                     .specifiers
                     .into_iter()
-                    .filter(|specifier| !specifier.starts_with('.')),
+                    // a path through a nested `node_modules` (`b/node_modules/a`) is where the file is, not a name anyone imports
+                    .filter(|specifier| {
+                        !specifier.starts_with('.') && !specifier.contains("node_modules/")
+                    }),
             );
         }
-        candidates.extend(
-            imported
-                .iter()
-                .filter(|specifier| {
-                    specifier
-                        .strip_prefix(package.as_str())
-                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-                })
-                .cloned(),
-        );
-        for candidate in candidates {
-            let Ok(Some(module_file)) = self.find_module(&candidate) else {
+        if let Some(ambient) = ambient_module_of(declaration) {
+            modules.push(ambient.to_owned());
+        }
+        let of_package = |specifier: &&String| {
+            package.as_deref().is_some_and(|package| {
+                specifier
+                    .strip_prefix(package)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            })
+        };
+        modules.extend(imported.iter().filter(of_package).cloned());
+        modules.extend(imported.iter().filter(|s| !of_package(s)).cloned());
+        // each module once, in the order tried
+        let mut seen = BTreeSet::new();
+        modules.retain(|module| seen.insert(module.clone()));
+
+        let parts: Vec<&str> = name.split('.').collect();
+        // the symbol of the outermost named part: the declaration's own, or the outermost class, interface or namespace around it
+        let outermost = outermost_named(declaration);
+        let target = symbol_of_declaration(checker, outermost)
+            .map(|symbol| checker.get_merged_symbol_exported(symbol));
+        let package = package.unwrap_or_default();
+        for module in modules {
+            let Ok(from) = self.module_named(checker, &module) else {
                 continue;
             };
-            let probe = Row {
-                target: Target {
-                    kind: TargetKind::Function,
-                    package: package.as_str().into(),
-                    module: candidate.as_str().into(),
-                    name: name.split('.').map(Into::into).collect(),
-                    calls,
-                },
-                origin: Origin {
-                    source: Source::User,
-                    file: "".into(),
-                    line: 0,
-                },
-                flow: Vec::new(),
-                wraps: Vec::new(),
-                keeps: Vec::new(),
+            let matches = |checker: &mut Checker, written: &[&str]| {
+                let probe = Row {
+                    target: Target {
+                        kind: TargetKind::Function,
+                        package: package.as_str().into(),
+                        module: module.as_str().into(),
+                        name: written.iter().map(|&part| part.into()).collect(),
+                        calls,
+                    },
+                    origin: Origin {
+                        source: Source::User,
+                        file: "".into(),
+                        line: 0,
+                    },
+                    flow: Vec::new(),
+                    wraps: Vec::new(),
+                    keeps: Vec::new(),
+                };
+                self.declarations_of(checker, from, &probe)
+                    .is_ok_and(|found| found.contains(&declaration))
             };
-            if self
-                .declarations_of(checker, Some(module_file), &probe)
-                .is_ok_and(|found| found.contains(&declaration))
-            {
-                return (candidate, false);
+            // the declared name, then with its leading parts dropped one at a time
+            for start in 0..parts.len() {
+                if matches(checker, &parts[start..]) {
+                    return (module, parts[start..].join("."), false);
+                }
+            }
+            // an export that stands for the outermost part, spelled by its own name
+            let (Some(target), Some(module_symbol)) = (target, from.symbol()) else {
+                continue;
+            };
+            for export in exports_of_module(checker, module_symbol) {
+                let stands_for = resolve_alias(checker, export);
+                if checker.get_merged_symbol_exported(stands_for) != target {
+                    continue;
+                }
+                let mut spelled: Vec<&str> = vec![export.name()];
+                spelled.extend(&parts[1..]);
+                if matches(checker, &spelled) {
+                    return (module, spelled.join("."), false);
+                }
             }
         }
-        (self.place_of(file), true)
+        (self.place_of(file), name.to_owned(), true)
     }
+}
+
+/// The module named by the `declare module "x" { … }` around a declaration, if it is in one.
+fn ambient_module_of(declaration: P<Node>) -> Option<&'static str> {
+    let mut parent = declaration.parent();
+    while let Some(node) = parent {
+        if node.kind() == Kind::ModuleDeclaration
+            && let Some(literal) = node.name().and_then(string_literal_text)
+        {
+            return Some(literal);
+        }
+        parent = node.parent();
+    }
+    None
+}
+
+/// The outermost class, interface or namespace with an identifier name around a declaration (the rule `qualified_name` qualifies by), or the declaration itself.
+fn outermost_named(declaration: P<Node>) -> P<Node> {
+    let mut outermost = declaration;
+    let mut parent = declaration.parent();
+    while let Some(node) = parent {
+        if matches!(
+            node.kind(),
+            Kind::ClassDeclaration
+                | Kind::ClassExpression
+                | Kind::InterfaceDeclaration
+                | Kind::ModuleDeclaration
+        ) && node.name().is_some_and(ast::is_identifier)
+        {
+            outermost = node;
+        }
+        parent = node.parent();
+    }
+    outermost
 }
 
 fn is_function_or_class_in_place(node: P<Node>) -> bool {

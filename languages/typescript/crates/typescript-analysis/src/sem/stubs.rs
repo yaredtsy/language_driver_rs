@@ -33,6 +33,28 @@ use crate::stubs::{
 };
 use std::marker::PhantomData;
 
+/// What a row's `module` names in this program.
+#[derive(Clone, Copy)]
+pub(super) enum Module {
+    /// The bundled libraries: a global has no module.
+    Bundled,
+    /// A file that is a module.
+    File(P<SourceFile>),
+    /// `declare module "x" { … }`.
+    Ambient(P<Symbol>),
+}
+
+impl Module {
+    /// The symbol whose exports are the module's names; none for the bundled libraries.
+    pub(super) fn symbol(self) -> Option<P<Symbol>> {
+        match self {
+            Module::Bundled => None,
+            Module::File(file) => file.symbol(),
+            Module::Ambient(symbol) => Some(symbol),
+        }
+    }
+}
+
 /// The module name of the bundled libraries: matched by a later step (a global has no module to resolve).
 const BUNDLED: &str = "typescript:lib";
 
@@ -305,14 +327,14 @@ impl Sem {
         let rows = stubs.rows();
         // one resolution per module, whatever the number of rows that name it
         // (`None` is the bundled libraries: a global has no file)
-        let mut modules: HashMap<&str, Result<Option<P<SourceFile>>, RowState>> = HashMap::new();
+        let mut modules: HashMap<&str, Result<Module, RowState>> = HashMap::new();
         let mut states = Vec::with_capacity(rows.len());
         // [shipped, user] row indexes per (declaration, calls)
         let mut claims: HashMap<(P<Node>, u32), [Vec<u32>; 2]> = HashMap::new();
         for (index, row) in rows.iter().enumerate() {
             let file = modules
                 .entry(&row.target.module)
-                .or_insert_with(|| self.find_module(&row.target.module))
+                .or_insert_with(|| self.module_named(checker, &row.target.module))
                 .clone();
             let declarations = match file {
                 Ok(file) => self.declarations_of(checker, file, row),
@@ -389,6 +411,25 @@ impl Sem {
 
     /// The source file `module` names, as an import written in the program's entry file would resolve it (the program's own options): idle, saying why, when
     /// it names no file or a file this program did not load (nothing is loaded to find it).
+    /// What a row's `module` names: the bundled libraries, an ambient module (`declare module "fs" { … }`, which the checker prefers to a file of the same name),
+    /// or the file `find_module` resolves it to.
+    pub(super) fn module_named(
+        &self,
+        checker: &mut Checker,
+        module: &str,
+    ) -> Result<Module, RowState> {
+        if module == BUNDLED {
+            return Ok(Module::Bundled);
+        }
+        if let Some(ambient) = checker.try_find_ambient_module_exported(module) {
+            return Ok(Module::Ambient(ambient));
+        }
+        match self.find_module(module)? {
+            Some(file) => Ok(Module::File(file)),
+            None => Ok(Module::Bundled),
+        }
+    }
+
     pub(super) fn find_module(&self, module: &str) -> Result<Option<P<SourceFile>>, RowState> {
         if module == BUNDLED {
             return Ok(None);
@@ -431,23 +472,22 @@ impl Sem {
     pub(super) fn declarations_of(
         &self,
         checker: &mut Checker,
-        file: Option<P<SourceFile>>,
+        from: Module,
         row: &Row,
     ) -> Result<Vec<P<Node>>, RowState> {
         let module = &row.target.module;
         let first = &*row.target.name[0];
-        let mut current: Vec<P<Symbol>> = if let Some(file) = file {
-            let Some(module_symbol) = file.symbol() else {
-                return Err(RowState::Idle(format!(
+        let module_symbol = match from {
+            Module::Bundled => None,
+            Module::Ambient(symbol) => Some(symbol),
+            Module::File(file) => Some(file.symbol().ok_or_else(|| {
+                RowState::Idle(format!(
                     "the module \"{module}\" is a file that is not a module"
-                )));
-            };
-            let mut exports = checker.get_exports_of_module_exported(module_symbol);
-            // `export = X`: the module's exports are X's
-            if let Some(equals) = exports.iter().find(|s| s.name() == "export=").copied() {
-                let target = resolve_alias(checker, equals);
-                exports = checker.get_exports_of_module_exported(target);
-            }
+                ))
+            })?),
+        };
+        let mut current: Vec<P<Symbol>> = if let Some(module_symbol) = module_symbol {
+            let exports = exports_of_module(checker, module_symbol);
             let found: Vec<P<Symbol>> = exports.into_iter().filter(|s| s.name() == first).collect();
             if found.is_empty() {
                 return Err(RowState::Broken(format!(
@@ -676,7 +716,19 @@ fn base_of(site: P<Node>) -> Result<(P<Node>, u32), NoRow> {
     Ok((node, calls))
 }
 
-fn resolve_alias(checker: &mut Checker, symbol: P<Symbol>) -> P<Symbol> {
+/// What a module exports by name: its exports, or, for `export = X`, the exports of `X`. The one reading of a module's names, for `declarations_of` and for
+/// `stubs missing`.
+pub(super) fn exports_of_module(checker: &mut Checker, module_symbol: P<Symbol>) -> Vec<P<Symbol>> {
+    let exports = checker.get_exports_of_module_exported(module_symbol);
+    // `export = X`: the module's exports are X's
+    if let Some(equals) = exports.iter().find(|s| s.name() == "export=").copied() {
+        let target = resolve_alias(checker, equals);
+        return checker.get_exports_of_module_exported(target);
+    }
+    exports
+}
+
+pub(super) fn resolve_alias(checker: &mut Checker, symbol: P<Symbol>) -> P<Symbol> {
     if symbol.flags().intersects(SymbolFlags::Alias) {
         checker.get_aliased_symbol(symbol)
     } else {

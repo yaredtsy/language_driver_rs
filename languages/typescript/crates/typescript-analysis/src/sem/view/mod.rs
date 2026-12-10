@@ -419,6 +419,11 @@ pub(super) fn module_specifier_text(node: P<Node>) -> Option<&'static str> {
         .map(|specifier| specifier.text())
 }
 
+/// The text of a string literal node (`"fs"` is `fs`); `None` for any other node.
+pub(super) fn string_literal_text(node: P<Node>) -> Option<&'static str> {
+    ast::is_string_literal_like(node).then(|| node.text())
+}
+
 /// `node.tag_name()` of a JSX element.
 pub(super) fn tag_name_of(node: P<Node>) -> Option<P<Node>> {
     JsxTag::expect(node).map(JsxTag::tag_name)

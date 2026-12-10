@@ -1,5 +1,7 @@
  sites  given a function  value used  library function
      2                 2           0  pkg: configure                                      (node_modules/pkg/index.d.ts:2)
+     1                 1           0  amb: on                                             (node_modules/amb/index.d.ts:3)
+     1                 1           0  b: deep                                             (node_modules/b/node_modules/a/index.d.ts:2)
      1                 1           0  node_modules/other/internal/secret.d.ts: Thing.run  (no module a row can name)
      1                 0           1  other: make                                         (node_modules/other/index.d.ts:2)
      1                 1           0  pkg: Svc.of                                         (node_modules/pkg/index.d.ts:10)
@@ -7,3 +9,6 @@
      1                 1           0  pkg: hidden                                         (node_modules/pkg/internal/impl.d.ts:1)
      1                 0           1  pkg: open                                           (node_modules/pkg/index.d.ts:6)
      1                 1           0  pkg: register                                       (node_modules/pkg/index.d.ts:3)
+     1                 1           0  ren: catch                                          (node_modules/ren/index.d.ts:3)
+     1                 1           0  ren: run                                            (node_modules/ren/index.d.ts:2)
+     1                 1           0  rns: useThing                                       (node_modules/rns/index.d.ts:5)

@@ -42,11 +42,15 @@ fn summary(missing: &[MissingStub]) -> Vec<(&str, &str, u32, u32, u32, bool)> {
 fn each_case_is_listed_or_left_out_as_it_says() {
     let missing = project(stubs()).stubs_missing();
     // F `configure` (two sites), F `Svc.of`, N `register`, C `build`, M `open`; `hidden` is reached through the package's main module; `make`'s result has a member
-    // read (M); `Thing.run` is declared in a file no module names. Left out: `written` (a row), `ident` (class 1), `datum` (data only).
+    // read (M); `Thing.run` is declared in a file no module names. 6c: `rns useThing` (declared `R.useThing` under `export =`), `ren run` and `ren catch` (exported
+    // under another name, one a keyword), `b deep` (declared in `a`, which only `b` can import), `amb on` (an ambient `declare module`). Left out: `written` (a row),
+    // `ident` (class 1), `datum` (data only).
     assert_eq!(
         summary(&missing),
         [
             ("pkg", "configure", 2, 2, 0, false),
+            ("amb", "on", 1, 1, 0, false),
+            ("b", "deep", 1, 1, 0, false),
             (
                 "node_modules/other/internal/secret.d.ts",
                 "Thing.run",
@@ -61,6 +65,9 @@ fn each_case_is_listed_or_left_out_as_it_says() {
             ("pkg", "hidden", 1, 1, 0, false),
             ("pkg", "open", 1, 0, 1, false),
             ("pkg", "register", 1, 1, 0, false),
+            ("ren", "catch", 1, 1, 0, false),
+            ("ren", "run", 1, 1, 0, false),
+            ("rns", "useThing", 1, 1, 0, false),
         ]
     );
     // without the user's row the function it describes is listed as well
