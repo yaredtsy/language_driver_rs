@@ -255,3 +255,10 @@ empty row "fixed" at step 4.
 already had; no edge changes and `wrapped-capture.txt` is unchanged. It is W2's answer: `wrap` is class 2 there, so the name `record`
 in `register(record)` is the def `start.<locals>.record`, the same function `wrap(() => …)` is handed, and a leaf's key holds the
 functions its arguments are. Blessed, after the coder confirms the cause by mutation.
+
+**Step 2's mutations (2b `64e06a6`).** (d) `fits` reading the function's own type did **not** turn `wrapped-value` red: `record`
+returned nothing, and `(e) => Generator<…>` is assignable to `(e) => void`. The coder's probe (`return 1;` in `record`'s body) made it red
+(`value_type_mismatch` 1), so the row's fixture now returns a value (policy.md, decided 2026-12-10). (e) `expr_of` returning the wrapped
+defs directly, without `field_read`, gave the same `Panel.run` tree: no constructor writes `load`, so the field read and the def are one
+answer. The D75 path for a wrapped field is **not guarded by a row**; it is the same code as for any function a field holds (the defs
+take the place of `functions`), which review checks. A row for it would need a constructor that writes the field; not added.
