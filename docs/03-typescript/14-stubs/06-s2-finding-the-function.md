@@ -343,6 +343,32 @@ the declaration wins (the agreement rule stays the test):
    name and the rest (`_await` → `await`).
 `declared_name` itself (the `External` edge's name) does not change.
 
+**6c as built (`bc05c2b`, reviewed 2026-12-10).** As decided, plus two changes the coder made and I accept: a row's `module` may name
+an **ambient module** (`declare module "fs"`): `Sem::module_named` asks `try_find_ambient_module_exported` before `find_module`, for
+matching too, so a row on `fs` now matches where it was idle; and specifiers through a nested `node_modules/` are dropped (not a name
+anyone imports). `exports_of_module` is the one reading of a module's names (`export =` included). 705 / 0 / 13.
+
+Rerun (release binary of `bc05c2b`):
+
+| | V-NOC | T3 server |
+|---|---|---|
+| `stubs missing` | 98 lines, **2** with no module (was 13), 160 MB | 1,023 lines, **74** with no module (was 438); 11.6 s; **3.0 GB** peak (was 1.4 GB), instructions +57% |
+
+The two left on V-NOC are right (`handleSubmit`, immer's `setState`: members of types no module exports); on T3 the ones read are
+the same kind (properties of an Effect service's shape, `ChildProcessSpawner.spawn`) or `@types/node` globals. React's hooks now
+print `react: useState`, vitest's `vitest: expect`, the query-core methods `@tanstack/react-query: QueryClient.setQueryData`, and
+`@types/node` gives `fs: readFileSync`, `node:sqlite: DatabaseSync.prepare`.
+
+Two faults, fixed in 6d:
+1. **A chunk's alias wins over the public name.** V-NOC's `beforeEach` prints `@vitest/runner/dist/tasks.d-C7UxawJ9.js: l`: the export
+   walk of the first module (the chunk `get_module_specifiers` named) found `export { beforeEach as l }` before a later module was
+   tried with the plain name. The order becomes: the cheap names (declared, leading parts dropped) over **all** modules first, then
+   the export walk over all modules.
+2. **Memory.** The search more than doubles T3's peak. Not yet known which part holds it (not checked); 6d measures it, builds each
+   module's export index once per run instead of once per group, and aims at T3 within 1.6 GB.
+Nit: `module_named` maps `find_module`'s `Ok(None)` to `Bundled`, an arm that cannot happen (only `typescript:lib` gives `None`, and it is
+handled first); `find_module` stops returning an `Option`.
+
 ## 7. Fixtures and tests
 
 A fixture project `tests/fixtures/stubs/match/` with a fake package `lib` (and `@types/react`) under `node_modules/`, holding every
@@ -378,7 +404,7 @@ only as far as a test needs it.
 | 3 | `row_at`: the base of the call (the split of `external_declarations`), the lookup by name, the precedence | the import spellings; user over shipped **Accepted `b906310`** (+ `0ef74a2`, debug profile): `symbol_of_callee(checker, callee) -> Option<P<Symbol>>` in `sem/resolve.rs`, shared with `external_declarations` (no snapshot moved); `NoRow::{NotASite, Construct, NotAName, NoDeclaration, ProjectName, NotDescribed}`; for `Tools["id"]` the checker names the property at the string literal, so a literal key is asked there and any other key is `NotAName` without asking. **Fixed in 3b:** several declarations were ordered by the declaration's (file, line), which counts the lines of the `.d.ts` once per site; ordered instead by the row's own (file, line) (`Row::origin`), no text read |
 | 4 | the derived classes, in `sem/stubs.rs` | spike A's table. **Accepted `14d33af`** (+ 3b `5b4f72e`: among declarations by `Row::origin`, no text read; a test of two winners on one symbol cannot be built, since a row finds every declaration of a merged symbol). `derived_class` is spike A's rule word for word; `Derived::sentence()` builds the two sentences from the model types. A library function held in a project name (`const k = keep("y"); k(f)`) and a project wrapper (`mine(f)`) now answer their class, as §3 says; 692 / 0 / 13 |
 | 5 | `stubs check` complete (loads the project) | its snapshot on the fixture. **Accepted `b0c598f`** + 5b `cc7e102` (`@types/<package>` counted, singular wording, no plan reference, `StubClash.shipped`: a shipped clash does not change the exit code; that exit rule has no test, the CLI crate cannot build a `StubClash`) |
-| 6 | `stubs missing`, with the module spelling of §2 | its snapshot; the `?` names of V-NOC (supervisor). **Accepted `2d493bf`** + 6b `dd9233f` (see §6 "As built"); 6c from the run on two projects |
+| 6 | `stubs missing`, with the module spelling of §2 | its snapshot; the `?` names of V-NOC (supervisor). **Accepted `2d493bf`** + 6b `dd9233f` (see §6 "As built"); 6c `bc05c2b`, 6d from the rerun |
 | 7 | (supervisor) the engine items into `engine/15-stubs.md`; the commands into `docs/stubs.md`; the time on the two projects | reviewed |
 
 Next: [07 step W2](07-w2-links-by-name.md)
