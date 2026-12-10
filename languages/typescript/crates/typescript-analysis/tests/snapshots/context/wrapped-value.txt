@@ -1,0 +1,19 @@
+== main
+-- off
+main
+  record [Passed]
+    send
+edges:
+main | record | pass record
+main | o.record | unresolved function_typed_value
+main | record | external wrapkit fn()()
+record | send | call send
+-- on
+main
+  record [Passed]
+    send
+edges:
+main | record | pass record
+main | o.record | unresolved function_typed_value
+main | record | external wrapkit fn()()
+record | send | call send

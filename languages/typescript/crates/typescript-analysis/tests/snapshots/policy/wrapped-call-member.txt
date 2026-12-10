@@ -1,0 +1,4 @@
+== callMember
+callMember
+edges:
+callMember | api.load | unresolved function_typed_value

@@ -1,0 +1,20 @@
+format = 1
+package = "wrapkit"
+
+# `cache(f)` returns a function with a `clear` method: calling it calls `f` (class 3 by its types, said by a row).
+[[function]]
+module = "wrapkit"
+name = "cache"
+flow = ["arg0 -> return"]
+
+# `same(f)` is class 1 by its types, and this row switches that off: the result is not `f`.
+[[function]]
+module = "wrapkit"
+name = "same"
+flow = []
+
+# `memo(c)` returns its argument, wrapped (class 3 by its types, said by a row).
+[[function]]
+module = "wrapkit"
+name = "memo"
+flow = ["arg0 -> return"]

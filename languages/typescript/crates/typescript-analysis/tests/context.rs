@@ -149,7 +149,7 @@ fn graphs_of(project: &Project, row: &Row, entry: &str) -> (Graph, Graph, Walked
 
 fn open_row(row: &Row) -> (PathBuf, Project) {
     let root = tests_dir().join(&row.words[0]);
-    let project = Project::open(&root, Path::new(&row.words[1]))
+    let project = common::open_fixture(&root, Path::new(&row.words[1]))
         .unwrap_or_else(|error| panic!("row `{}`: {error:?}", row.id));
     (root, project)
 }

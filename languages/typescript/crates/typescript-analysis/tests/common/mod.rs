@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use typescript_analysis::testing::Walked;
 use typescript_analysis::{
-    Cancel, EdgeTo, Entry, Graph, MarkerStyle, Options, Placement, Precision, Project,
-    RenderOptions, Session, StableDef, breakdown, render, to_text,
+    Cancel, EdgeTo, Entry, Graph, MarkerStyle, OpenError, Options, Placement, Precision, Project,
+    RenderOptions, Session, StableDef, Stubs, breakdown, render, to_text,
 };
 
 pub(crate) mod context;
@@ -195,9 +195,54 @@ pub(crate) fn cases() -> Vec<Case> {
     cases
 }
 
+/// The stubs of a fixture: the shipped ones, and every `stubs/*.toml` under its root, in name order, read as the user's rows (what `typescript-cli --stubs`
+/// does). A root with no `stubs` folder has the shipped stubs only. A problem in a stub file fails the test.
+pub(crate) fn fixture_stubs(root: &Path) -> Stubs {
+    let Ok(dir) = std::fs::read_dir(root.join("stubs")) else {
+        return Stubs::shipped();
+    };
+    let mut files: Vec<(String, String)> = dir
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "toml")
+        })
+        .map(|path| {
+            let text = std::fs::read_to_string(&path).unwrap();
+            (
+                format!("stubs/{}", path.file_name().unwrap().to_string_lossy()),
+                text,
+            )
+        })
+        .collect();
+    files.sort();
+    let texts: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(origin, text)| (origin.as_str(), text.as_str()))
+        .collect();
+    let (stubs, problems) = Stubs::shipped().with(&texts);
+    assert!(
+        problems.is_empty(),
+        "{}: a problem in the fixture's stubs: {problems:?}",
+        root.display()
+    );
+    stubs
+}
+
+/// `Project::open`, with the stubs of the fixture (`fixture_stubs`).
+pub(crate) fn open_fixture(root: &Path, file: &Path) -> Result<Project, OpenError> {
+    Project::open_with(root, file, fixture_stubs(root))
+}
+
 pub(crate) fn open(case: &Case) -> Session {
-    Session::open(&case.root, Path::new(&case.file), engine_options())
-        .unwrap_or_else(|error| panic!("{}: {error:?}", case.name))
+    Session::open_with(
+        &case.root,
+        Path::new(&case.file),
+        engine_options(),
+        fixture_stubs(&case.root),
+    )
+    .unwrap_or_else(|error| panic!("{}: {error:?}", case.name))
 }
 
 /// `typescript_analysis::call_graph`, and a failure when the graph counted `decl_not_in_outline`: the engine found a declaration in project code that the
@@ -264,7 +309,7 @@ fn assert_outline_gaps(graph: &Graph, gaps: u64) {
 
 /// The project of a case, opened (a `Project`, not a `Session`).
 pub(crate) fn open_project(case: &Case) -> Project {
-    Project::open(&case.root, Path::new(&case.file))
+    open_fixture(&case.root, Path::new(&case.file))
         .unwrap_or_else(|error| panic!("{}: {error:?}", case.name))
 }
 

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use analyzer_testkit::expect_file;
 use analyzer_testkit::graph::check_invariants;
 use common::{Row, call_graph, render_graph, rows, split_policy};
-use typescript_analysis::{Cancel, Entry, Project};
+use typescript_analysis::{Cancel, Entry};
 
 const TABLE: &str = include_str!("../../../docs/policy.md");
 
@@ -83,7 +83,7 @@ fn problems(table: &str, tests: &Path) -> Vec<String> {
 fn render_row(row: &Row) -> String {
     let root = tests_dir().join(&row.words[0]);
     let file = &row.words[1];
-    let project = Project::open(&root, Path::new(file))
+    let project = common::open_fixture(&root, Path::new(file))
         .unwrap_or_else(|error| panic!("row `{}`: {error:?}", row.id));
     let mut out = String::new();
     for entry in &row.words[2..] {
