@@ -183,11 +183,11 @@ Small, each behind a counter that exists, done last and only if N8 or the sweep 
 |---|---|---|
 | 1 | the note; your decision | approved: D91, [`09-return-values`](../../02-tree-rules/09-return-values.md) (**done** 2026-12-11) |
 | 2 | core: `Ret`, `Summary::returns`, the handle, the toy tests | core green; flat languages byte-identical (**done** `ae84351`, `350a436`; 09 §11) |
-| 3 | `sem/flow.rs`: `returns`, `Expr::Call`, `await` | table snapshots |
+| 3 | `sem/flow.rs`: `returns`, `Expr::Call`, `await` | table snapshots (**done** 3a `03eeb07`; 3b `d0329e2`: TypeScript's `Counts`, 09 §5.1) |
 | 4 | `returns(g, key)`; `eval(Call)` | `return-instance`, `return-argument`, `return-object`, `return-hook`, `return-chain` |
 | 5 | cycles: the value so far, the rounds, nothing kept before a group is final; cuts; the nesting cap | `return-recursive`, `return-cycle` from both entries; the cut test |
 | 6 | module constants | `return-module-const` |
-| 7 | relevance rule (c) | equal edges, fewer contexts |
+| 7 | relevance rule (c) | equal edges, fewer contexts (**moved into step 4**, 2026-12-11: without it a parameter that is only returned leaves the key and `return-argument` cannot resolve) |
 | 8 | §6's rows, if counted | their fixtures |
 | 9 | the four projects | `ENGINE.md`; the forecast of TC10 from `external_call_result`; **the time of one "expand this node" request** on the sample entries, which is the number that says whether a memo must outlive a request ([03](03-design.md) §15.1) |
 | 10 | (mine) `policy.md`, `ENGINE.md`, [`02-tree-rules/03-the-seam.md`](../../02-tree-rules/03-the-seam.md) §6: "the open part" is closed | reviewed |
