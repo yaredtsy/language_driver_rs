@@ -9,7 +9,7 @@ use analyzer_core::outline::DefKind;
 use analyzer_core::solve::{Cancel, SiteCalls, Summary, Target};
 use typescript_syntax::MarkerStyle;
 
-use crate::calls::TypeScript;
+use crate::calls::{Counts, TypeScript};
 use crate::caps::Caps;
 use crate::env::{Env, VARIABLE_ADDED_TO_ENGINE, VARIABLE_ASSIGNED_MORE_THAN_ONCE};
 use crate::eval::{World, eval, member, or_static_class};
@@ -105,15 +105,20 @@ fn body_of<'p>(
     let Some(sites) = sites(lang.sem, f, lang.style) else {
         // Not an empty body: one edge at the def's first byte, so the def shows on the graph and the count is what the edges say (rule 8). The
         // context stays `Finished`: `Status::Incomplete` is for a cost limit (rule 10), and this is a bug in a rule, not a cost.
-        return Summary::complete(vec![SiteCalls::new(
-            Site::at(0),
-            vec![Target::Unresolved(Reason::new(DEF_WITHOUT_NODE))],
-        )]);
+        return Summary::new(
+            vec![SiteCalls::new(
+                Site::at(0),
+                vec![Target::Unresolved(Reason::new(DEF_WITHOUT_NODE))],
+            )],
+            (),
+            Counts::none(),
+        );
     };
     let mut found = Vec::with_capacity(sites.len());
     for (index, site) in sites.into_iter().enumerate() {
         if cancel.is_cancelled() {
-            return Summary::cut(found, cancel.reason().unwrap_or(Cut::Cancelled));
+            return Summary::new(found, (), Counts::none())
+                .with_cut(cancel.reason().unwrap_or(Cut::Cancelled));
         }
         let (targets, emptied) = resolve(lang, f, index, env);
         if emptied {
@@ -149,7 +154,7 @@ fn body_of<'p>(
     lang.note_handed_over(&hand_overs.handed);
     lang.note_uncovered(&hand_overs.uncovered);
     lang.note_body_n(SIGNATURE_PASSED, hand_overs.signatures_passed);
-    Summary::complete(found)
+    Summary::new(found, (), Counts::none())
 }
 
 /// What the site at `site_index` of `f` can reach. In its final form already: the engine answers first, always; then, when the layer knows `PARAMS`, it
