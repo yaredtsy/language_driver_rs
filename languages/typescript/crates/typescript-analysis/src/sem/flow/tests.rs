@@ -108,6 +108,7 @@ fn expr(sem: &Sem, own: DefId, text: &str, expr: &Expr) -> String {
             self::expr(sem, own, text, default)
         ),
         Expr::New(callee) => format!("new {}", self::expr(sem, own, text, callee)),
+        Expr::Call(index) => format!("call#{index}"),
         Expr::This(id) => format!("this {}", qualname(sem, *id)),
         Expr::Field(read) => format!(
             "field({}, {} of {}: {})",
@@ -297,6 +298,7 @@ fn holds_a_def(expr: &Expr) -> bool {
         | Expr::Class(_)
         | Expr::Var(_)
         | Expr::New(_)
+        | Expr::Call(_)
         | Expr::This(_) => false,
     }
 }
@@ -1051,6 +1053,7 @@ fn vars_in(expr: &Expr, out: &mut Vec<crate::flow::VarId>) {
         | Expr::Param(_)
         | Expr::Anon(_)
         | Expr::New(_)
+        | Expr::Call(_)
         | Expr::This(_) => {}
     }
 }
@@ -1315,4 +1318,89 @@ mod instances {
             ["super ? ()"]
         );
     }
+}
+
+/// TC6 step 3: what each def's own body returns (`Flow::returns`), and how a call used as a value is written (`Expr::Call(i)`, `i` a place in the same table's
+/// `sites`). One source of small cases, written here; the rows of `10-tc6` §7 that are about the table.
+#[test]
+fn what_a_def_returns_is_in_its_table() {
+    let root = crate::scratch::scratch("flow-returns");
+    crate::scratch::write(
+        root.join("tsconfig.json"),
+        r#"{ "compilerOptions": { "strict": true, "target": "ES2022", "module": "ESNext", "noEmit": true }, "include": ["src"] }"#,
+    );
+    std::fs::create_dir(root.join("src")).unwrap();
+    let source = "\
+class Csv { write() {} }
+function one() {}
+function two() {}
+function helper(n: number) { return one; }
+async function makeWriter() { return new Csv(); }
+function log() {}
+function a() { return () => log; }
+interface Pick { m(): { n(): void } }
+declare function pick(): Pick;
+declare function signature(): void;
+function overloaded(x: string): void;
+function overloaded(x: number): void;
+function overloaded(x: any) { return log; }
+abstract class Shape { abstract area(): () => void; draw() { return log; } }
+export function returnInstance() { return new Csv(); }
+export function returnArgument(x: () => void) { return x; }
+export function returnEither(flag: boolean) {
+  if (flag) { return one; }
+  for (const i of [1]) { return two; }
+  return log;
+}
+export function returnObject() { const save = () => {}; return { save, count: 1 }; }
+export function returnNestedDef() { function inner() { return log; } return inner; }
+export function returnHoc(C: () => void) { return function Guard() { return C; }; }
+export const returnArrow = (n: number) => helper(n);
+export const returnArrowBlock = (n: number) => { return helper(n); };
+export async function returnAwait() { const w = await makeWriter(); w.write(); return await makeWriter(); }
+export function returnChain() { return a()(); }
+export function returnMember() { return pick().m().n; }
+export function returnMemberCall(x: Pick) { return x.m().n(); }
+export function returnOptional(f?: () => void) { return f?.(); }
+export function returnBare() { return; }
+export function returnNone() { log(); }
+export function* returnGenerator() { yield 1; return log; }
+export class Holder { make() { return new Csv(); } get g() { return log; } }
+export function returnNotACall() { return import('./x'); }
+";
+    crate::scratch::write(root.join("src/returns.ts"), source);
+    let sem = Sem::open(&root, Path::new("src/returns.ts")).unwrap();
+    let mut out = String::new();
+    for (name, func) in entries_of(&sem, "src/returns.ts", source) {
+        let id = sem.def_id(func);
+        let Some(flow) = sem.flow(id, STYLE) else {
+            continue;
+        };
+        out.push_str(&format!("== {name}\n"));
+        out.push_str(&show_returns(&sem, id, source, &flow));
+    }
+    analyzer_testkit::expect_file(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/flow/returns.flow.txt"),
+        &out,
+    );
+}
+
+/// `returns:` as the test prints it: `unknown`, `none` (no `return`), or the expressions in source order; then the sites a `call#i` is a place in.
+fn show_returns(sem: &Sem, own: DefId, text: &str, flow: &Flow) -> String {
+    use crate::flow::Returns;
+    let mut out = match &flow.returns {
+        Returns::Unknown => "returns: unknown\n".to_owned(),
+        Returns::Of(all) if all.is_empty() => "returns: none\n".to_owned(),
+        Returns::Of(all) => {
+            let all: Vec<String> = all
+                .iter()
+                .map(|value| expr(sem, own, text, value))
+                .collect();
+            format!("returns: {}\n", all.join("; "))
+        }
+    };
+    for (index, site) in flow.sites.iter().enumerate() {
+        out.push_str(&format!("  {}\n", show(sem, own, index, text, site)));
+    }
+    out
 }

@@ -58,7 +58,7 @@ sites:
   call member(member(param#0, a), b) on member(param#0, a) ()
   call member(member(param#0, a), b) on member(param#0, a) ()
   call ? ()
-  call ? on ? ()
+  call member(call#3, run) on call#3 ()
 anons: 0
 handed: none
 == Props

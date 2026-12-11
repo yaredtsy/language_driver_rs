@@ -62,6 +62,28 @@ pub(crate) struct Flow {
     /// The def's own node is an `ArrowFunction` (`08-tc4` §10, step 4d): a property `reset: () => {}` is a def whose node is the arrow. An arrow has no `this` of
     /// its own, so a call of it cannot write the object it is a member of.
     pub(crate) arrow: bool,
+    /// What the def's own body returns (TC6 step 3, `09-return-values` §7).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "read by TC6 step 4's `Expr::Call` evaluation; only the table's tests read it today"
+        )
+    )]
+    pub(crate) returns: Returns,
+}
+
+/// What a def returns, as far as the code alone says. A def is read for its **own** `return`s: a function written inside it has its own table.
+///
+/// Two states, not an `Option`, because "the join of nothing" is a value (a function with no `return` gives data, `10-tc6` §2) and "unknown" is not one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Returns {
+    /// The table cannot say: a generator (whatever its `return`s), a def with no body (a signature, `declare`, an overload, an abstract method), a class, and
+    /// the file's own code.
+    Unknown,
+    /// The expression of every `return e` in source order (`return;` is `Expr::Undefined`), or, for an arrow whose body is an expression, that expression. Empty
+    /// when the body has no `return`: the function falls off its end, which is not modelled.
+    Of(Box<[Expr]>),
 }
 
 impl Flow {
@@ -296,6 +318,9 @@ pub(crate) enum Expr {
     /// `x.k` where the engine names exactly one function and it is the initializer of a non-static class property (TC5 step 4c, D75): the field's function, which the
     /// constructors may replace. Without `INSTANCES` it is `Def(init)`.
     Field(Box<FieldRead>),
+    /// A call written as a value (`f(x)`, `a.b()`, `f?.()`), the i-th site of this def's `Flow::sites` (TC6 step 3). What the call returns is the layer's to ask
+    /// (step 4); until then every reader treats it as `Unknown`. `new`, `super(…)`, a tagged template and a JSX element are not this.
+    Call(u32),
 }
 
 /// An access that names a class field's initializer (`Expr::Field`).

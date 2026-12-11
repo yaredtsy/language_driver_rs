@@ -194,7 +194,8 @@ pub(crate) fn eval(world: &impl World, env: &Env, expr: &Expr) -> Value {
 /// and its own name would loop: `function f(a = a)`).
 fn eval_below(world: &dyn World, env: &Env, expr: &Expr, below: u32, vars: Vars) -> Value {
     match expr {
-        Expr::Unknown => Value::unknown(),
+        // a call's result is the layer's to ask from step 4 of TC6; until then it is unknown, as `Unknown` was
+        Expr::Unknown | Expr::Call(_) => Value::unknown(),
         Expr::Data => Value::data(),
         Expr::Undefined => Value::of([One::Undefined], false),
         Expr::Def(def) => function(world, env, *def, vars),
@@ -1281,6 +1282,7 @@ mod tests {
                 around: None,
                 this_uses: None,
                 arrow: false,
+                returns: crate::flow::Returns::Unknown,
             }),
             d(9),
             KeyData {
@@ -1334,6 +1336,7 @@ mod tests {
             around: None,
             this_uses: None,
             arrow: false,
+            returns: crate::flow::Returns::Unknown,
         })
     }
 
@@ -1921,6 +1924,7 @@ mod tests {
             around,
             this_uses: None,
             arrow: false,
+            returns: crate::flow::Returns::Unknown,
         })
     }
 
@@ -2710,6 +2714,7 @@ mod tests {
                 around: Some(d(8)),
                 this_uses: None,
                 arrow: false,
+                returns: crate::flow::Returns::Unknown,
             }),
             d(9),
             KeyData {

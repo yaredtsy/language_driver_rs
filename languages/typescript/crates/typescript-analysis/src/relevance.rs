@@ -141,7 +141,8 @@ impl Marks<'_> {
             | Expr::Def(_)
             | Expr::Anon(_)
             | Expr::Class(_)
-            | Expr::Var(_) => {}
+            | Expr::Var(_)
+            | Expr::Call(_) => {}
             Expr::New(callee) => {
                 if self.reads.instances {
                     self.atoms(callee);
@@ -382,6 +383,7 @@ mod tests {
             around,
             this_uses: None,
             arrow: false,
+            returns: crate::flow::Returns::Unknown,
         })
     }
 

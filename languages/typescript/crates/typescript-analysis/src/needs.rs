@@ -246,7 +246,8 @@ pub(crate) fn each_in(expr: &Expr, reads: Reads, each: &mut dyn FnMut(&Expr)) {
         | Expr::Param(_)
         | Expr::Var(_)
         | Expr::Anon(_)
-        | Expr::Class(_) => {}
+        | Expr::Class(_)
+        | Expr::Call(_) => {}
         Expr::New(callee) => {
             if reads.instances {
                 each_in(callee, reads, each);
@@ -438,6 +439,7 @@ mod tests {
             around,
             this_uses: None,
             arrow: false,
+            returns: crate::flow::Returns::Unknown,
         })
     }
 

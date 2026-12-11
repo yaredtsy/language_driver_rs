@@ -133,9 +133,9 @@ sites:
   call def send (new class Json)
   new class Json ()
   call def pick ()
-  call ? on ? ()
+  call member(call#7, write) on call#7 ()
   call def twice (def encode)
-  call ? ()
+  call call#9 ()
   call def each (anon#0)
   call def join () in anon#0
 anons: 1
@@ -200,7 +200,7 @@ params: none
 vars: none
 sites:
   call def pick ()
-  call ? on ? ()
+  call member(call#0, write) on call#0 ()
 anons: 0
 handed: none
 == lineH
@@ -208,7 +208,7 @@ params: none
 vars: none
 sites:
   call def twice (def encode)
-  call ? ()
+  call call#0 ()
 anons: 0
 handed:
   encode def encode

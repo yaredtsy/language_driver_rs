@@ -22,7 +22,7 @@ use super::view::{
 use super::*;
 use crate::flow::{
     AnonFlow, Arg, DefId, Expr, FieldFunctions, FieldRead, Flow, FlowKind, HandedFlow, MemberOf,
-    Param, Part, Receiver, SiteFlow, Slot, Uses, Var, VarId,
+    Param, Part, Receiver, Returns, SiteFlow, Slot, Uses, Var, VarId,
 };
 use crate::needs::Reads;
 use crate::trust::Trust;
@@ -233,6 +233,15 @@ impl Sem {
                     .enumerate()
                     .map(|(index, &(span, _))| (span, index as u32))
                     .collect(),
+                call_at: body
+                    .sites
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, site)| {
+                        site.kind == SiteKind::Call && site.call.kind() == Kind::CallExpression
+                    })
+                    .map(|(index, site)| (site.call, index as u32))
+                    .collect(),
                 exports: None,
             };
             reader.read(&body, &hand_overs)
@@ -319,6 +328,9 @@ struct Reader<'a, 'p> {
     params: Vec<P<Node>>,
     /// The place of each anonymous function of the body, by its span.
     anon_at: FxHashMap<Span, u32>,
+    /// The place in `Flow::sites` of each call expression the body has a site for (`Expr::Call`), by its node. A `new`, `super(…)`, a tagged template and a JSX
+    /// element are sites too, and are not here: they are not a call used as a value.
+    call_at: FxHashMap<P<Node>, u32>,
     /// The symbols the file's module exports, and what each export alias names (`exported_symbols`), asked once and only for a row of the file's own code.
     exports: Option<HashSet<P<Symbol>>>,
 }
@@ -375,7 +387,70 @@ impl Reader<'_, '_> {
             around: self.around(),
             this_uses: self.this_uses(),
             arrow: self.def.kind() == Kind::ArrowFunction,
+            returns: self.returns(),
         }
+    }
+
+    /// What the def's own body returns (`Flow::returns`): the expression of each `return` outside the functions written inside the def, in source order, or the
+    /// body of an arrow that is an expression. Unknown for what has no body to read, a generator, a class and the file's own code.
+    fn returns(&mut self) -> Returns {
+        if !matches!(
+            self.def.kind(),
+            Kind::FunctionDeclaration
+                | Kind::FunctionExpression
+                | Kind::ArrowFunction
+                | Kind::MethodDeclaration
+                | Kind::GetAccessor
+                | Kind::SetAccessor
+        ) {
+            // a class, a constructor (`new` gives the instance, whatever it `return`s) and the file's own code
+            return Returns::Unknown;
+        }
+        // `Invalid` is the engine's word for "no body" (a signature, `declare`, an overload, an abstract method); a generator returns what it yields, not what it
+        // `return`s
+        let flags = ast::get_function_flags(Some(self.def));
+        if flags.intersects(ast::FunctionFlags::Invalid | ast::FunctionFlags::Generator) {
+            return Returns::Unknown;
+        }
+        let Some(body) = self.def.body() else {
+            return Returns::Unknown;
+        };
+        if body.kind() != Kind::Block {
+            // `x => expression`
+            return Returns::Of(Box::new([self.expr_of(body)]));
+        }
+        // the statements of the body in source order; `pending` is a stack, so children are pushed last-first
+        let mut found = Vec::new();
+        let mut pending = vec![body];
+        while let Some(node) = pending.pop() {
+            match node.kind() {
+                // a function written inside has its own table, and its `return`s are its own
+                Kind::FunctionDeclaration
+                | Kind::FunctionExpression
+                | Kind::ArrowFunction
+                | Kind::MethodDeclaration
+                | Kind::GetAccessor
+                | Kind::SetAccessor
+                | Kind::Constructor
+                | Kind::ClassDeclaration
+                | Kind::ClassExpression => continue,
+                Kind::ReturnStatement => {
+                    found.push(match expression_of(node) {
+                        Some(value) => self.expr_of(value),
+                        None => Expr::Undefined,
+                    });
+                    continue;
+                }
+                _ => {}
+            }
+            let mark = pending.len();
+            node.for_each_child(&mut |child| {
+                pending.push(child);
+                false
+            });
+            pending[mark..].reverse();
+        }
+        Returns::Of(found.into())
     }
 
     /// What the def does with its `this` (`08-tc4` §10, step 3c). `Some` for a function declaration, a function expression, and a method or accessor of an
@@ -1404,6 +1479,12 @@ impl Reader<'_, '_> {
         library_bind(self.sem, self.checker, call)
     }
 
+    /// `super(…)`: a site of its own kind, never a value.
+    fn is_super_call(&self, call: P<Node>) -> bool {
+        expression_of(call)
+            .is_some_and(|callee| unwrap_expression(callee).kind() == Kind::SuperKeyword)
+    }
+
     /// Whether the identifier is the name `undefined` and the checker's global one: its symbol has no declaration in any file (a local `const undefined = f`
     /// has one, and is a variable like any other).
     fn is_global_undefined(&mut self, node: P<Node>) -> bool {
@@ -1590,8 +1671,16 @@ impl Reader<'_, '_> {
             // `this` shifts the parameters, so it is not. Only `Function.prototype.bind`: a `bind` of a class or object of its own is a call like any other.
             Kind::CallExpression => match self.bound_function(node) {
                 Some(target) => self.expr_of(target),
-                None => Expr::Unknown,
+                // a call used as a value is the site the body has for it (TC6 step 3); `import(…)`, `require("…")` and `super(…)` are not
+                None => match self.call_at.get(&node) {
+                    Some(&index) if !self.is_super_call(node) => Expr::Call(index),
+                    _ => Expr::Unknown,
+                },
             },
+            // `await e` is what `e` is (TC6 step 3)
+            Kind::AwaitExpression => {
+                expression_of(node).map_or(Expr::Unknown, |inner| self.expr_of(inner))
+            }
             Kind::ConditionalExpression => match Conditional::expect(node) {
                 Some(conditional) => {
                     let when_true = self.expr_of(conditional.when_true());
@@ -1723,7 +1812,8 @@ fn reads_a_name(expr: &Expr) -> bool {
         | Expr::Omit(..)
         | Expr::Default(..)
         | Expr::OneOf(_)
-        | Expr::New(_) => false,
+        | Expr::New(_)
+        | Expr::Call(_) => false,
     }
 }
 

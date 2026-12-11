@@ -409,6 +409,7 @@ mod tests {
             around: None,
             this_uses: None,
             arrow: false,
+            returns: crate::flow::Returns::Unknown,
         })
     }
 
