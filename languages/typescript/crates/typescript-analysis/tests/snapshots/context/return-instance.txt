@@ -1,0 +1,17 @@
+== main
+-- off
+main
+  pick
+    Csv
+edges:
+main | pick | call pick
+main | pick().write | unresolved function_typed_value
+pick | Csv | construct Csv no init
+-- on
+main
+  pick
+    Csv
+edges:
+main | pick | call pick
+main | pick().write | unresolved function_typed_value
+pick | Csv | construct Csv no init

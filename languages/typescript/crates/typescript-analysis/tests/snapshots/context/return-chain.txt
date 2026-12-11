@@ -1,0 +1,29 @@
+== main
+-- off
+main
+  a
+    b
+      c
+        work [Passed]
+          log
+edges:
+a | b | call b
+b | c | call c
+c | work | pass work
+main | a | call a
+main | a() | unresolved no_declaration
+work | log | call log
+-- on
+main
+  a
+    b
+      c
+        work [Passed]
+          log
+edges:
+a | b | call b
+b | c | call c
+c | work | pass work
+main | a | call a
+main | a() | unresolved no_declaration
+work | log | call log

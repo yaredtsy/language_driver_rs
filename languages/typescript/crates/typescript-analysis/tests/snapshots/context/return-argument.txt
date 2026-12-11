@@ -1,0 +1,21 @@
+== main
+-- off
+main
+  ident
+  handler [Passed]
+    save
+edges:
+handler | save | call save
+main | ident | call ident
+main | ident(handler) | unresolved no_declaration
+main | handler | pass handler
+-- on
+main
+  ident
+  handler [Passed]
+    save
+edges:
+handler | save | call save
+main | ident | call ident @3fa907f4
+main | ident(handler) | unresolved no_declaration
+main | handler | pass handler

@@ -1,0 +1,29 @@
+== main
+-- off
+main
+  useSaver
+    useSaver.<locals>.save [Passed]
+  done [Passed]
+    flush
+edges:
+done | flush | call flush
+main | useSaver | call useSaver
+main | done | pass done
+main | save | unresolved function_typed_value
+useSaver | save | pass useSaver.<locals>.save
+useSaver.<locals>.save | onDone | unresolved function_typed_value
+-- on
+main
+  useSaver
+    useSaver.<locals>.save [Passed]
+      done
+        flush
+  done [Passed]
+    flush
+edges:
+done | flush | call flush
+main | useSaver | call useSaver @75081fcf
+main | done | pass done
+main | save | unresolved function_typed_value
+useSaver @75081fcf | save | pass useSaver.<locals>.save @93e262c4
+useSaver.<locals>.save @93e262c4 | onDone | call done

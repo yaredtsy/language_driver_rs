@@ -1,0 +1,21 @@
+== main
+-- off
+main
+  makeApi
+    makeApi.<locals>.save [Passed]
+      store
+edges:
+main | makeApi | call makeApi
+main | api.save | unresolved function_typed_value
+makeApi | save | pass makeApi.<locals>.save
+makeApi.<locals>.save | store | call store
+-- on
+main
+  makeApi
+    makeApi.<locals>.save [Passed]
+      store
+edges:
+main | makeApi | call makeApi
+main | api.save | unresolved function_typed_value
+makeApi | save | pass makeApi.<locals>.save
+makeApi.<locals>.save | store | call store
