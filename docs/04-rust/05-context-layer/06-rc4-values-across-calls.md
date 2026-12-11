@@ -100,6 +100,11 @@ flat solver cannot: `Lang::walk` returns sites and the solver visits callees aft
 [`03-typescript/08`](../../03-typescript/08-later-context-sensitive.md) §4 sketches the growth. RC4 **starts by writing a design note**
 (`docs/02-tree-rules/`, the way passed edges got theirs), for your approval, before any code. Its content, as I see it today:
 
+> **2026-12-11: TypeScript wrote the note first, at TC6:** [`02-tree-rules/09-return-values.md`](../../02-tree-rules/09-return-values.md).
+> It takes (b) and replaces the table's "answers `None`; RC6 turns that into the fixpoint": a context asked for while in progress answers
+> its value so far, starting as "nothing yet", and the group is worked out by rounds at once. RC4 uses that handle with its own `Ret` and
+> `Counts`; the question below about lifting pylspt's `solver.rs` is answered there (its rules, not its machine).
+
 | | (a) the language keeps its own table of return values | (b) the solver answers "what does this context return?" |
 |---|---|---|
 | shape | `Rust` holds `HashMap<(Func, Key), Value>` and, inside `walk`, interprets a callee's body itself when it needs its value | `walk` receives a handle: `callees.returns(g, &key) -> Option<&L::Ret>`. The solver walks `(g, key)` then and there if it has not, memoizes it, and hands back its `Summary::returns` |
