@@ -667,8 +667,8 @@ fn nine_functions_make_a_wide_slot() {
     let pick = sem.entry("src/main.ts", "pick", 0, STYLE).unwrap();
     let (solver, graph) = solve_from(&sem, pick, on());
     let lang = solver.lang();
-    let runs: Vec<_> = lang
-        .walked
+    let walked = lang.walked();
+    let runs: Vec<_> = walked
         .iter()
         .filter(|(func, _)| graph.def(&sem.describe(*func, STYLE).id).unwrap().qname == "run")
         .collect();
@@ -687,7 +687,7 @@ fn each_context_walked_alone(fixture: &str, file: &str, entry: &str) -> usize {
         .entry(file, entry, 0, STYLE)
         .unwrap_or_else(|| panic!("{fixture}: no entry `{entry}`"));
     let (solver, graph) = solve_from(&sem, start, Some(Caps::BUILT));
-    let walked = &solver.lang().walked;
+    let walked = &solver.lang().walked();
     assert_eq!(walked.len(), graph.contexts.len(), "{fixture} {entry}");
     for (func, key) in walked {
         let digest = solver.lang().digest(key);
@@ -701,13 +701,19 @@ fn each_context_walked_alone(fixture: &str, file: &str, entry: &str) -> usize {
         in_graph.sort();
 
         // a fresh language: nothing it remembers is the solver's
-        let mut fresh = TypeScript::new(&sem, STYLE).with_layer(Some(Caps::BUILT));
+        let fresh = TypeScript::new(&sem, STYLE).with_layer(Some(Caps::BUILT));
         let data = solver.lang().keys.borrow().data(*key).clone();
         // a closure in the key is a number into the solver's table of capture lists: the fresh language starts with a copy of it
         *fresh.nested.borrow_mut() = solver.lang().nested.borrow().clone();
         let again = fresh.intern_key(data);
         assert_eq!(fresh.digest(&again), digest, "{fixture} {entry}");
-        let summary = Lang::walk(&mut fresh, *func, &again, &Cancel::new());
+        let summary = Lang::walk(
+            &fresh,
+            *func,
+            &again,
+            &super::tests::Nothing,
+            &Cancel::new(),
+        );
         let name = |func: Func<'_>| sem.describe(func, STYLE).id;
         let digest_of = |key: &KeyId| fresh.digest(key);
         let mut alone: Vec<String> = Vec::new();
@@ -771,9 +777,8 @@ fn one_anonymous_target_per_site() {
     let sem = open("tests/fixtures/context/anon-kinds-in-keys");
     let main = sem.entry("src/main.ts", "main", 0, STYLE).unwrap();
     let (solver, graph) = solve_from(&sem, main, Some(Caps::BUILT));
-    let walked: Vec<_> = solver
-        .lang()
-        .walked
+    let all_walks = solver.lang().walked();
+    let walked: Vec<_> = all_walks
         .iter()
         .filter(|(func, _)| {
             graph.def(&sem.describe(*func, STYLE).id).unwrap().qname == "main.<locals>.h"
@@ -781,11 +786,17 @@ fn one_anonymous_target_per_site() {
         .collect();
     assert!(!walked.is_empty(), "h was not walked");
     for (func, key) in walked {
-        let mut fresh = TypeScript::new(&sem, STYLE).with_layer(Some(Caps::BUILT));
+        let fresh = TypeScript::new(&sem, STYLE).with_layer(Some(Caps::BUILT));
         let data = solver.lang().keys.borrow().data(*key).clone();
         *fresh.nested.borrow_mut() = solver.lang().nested.borrow().clone();
         let again = fresh.intern_key(data);
-        let summary = Lang::walk(&mut fresh, *func, &again, &Cancel::new());
+        let summary = Lang::walk(
+            &fresh,
+            *func,
+            &again,
+            &super::tests::Nothing,
+            &Cancel::new(),
+        );
         // `h` has one call site, `g()`
         assert_eq!(summary.sites.len(), 1, "the sites of h");
         let site = &summary.sites[0];
@@ -1308,7 +1319,7 @@ fn the_keys_of_dialog_are_printed() {
     let (solver, _) = solve_from(&sem, main, Some(Caps::BUILT));
     let lang = solver.lang();
     let mut keys: Vec<KeyId> = Vec::new();
-    for (func, key) in &lang.walked {
+    for (func, key) in &lang.walked() {
         if sem.describe(*func, STYLE).qname == "Dialog" && !keys.contains(key) {
             keys.push(*key);
         }
@@ -1340,7 +1351,7 @@ fn print_keys_of(lang: &TypeScript<'_>, sem: &Sem) {
     };
     for qname in list.split(',').filter(|name| !name.is_empty()) {
         let mut keys: Vec<KeyId> = Vec::new();
-        for (func, key) in &lang.walked {
+        for (func, key) in &lang.walked() {
             if sem.describe(*func, STYLE).qname == qname && !keys.contains(key) {
                 keys.push(*key);
             }
@@ -1406,7 +1417,7 @@ fn measure_contexts() {
             println!(
                 "  {label}  contexts {}  walks {}  cuts {:?}  {:.1} ms",
                 graph.contexts.len(),
-                solver.lang().walked.len(),
+                solver.lang().walked().len(),
                 graph.stats.cuts,
                 took.as_secs_f64() * 1000.0
             );

@@ -2,7 +2,7 @@
 //! bound; this file looks each one up in the book and puts the answer where the core wants it. `resolve` is in the final form it has on the first day
 //! (`docs/02-tree-rules/03-the-seam.md` §3): ask what was tracked on this path first (`resolve_from_env`, empty), the book otherwise.
 
-use analyzer_core::graph::{External, Reason, Site};
+use analyzer_core::graph::{Cut, External, Reason, Site};
 use analyzer_core::outline::DefKind;
 use analyzer_core::solve::{Cancel, SiteCalls, Summary, Target};
 
@@ -232,7 +232,7 @@ pub(crate) fn body<'b>(
     lang.mute(lang.walked_before(f));
     let summary = sites_of(lang, f, env, cancel);
     lang.mute(false);
-    if summary.complete {
+    if summary.cut.is_none() {
         lang.done(f);
     }
     summary
@@ -250,7 +250,7 @@ fn sites_of<'b>(lang: &Bend<'b>, f: DeclId, env: &Env<'_>, cancel: &Cancel) -> S
     let mut sites = Vec::new();
     for (at, item) in lang.items(f).into_iter().enumerate() {
         if cancel.is_cancelled() {
-            return Summary::cut(sites);
+            return Summary::cut(sites, cancel.reason().unwrap_or(Cut::Cancelled));
         }
         let from_eval = evaluated.get_mut(at).and_then(Option::take);
         let reached = match from_eval {

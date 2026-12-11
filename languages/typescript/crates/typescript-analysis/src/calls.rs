@@ -15,7 +15,7 @@ use std::sync::Arc;
 use analyzer_core::edit::MarkerStyle;
 use analyzer_core::graph::{Basis, DefInfo, EdgeTo, Entry, Graph, Site, StableDef};
 use analyzer_core::outline::DefKind;
-use analyzer_core::solve::{Budget, Cancel, Lang, Limits, Solver, Start, Summary};
+use analyzer_core::solve::{Ask, Budget, Cancel, Lang, Limits, Solver, Start, Summary};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::Project;
@@ -145,7 +145,7 @@ pub(crate) struct TypeScript<'p> {
     checker_busy_at_start: u64,
     /// Every `(func, key)` `Lang::walk` was asked for, in order: `calls/keyed.rs` walks each again alone.
     #[cfg(test)]
-    walked: Vec<(Func<'p>, KeyId)>,
+    walked: RefCell<Vec<(Func<'p>, KeyId)>>,
     /// What `measure_contexts` (`calls/keyed.rs`) asks of a solve: whether `key_of` masks the parameters a callee never reads, and every key data it made.
     #[cfg(test)]
     measure: RefCell<keyed::Measure>,
@@ -179,7 +179,7 @@ impl<'p> TypeScript<'p> {
             layer: None,
             checker_busy_at_start: sem.checker_busy(),
             #[cfg(test)]
-            walked: Vec::new(),
+            walked: RefCell::new(Vec::new()),
             #[cfg(test)]
             measure: RefCell::default(),
         }
@@ -408,6 +408,12 @@ impl<'p> TypeScript<'p> {
             .push((f, site, engine.to_vec(), by.to_vec(), field));
     }
 
+    /// Every `(func, key)` `Lang::walk` was asked for so far, in order.
+    #[cfg(test)]
+    pub(crate) fn walked(&self) -> Vec<(Func<'p>, KeyId)> {
+        self.walked.borrow().clone()
+    }
+
     /// The sites `note_emptied` was told, each def as the id the graph's edges carry, sorted and without repeats (one def walked in two contexts can empty
     /// the same site twice).
     #[cfg(feature = "__testing")]
@@ -616,6 +622,8 @@ impl<'p> Lang for TypeScript<'p> {
     const BASIS: Basis = Basis::Type;
     type Func = Func<'p>;
     type Key = Key;
+    type Ret = ();
+    type Counts = ();
 
     fn describe(&self, f: Self::Func) -> DefInfo {
         let info = self.sem.describe(f, self.style);
@@ -629,9 +637,21 @@ impl<'p> Lang for TypeScript<'p> {
         self.keys.borrow().digest(*key)
     }
 
-    fn walk(&mut self, f: Self::Func, key: &Self::Key, cancel: &Cancel) -> Summary<Self> {
+    fn pending(&self) {}
+
+    fn widest(&self) {}
+
+    fn count(&self, _: &()) {}
+
+    fn walk(
+        &self,
+        f: Self::Func,
+        key: &Self::Key,
+        _ask: &dyn Ask<Self>,
+        cancel: &Cancel,
+    ) -> Summary<Self> {
         #[cfg(test)]
-        self.walked.push((f, *key));
+        self.walked.borrow_mut().push((f, *key));
         // the layer on: this body's table, read once per program and kept (`Sem::flow`); off, nothing is read at all
         let def = self.sem.def_id(f);
         // this walk is the def's first in the request, or a later one under another key: body notes count in the first only
@@ -1093,6 +1113,15 @@ impl fmt::Display for Breakdown {
 
 #[cfg(test)]
 mod tests {
+    /// The handle of a test that walks one body alone: nothing is asked of it.
+    pub(crate) struct Nothing;
+
+    impl analyzer_core::solve::Ask<TypeScript<'_>> for Nothing {
+        fn returns(&self, _: Func<'_>, _: &KeyId) -> Option<()> {
+            None
+        }
+    }
+
     use std::collections::HashSet;
     use std::path::Path;
 
@@ -1199,12 +1228,12 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/two-keys");
         let sem = Sem::open(&root, Path::new("src/main.ts")).unwrap();
         let run = sem.entry("src/main.ts", "run", 0, STYLE).unwrap();
-        let mut lang = TypeScript::new(&sem, STYLE);
+        let lang = TypeScript::new(&sem, STYLE);
         let said = |lang: &TypeScript<'_>, key: &str| lang.notes.borrow().get(key).copied();
-        Lang::walk(&mut lang, run, &KeyId::OPEN, &Cancel::new());
+        Lang::walk(&lang, run, &KeyId::OPEN, &Nothing, &Cancel::new());
         assert_eq!(said(&lang, "uncovered_bind"), Some(1), "the first walk");
         // the same def again: its own `bind` is not counted twice
-        Lang::walk(&mut lang, run, &KeyId::OPEN, &Cancel::new());
+        Lang::walk(&lang, run, &KeyId::OPEN, &Nothing, &Cancel::new());
         assert_eq!(said(&lang, "uncovered_bind"), Some(1), "a later walk");
         // outside a walk: the flag is back, so a body note counts, and a context's note always does
         lang.note_body("probe_body");
@@ -1221,8 +1250,8 @@ mod tests {
             let f = sem
                 .entry("src/main.ts", "constArrowCalled", 0, STYLE)
                 .unwrap();
-            let mut lang = TypeScript::new(&sem, STYLE).with_layer(layer);
-            Lang::walk(&mut lang, f, &KeyId::OPEN, &Cancel::new());
+            let lang = TypeScript::new(&sem, STYLE).with_layer(layer);
+            Lang::walk(&lang, f, &KeyId::OPEN, &Nothing, &Cancel::new());
             // `def_id` gives a file a number; it does not read a table
             sem.has_flow(sem.def_id(f))
         };

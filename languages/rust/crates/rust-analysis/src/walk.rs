@@ -2,7 +2,7 @@
 //! file puts it where the core wants it. `resolve` is in the final form it has on the first day (`docs/02-tree-rules/03-the-seam.md` §3): ask what was
 //! tracked on this path first (`resolve_from_env`, empty), the engine's resolver otherwise.
 
-use analyzer_core::graph::{External, Reason, Site};
+use analyzer_core::graph::{Cut, External, Reason, Site};
 use analyzer_core::solve::{Cancel, SiteCalls, Summary, Target};
 
 use crate::calls::{self, Rust};
@@ -149,7 +149,7 @@ pub(crate) fn body<'a, 'p>(
         }
     }
     if read.cut {
-        Summary::cut(found)
+        Summary::cut(found, cancel.reason().unwrap_or(Cut::Cancelled))
     } else {
         Summary::complete(found)
     }

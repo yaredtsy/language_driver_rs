@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use analyzer_core::graph::{External, Reason, Site, StableDef};
+use analyzer_core::graph::{Cut, External, Reason, Site, StableDef};
 use analyzer_core::outline::DefKind;
 use analyzer_core::solve::{Cancel, SiteCalls, Summary, Target};
 use typescript_syntax::MarkerStyle;
@@ -113,7 +113,7 @@ fn body_of<'p>(
     let mut found = Vec::with_capacity(sites.len());
     for (index, site) in sites.into_iter().enumerate() {
         if cancel.is_cancelled() {
-            return Summary::cut(found);
+            return Summary::cut(found, cancel.reason().unwrap_or(Cut::Cancelled));
         }
         let (targets, emptied) = resolve(lang, f, index, env);
         if emptied {
