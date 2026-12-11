@@ -1,6 +1,6 @@
 # Note: what a context returns (TC6, and Rust's RC4)
 
-Status: **proposed 2026-12-11, for the owner's decision. Nothing built.** Amended the same day after Fable's review
+Status: **approved 2026-12-11 (D91: yes to the five questions of §10). Nothing built; step 2 prompt given.** Amended the same day after Fable's review
 (`~/.claude/projects/…/handoffs/ts-tc6/from-fable-01-note-review.md`, not in git): the joins and merges of a group (§5 rules 4a, 4b), what a walk counts (§5.1), a cut asked many times and what
 the limits count (§6), what a language may keep (§6.1), the round cut named `MaxRounds`, the rule of two said as it is (§3), RC4 aligned.
 
@@ -95,7 +95,7 @@ pub struct Summary<L> {
 ```
 
 The cuts: the round cap is the existing `Cut::MaxRounds` (`graph.rs`: "a fixpoint over a group of recursive functions stopped at its
-round limit", which no language marks today); the nesting cap is new, `Cut::MaxNesting`. `[check]` (mine, on V-NOC): a reason reaches the
+round limit", which Python marks today, `interp/core_graph.rs`); the nesting cap is new, `Cut::MaxNesting`. `[check]` (mine, on V-NOC): a reason reaches the
 wire as a string (`Cut::as_str`), and whether the driver accepts one it does not know is not checked.
 
 Five changes to every `impl Lang` (core's toys, testkit's toy, Rust, Bend, TypeScript): `type Ret = ()`, `type Counts = ()` (or the
@@ -133,7 +133,7 @@ value is one above its asker. Each frame remembers the lowest depth its walk (or
 | 4 | When the head of a group finishes, the group (head + parked members, in the order they were met) is **walked again**, every member, until no member's `returns` and no member's sites change and no member joined. Then all of them go into the memo at once | Python `resolve_group`, `set_current` |
 | 4a | **Join.** In a round, values have grown, so a member may ask a context it did not ask before. A context never met is walked on top of the stack; if it reads a member of the group in its rounds, it is parked under the group's head and is a member from the next round on. A join counts as a change | Python `joins`, `reader_joins`, `Resolved::Joined` |
 | 4b | **Merge.** In a round, a member reads a context still running **below** the group's head: the group is part of a larger cycle. Its rounds stop; every member is parked under that lower frame, and that frame's group walks them in its own rounds | Python `Resolved::Merged`, `park_all` |
-| 5 | It ends because a value is finite (TypeScript: at most 8 members, nested at most 2, `Wide` absorbs). Backstop: 32 rounds; past it every member's value is `widest()`, each member's summary is cut `Cut::MaxRounds`, `return_rounds_capped` is counted | Python `max_rounds`, `Gaps::CYCLE` |
+| 5 | It ends because a value is finite (TypeScript: at most 8 members, nested at most 2, `Wide` absorbs). Backstop: 32 rounds; past it every member's value is `widest()`, each member's summary is cut `Cut::MaxRounds`, counted in `stats.cuts` where it is drawn, as every cut | Python `max_rounds`, `Gaps::CYCLE` |
 | 6 | Reading "nothing yet" answers "nothing yet": a call of data returns data, a member of data is data. **This is the language's rule**, not core's, and every TypeScript `eval` arm must keep it ([`10-tc6`](../03-typescript/12-context-layer/10-tc6-return-values.md) §3.1 row 4). An early unknown would stick and depend on the order | Python's replay |
 
 A group exists only while a breadth-first step is running: at depth 0 the stack is empty again, every group is settled, and the BFS sees
@@ -175,7 +175,7 @@ moved into `Counts` or shown not to depend on an `ask` answer.
 | `max_depth` | stays the depth of the drawn tree. A value walk has its own cap, the stack: **`max_nesting`, default 64** (Bend's `MAX_NEST`; Python's `max_stack` is 256). Past it the walk is cut, `Cut::MaxNesting`, as Python does. Bend does not cut there: it queues the context and answers "nothing yet". Not taken: in a depth-first solver that is another round machine beside rule 4 |
 | a callee that was cut | `returns` answers `None`; the solver sets the asker's summary `cut` to the callee's reason. In a group: if any member read a cut, every member is cut (Python `settle`) |
 | a cut context asked many times in one request | **kept for the rest of the request**, with its reason, and answered `None` at once: a context cut by `max_contexts` or a cancel would be cut again, and walking it again at every ask (with everything above it that read it) is cost for nothing. Not kept across requests: the next request walks it again, as today. A context cut by `MaxNesting` is kept too, so the answer does not depend on how deep the next ask comes from (deterministic either way; simpler) |
-| counters | `stats.walks`, `stats.cuts` (with `MaxRounds`, `MaxNesting`), new `stats.value_walks` (walks made for a value), `return_rounds_capped`, and the largest group and its rounds in the measure, not in `Stats` |
+| counters | `stats.walks`, `stats.cuts` (with `MaxRounds`, `MaxNesting`, counted where a context is drawn, as today), new `Stats::value_walks` (walks made for a value; left out of the serialized output when 0, so no flat output moves). The groups capped, the largest group and its rounds are in the step 5 measure, not in `Stats` |
 | the order of visits | depth-first where a value is needed. Which contexts a cost limit cuts can differ from today **for a language that calls `ask`**. Still deterministic (source order). A language that never calls `ask` visits exactly as today |
 
 `[measure]` in step 5, on the TypeScript compiler and on vscode, in a **debug** build on a **32 MiB** thread (the driver's,
