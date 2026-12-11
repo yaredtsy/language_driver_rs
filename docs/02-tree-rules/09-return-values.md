@@ -237,3 +237,27 @@ why §4 leaves `Ret` to the language: TypeScript's may be a function's value or 
 3. A value walk counts toward the cost limits and not the budget; a cut context is kept for the rest of the request (§6): **yes / no**.
 4. `max_nesting` 64 as the first value, cut past it, measured in step 5: **yes / another number**.
 5. Bend stays as it is in TC6 (§9): **yes / move it too**.
+
+## 11. As built (step 2, 2026-12-11)
+
+`ae84351` (2a, the shape) and `350a436` (2b, the handle), reviewed by the supervisor the same day: accepted.
+
+- **2a**: `Lang`, `Ask`, `Summary { sites, returns, counts, cut }` as §4; every language `Ret = ()`, `Counts = ()`. Eight golden files
+  take `value_walks: 0` (a `Debug` print of `Stats`; serialized output unchanged): the two `straight-line.graph.stdout` (1 line each) and
+  TypeScript's six `context/*-off.txt` (one-line prints; each equal to the old file once the inserted text is removed, `cmp`).
+- **2b**: `core/analyzer-core/src/solve/engine.rs` (647 lines with comments), tests `solve/value_tests.rs` (541). The memo is a
+  `RefCell` never borrowed across a walk; `St` (frames, slots, parked members, cuts of this call, contexts read) is the handle's. Members are
+  walked in slot order (the order met). The BFS clears the slot table between its steps (every slot is final there, debug-asserted).
+- Proofs: core 181 + testkit 23, Rust 257 (14 ignored), Bend 209, TypeScript 706 (13 ignored); no snapshot moved in 2b. The reference
+  test: 20,000 seeded programs, 150,440 contexts, equal, 1.4 s. The four mutations fail named tests; (c)'s test was too weak at first
+  (nothing was walked after the early insert) and now also requires that the group ran rounds.
+
+Readings the coder made, accepted as rules:
+
+| | |
+|---|---|
+| the toy's join line | "call what `g` returns" cannot make a join (it asks `g`, not the functions in its value): the toy has `Each(g)`, ask `g` then each function in its value. The reference uses it too |
+| a cut stops the rounds | a group stops its rounds at the first cut a round reads and settles cut (Python runs on to its fixpoint). Every member is cut either way (§6), so the values a further round would give are never read |
+| a cut in this call | the context keeps its cut summary in the memo for the call; the next call walks it again. A cut summary is final once in a call and counts once; walked again in a later call, it counts again, as before |
+| rounds | 32 rounds after the first walk: a group that never settles is walked 33 times |
+| nesting in rounds | a round's walks run at the head's depth + 1, which the head passed, so `max_nesting` is not looked at again for them; `max_contexts` and the cancel are, before every round walk |

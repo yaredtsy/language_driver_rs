@@ -181,8 +181,8 @@ Small, each behind a counter that exists, done last and only if N8 or the sweep 
 
 | # | Do | Proof |
 |---|---|---|
-| 1 | the note; your decision | approved |
-| 2 | core: `Ret`, `Summary::returns`, the handle, the toy tests | core green; flat languages byte-identical |
+| 1 | the note; your decision | approved: D91, [`09-return-values`](../../02-tree-rules/09-return-values.md) (**done** 2026-12-11) |
+| 2 | core: `Ret`, `Summary::returns`, the handle, the toy tests | core green; flat languages byte-identical (**done** `ae84351`, `350a436`; 09 §11) |
 | 3 | `sem/flow.rs`: `returns`, `Expr::Call`, `await` | table snapshots |
 | 4 | `returns(g, key)`; `eval(Call)` | `return-instance`, `return-argument`, `return-object`, `return-hook`, `return-chain` |
 | 5 | cycles: the value so far, the rounds, nothing kept before a group is final; cuts; the nesting cap | `return-recursive`, `return-cycle` from both entries; the cut test |
