@@ -227,6 +227,13 @@ struct StubText {
     text: String,
 }
 
+/// The name printed for a stub file: the folder as the user typed it (a trailing `/` or `\` trimmed), `/`, the file name.
+/// `PathBuf::join` would use the platform's separator, so the same command would print differently on Windows.
+fn stub_file_name(dir: &str, path: &Path) -> String {
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    format!("{}/{file}", dir.trim_end_matches(['/', '\\']))
+}
+
 /// What the folders given with `--stubs` held: the files that could be read, in order, and a message for each path that could not.
 fn read_stub_folders(dirs: &[String]) -> (Vec<StubText>, Vec<String>) {
     let mut files = Vec::new();
@@ -254,12 +261,10 @@ fn read_stub_folders(dirs: &[String]) -> (Vec<StubText>, Vec<String>) {
         // name order, whatever order the disk lists them in (same input, same output)
         paths.sort();
         for path in paths {
+            let name = stub_file_name(dir, &path);
             match std::fs::read_to_string(&path) {
-                Ok(text) => files.push(StubText {
-                    origin: path.display().to_string(),
-                    text,
-                }),
-                Err(e) => unreadable.push(format!("cannot read {}: {e}", path.display())),
+                Ok(text) => files.push(StubText { origin: name, text }),
+                Err(e) => unreadable.push(format!("cannot read {name}: {e}")),
             }
         }
     }

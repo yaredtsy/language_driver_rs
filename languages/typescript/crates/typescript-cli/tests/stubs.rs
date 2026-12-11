@@ -68,6 +68,27 @@ fn check_with_no_problem_exits_0() {
 }
 
 #[test]
+fn a_folder_given_with_a_trailing_slash_prints_one_slash() {
+    let slashed = format!("{TWO}/");
+    let out = run(&[
+        "stubs",
+        "check",
+        SCENARIO,
+        "main.ts",
+        "--stubs",
+        &slashed,
+        "--no-shipped-stubs",
+    ]);
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("tests/fixtures/stubs/two/a-good.toml"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("two//"), "{stdout}");
+    assert_eq!(stdout, snapshot("check-two-no-shipped.stdout"));
+}
+
+#[test]
 fn a_missing_folder_is_said_on_stderr_and_the_others_are_still_read() {
     let out = run(&[
         "stubs",
