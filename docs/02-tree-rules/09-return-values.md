@@ -1,0 +1,174 @@
+# Note: what a context returns (TC6, and Rust's RC4)
+
+Status: **proposed 2026-12-11, for the owner's decision. Nothing built.** TC6 step 1
+([`03-typescript/12-context-layer/10-tc6-return-values.md`](../03-typescript/12-context-layer/10-tc6-return-values.md) §3). Whichever of
+TypeScript and Rust got here first writes the note; TypeScript did. Written from reading `core/analyzer-core/src/solve.rs`, every `impl Lang`
+(core's toys, `analyzer-testkit/src/toy.rs`, Rust, Bend, TypeScript), TypeScript's `calls.rs`, `eval.rs`, `sem/flow.rs`, `relevance.rs`,
+Python's `interp/solver.rs` and `interp/defer.rs`, and Bend's `eval.rs`. Every `[check]` is a claim to verify while building.
+
+## 1. Why
+
+To draw `pick().write()` inside `main`, the walk of `main` needs what `pick` returns, **during** its own walk. Core's solver cannot give
+that: `Lang::walk` returns the sites, and the solver visits the callees afterwards, breadth-first (`solve.rs` `graph_within`). `Summary` has
+no return value. In TypeScript today `sem/flow.rs` writes every call used as a value as `Expr::Unknown` (`expr_of`, the `CallExpression`
+arm), `await` is not looked through, and `Flow` has no `returns`.
+
+What it is worth (TC0's N8, `languages/typescript/engine/06-tc0-counts.md`): of the `function_typed_value` edges that come from a call's
+result, project functions are 978 of 1,007 in the private codebase and 1,609 of 1,616 in the TypeScript compiler. In V-NOC they are 33 of
+799 (the rest are library-made, TCL's and the stubs').
+
+## 2. What is there today, in three places
+
+| | Python (`interp/solver.rs`, `defer.rs`) | Bend (`bend-analysis/src/eval.rs`) | Core (`solve.rs`) |
+|---|---|---|---|
+| who walks a callee for its value | the solver, on demand, depth-first (`Solver::get`) | the language, in its own worklist beside core's solver (`eval::Run`) | nobody |
+| asked while in progress | `Pending`; a replay reads it as empty (round 0, `defer.rs` `no_values`) | the value so far, which starts as data (`Run::meet`) | — |
+| groups | the lowest running depth a walk read; a union-find of heads (`Heads`, ~35 lines) | none: a reader list per cell, re-run until no cell grows | — |
+| rounds | `resolve_group`, at most 32 (`max_rounds`), then `Unknown`, `Gaps::CYCLE`, `rounds_capped` | at most 64 evaluations per cell, then every cell top, `return_in_cycle` | — |
+| kept before final | nothing (`Parked`, `Resolving`) | nothing (written at the end of the request) | — |
+| limits, cancel | `cost_limit` before every walk: `max_stack` 256, contexts, per function, deadline; a cut is marked on the reader (`reader_read_cut`) and never reused | **none**: the worklist never looks at `Cancel`, `Limits` or `Budget` | before every walk the BFS makes |
+| size | ~540 + ~150 lines | ~200 lines of code | — |
+
+Bend is shape (a) of §3, and it shows the cost the plan predicted: its value walks are outside `max_contexts` and the cancel. Python is
+shape (b), but its machine parks walks and replays recorded operations, because a Python walk executes statements and cannot simply be run
+again. A TypeScript (and Rust) walk reads a `Flow`, which is data: **running the walk again is the whole replay**. So core takes Python's
+rule and none of its parking.
+
+## 3. The decision asked: (b), the solver answers
+
+| | (a) the language keeps its own table | (b) the solver answers "what does this context return?" |
+|---|---|---|
+| core | unchanged | `Lang` gains `type Ret`; `Summary` gains `returns`; `walk` receives a handle |
+| limits, cancel, counters | the value walks are outside them (Bend today) | one counter, one cut, one cancel |
+| a body walked | twice, or a second memo beside the solver's (Bend's `Kept`, V10b, exists to undo that) | once: one walk gives the sites and the value |
+| cycles | each language writes its own | once, in core, tested on a toy |
+| who uses it | one language | TypeScript at TC6, Rust at RC4, Bend if it moves (§9) |
+
+**Recommended: (b).** The rule of two is met: Python and Bend both have return values, and TypeScript and Rust both need them.
+
+## 4. The shape in core
+
+```rust
+pub trait Lang {
+    type Func: Copy + Eq + Hash;
+    type Key: Clone + Eq + Hash;
+    /// What a context gives back. `()` for a language without values.
+    type Ret: Clone + Eq;
+    fn describe(&self, f: Self::Func) -> DefInfo;
+    fn digest(&self, key: &Self::Key) -> [u8; 16];
+    /// "Nothing yet": the value of a context asked for while it is walked (§5 rule 1). `()` for a flat language.
+    fn pending(&self) -> Self::Ret;
+    /// The value of every member of a group past the round cap (§5 rule 5): the language's widest.
+    fn widest(&self) -> Self::Ret;
+    fn walk(&self, f: Self::Func, key: &Self::Key, ask: &dyn Ask<Self>, cancel: &Cancel) -> Summary<Self>;
+}
+
+/// What a walk may ask the solver.
+pub trait Ask<L: Lang + ?Sized> {
+    /// What `(g, key)` returns: final, or inside a cycle the value so far. `None` when the walk of `g` was cut: the asker is
+    /// marked as having read a cut (§6), by the solver, and treats the value as unknown.
+    fn returns(&self, g: L::Func, key: &L::Key) -> Option<L::Ret>;
+}
+
+pub struct Summary<L> {
+    pub sites: Vec<SiteCalls<L>>,
+    pub returns: L::Ret,
+    /// `None`: complete. `Some(why)`: cut by a cancel, or it read a callee that was cut (§6). Replaces `complete: bool`.
+    pub cut: Option<Cut>,
+}
+```
+
+Four changes to every `impl Lang` (core's toys, testkit's toy, Rust, Bend, TypeScript): `type Ret = ()`, `pending`/`widest` return `()`,
+`walk` takes `&self` and an `ask` it never calls, and `Summary::complete(…)` gives `returns: ()`. Each of the three languages already keeps
+its walk's state in `RefCell`s; core's toys push to a `Vec` and move it into a `RefCell`. That is the whole cost of the change for a
+language that does not use it.
+
+`Summary::cut: Option<Cut>` replaces `complete: bool` because today a summary that is not complete is reported as
+`cancel.reason().unwrap_or(Cut::Cancelled)` (`graph_within`): with return values a context can be incomplete because a callee was cut by
+`max_contexts`, and it must say so.
+
+> **🦀 Rust note: why `walk` becomes `&self` and the handle is `&dyn Ask`.** The solver owns the language (`Solver { lang, memo, … }`)
+> and calls `self.lang.walk(…)`. If `walk` took `&mut self`, the language would be borrowed exclusively for the whole walk, and the handle
+> could not walk a callee (that needs the language again) until the outer walk ends. A **shared** borrow (`&self`) can be handed out any
+> number of times at once, so the outer walk and the inner one can both hold `&L`. What each walk changes (counters, the key table) sits
+> behind `RefCell`, which checks the "one writer at a time" rule while the program runs instead of at compile time. The memo gets the
+> same treatment: the handle keeps it in a `RefCell` and borrows it only for a lookup or an insert, **never across the inner walk**, or the
+> inner walk's own insert would panic with "already borrowed". `&dyn Ask<Self>` (a trait object) rather than a generic parameter keeps
+> `walk` one function per language instead of one per handle type, and lets TypeScript pass the handle down through its `&dyn World`
+> (`eval.rs`), which is a trait object already.
+
+The other way the plan named (`walk` lends `&mut self` back for the inner call, a reborrow) is not taken: TypeScript evaluates through
+`&dyn World`, a shared reference, and it would have to thread a `&mut` through every `eval` arm.
+
+## 5. The rules
+
+The solver keeps a **stack** of the walks in progress: the walk the breadth-first loop started is at depth 0, and every walk made for a
+value is one above its asker. Each frame remembers the lowest depth its walk (or anything it asked) read while that depth was still running.
+
+| | Rule | From |
+|---|---|---|
+| 1 | Asking for a context that is **on the stack** answers its value so far, which starts as `pending()`: data, "nothing yet", never unknown. The asker's frame records that depth | Python round 0; Bend `Run::meet` |
+| 2 | A walk that ends having read only finished contexts (lowest depth = its own) is **final**: its summary goes into the memo | Python `finish_alone` |
+| 3 | A walk that read a lower running depth is **parked** under that frame, with its summary as the value so far; nothing goes into the memo. Reading a parked context answers its value so far and records its head's depth | Python `Parked`, `read_group_member` |
+| 4 | When the head of a group finishes, the group (head + parked members, in the order they were met) is **walked again**, every member, until no member's `returns` and no member's sites change. Then all of them go into the memo at once | Python `resolve_group`, `set_current` |
+| 5 | It ends because a value is finite (TypeScript: at most 8 members, nested at most 2, `Wide` absorbs). Backstop: 32 rounds; past it every member's value is `widest()`, each member's summary is marked `Cut::Rounds`, `return_rounds_capped` is counted | Python `max_rounds`, `Gaps::CYCLE` |
+| 6 | Reading "nothing yet" answers "nothing yet": a call of data returns data, a member of data is data. **This is the language's rule**, not core's, and every TypeScript `eval` arm must keep it ([`10-tc6`](../03-typescript/12-context-layer/10-tc6-return-values.md) §3.1 row 4). An early unknown would stick and depend on the order | Python's replay |
+
+A group exists only while a breadth-first step is running: at depth 0 the stack is empty again, every group is settled, and the BFS sees
+only final summaries. A context the BFS reaches later that a value walk already put in the memo is a reuse (`reuse_hits`), not a walk.
+
+Group heads are found as Python finds them: a parked context points at its head, and a head that is itself parked later points further
+down. A chain of `Vec<Option<usize>>` followed to its end, with path shortening, is about 30 lines: neither `petgraph` nor `ena` is in core's
+lockfile (only Rust's has `petgraph`), and a strongly-connected-parts pass needs the whole read graph, which a depth-first request never
+has. `[check]` in step 2: the toy rings of 2, 3 and 9 give the same values from every entry.
+
+> **🦀 Rust note: why "start empty and repeat" gives one answer.** Each context's value is a box that can only gain members. Start every
+> box empty, walk, and walk again whoever read a box that grew. Boxes only gain and there are finitely many members, so it stops; where it
+> stops is the smallest set of boxes that agrees with the code, and there is only one smallest. Starting a box as "unknown" (the largest
+> value) breaks that: whoever is read first keeps "unknown" for good, and which one that is depends on where the request entered.
+
+## 6. Limits, cancel, budget
+
+| Question | Answer |
+|---|---|
+| a value walk and the cost limits | `max_contexts`, `max_contexts_per_function` and the cancel are looked at **before every walk**, value walks included, exactly as before a BFS walk. A value walk counts in `stats.walks` |
+| a value walk and the budget | **it does not count toward the budget**. A budget says how much of the tree the request wants drawn; a caller's own edges must not depend on it, or a tree cut by a budget and continued would differ from the tree asked for whole (README rule 9) |
+| `max_depth` | stays the depth of the drawn tree. A value walk has its own cap, the stack: **`max_nesting`, default 64** (Bend's 64; Python's 256). Past it the walk is cut with `Cut::Nesting`. `[measure]` in step 5: the stack a 64-deep TypeScript value walk uses (a 2 MiB stack already aborts on deep code, [`../03-typescript/10-review-fixes.md`](../03-typescript/10-review-fixes.md)) |
+| a callee that was cut | `returns` answers `None`; the solver sets the asker's summary `cut` to the callee's reason; a cut summary is never reused (walked again, as today). In a group: if any member read a cut, every member is cut (Python `settle`) |
+| counters | `stats.walks`, `stats.cuts` (with `Cut::Rounds`, `Cut::Nesting`), new `stats.value_walks` (walks made for a value), `return_rounds_capped`, and the largest group and its rounds in the measure, not in `Stats` |
+| the order of visits | depth-first where a value is needed. Which contexts a cost limit cuts can differ from today **for a language that calls `ask`**. Still deterministic (source order). A language that never calls `ask` visits exactly as today |
+
+## 7. What a language does with it (TypeScript, for TC6 steps 3–5)
+
+- `sem/flow.rs`: `Flow::returns`, the expressions of the def's own `return`s and of an expression-bodied arrow; `Expr::Call(site)`;
+  `await e` read as `e`. A generator returns unknown, no `return` returns data, no body returns unknown.
+- `eval.rs`: an `Expr::Call` arm next to `Expr::New`. `World` gains `returns(def, key)`; the walk wraps `&TypeScript` and the `ask` in a
+  `World` (as `Quiet` wraps one today), and the test worlds answer unknown.
+- `type Ret = Value`; `pending()` is `Value::data()`; `widest()` is `Value::wide()`.
+- `relevance.rs`: `return` becomes a sink (TC3 step 6's note), or a parameter that is only returned stays unknown in every key.
+- The targets of a site are resolved once per walk and kept, so `f()()` costs one resolution of each.
+- With the layer off, TypeScript never calls `ask`: its graphs must not move.
+
+## 8. Proofs of step 2 (core)
+
+| | |
+|---|---|
+| a toy language with return values (`analyzer-core` tests) | the handle memoizes; a callee asked for mid-walk is walked once; rings of 2, 3 and 9 functions give the same values from every entry; nothing of a group is in the memo before it is final; a value walk counts toward `max_contexts` and not the budget; a cut callee marks its asker; the nesting cap cuts; the round cap marks and counts |
+| flat languages unchanged | every test of core, testkit, Rust, Bend and TypeScript green, and the snapshot files byte-identical (TypeScript with the layer on and off) |
+
+## 9. Not in this note
+
+- **Bend** keeps its worklist. Moving it onto the handle would bring its value walks under the limits (§2's gap), and is a Bend change of
+  its own, if the owner wants it. Bend's stale reference to `eval::MAX_ROUNDS` (`calls.rs` `RETURN_IN_CYCLE`) is noted here, not fixed.
+- **Python** keeps its solver (it does not implement `Lang`).
+- **Rust's RC4** uses the same handle; its `Ret` is its own.
+- A memo that outlives a request ([`03-design.md`](../03-typescript/12-context-layer/03-design.md) §15.1): TC6 step 9 measures one "expand
+  this node" request and says whether it is needed.
+
+## 10. For the owner
+
+1. (b), the solver answers, as §4: **yes / no**.
+2. `walk(&self, …, ask: &dyn Ask<Self>, …)` for every language, and `Summary::cut: Option<Cut>` in place of `complete: bool`: **yes / no**.
+3. A value walk counts toward the cost limits and not the budget (§6): **yes / no**.
+4. `max_nesting` 64 by default, measured in step 5: **yes / another number**.
+5. Bend stays as it is in TC6 (§9): **yes / move it too**.

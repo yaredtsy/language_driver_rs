@@ -51,6 +51,13 @@ returns(g, key) = join(eval(e) for e in flow(g).returns), in the env of (g, key)
 
 ## 3. What that asks of the solver
 
+> **The note is written (2026-12-11): [`02-tree-rules/09-return-values.md`](../../02-tree-rules/09-return-values.md), waiting for the
+> owner's decision.** It answers this section from the code as it is after TC5 and W2, and changes three things here: the borrow is
+> answered by `walk(&self, …, ask: &dyn Ask<Self>, …)` (every language already keeps its walk state in `RefCell`s), not a reborrow; groups are
+> found as Python finds them (a chain of heads, ~30 lines), not with `petgraph` or `ena` (neither is in core's lockfile); and Bend's
+> worklist (`bend-analysis/src/eval.rs`, built after this file was written) is shape (a), with its value walks outside the limits and the
+> cancel, which is the cost (a) was predicted to have. The rest of this section stands as the plan's reasoning.
+
 Core's flat solver calls `walk(f, key)` and gets sites back. `walk` cannot ask anything about a callee. To evaluate `pick().write()`
 in `main`, the walk of `main` needs `returns(pick, key)` **during** its own walk.
 
