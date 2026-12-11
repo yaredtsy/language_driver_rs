@@ -13,7 +13,7 @@ use analyzer_core::solve::{Budget, Cancel};
 
 use crate::calls::{Options, graph_within};
 use crate::sem::Stamps;
-use crate::{OpenError, Project};
+use crate::{OpenError, Project, Stubs};
 
 /// A loaded project and how to read it. `Send` and not `Sync`, like the `Project` it holds: it moves to a worker thread, and two threads cannot ask
 /// it at once.
@@ -22,6 +22,8 @@ pub struct Session {
     root: PathBuf,
     file: PathBuf,
     options: Options,
+    /// Its own copy, for rebuilds: the project is dropped before a rebuild and is gone while the session is lost.
+    stubs: Stubs,
     /// `None` while the last rebuild failed: `lost` says why.
     project: Option<Project>,
     lost: Option<OpenError>,
@@ -43,12 +45,26 @@ pub struct Refreshed {
 impl Session {
     /// Loads the project that owns `file` (see [`Project::open`]). `options` are the limits and the marker style of every request. A first load that fails
     /// gives no session: open again when asked again. Only a session that was open once can lose its program and get it back.
+    ///
+    /// The stubs are the shipped ones; [`Session::open_with`] gives others.
     pub fn open(root: &Path, file: &Path, options: Options) -> Result<Session, OpenError> {
-        let (built, paths) = Project::open_tracked(root, file);
+        Session::open_with(root, file, options, Stubs::shipped())
+    }
+
+    /// [`Session::open`] with the given `stubs` (see [`Project::open_with`]): the library behaviour the program is analysed with. The session keeps
+    /// them for its life, rebuilds included; there is no way to change them, so a caller whose stub files changed opens a new session.
+    pub fn open_with(
+        root: &Path,
+        file: &Path,
+        options: Options,
+        stubs: Stubs,
+    ) -> Result<Session, OpenError> {
+        let (built, paths) = Project::open_tracked(root, file, stubs.clone());
         Ok(Session {
             root: root.to_path_buf(),
             file: file.to_path_buf(),
             options,
+            stubs,
             project: Some(built?),
             lost: None,
             stamps: Stamps::of_all(&paths),
@@ -82,7 +98,7 @@ impl Session {
     fn rebuild(&mut self, before: Stamps) -> Refreshed {
         // The old program is freed first, so two are never alive at once. (`None` drops the `Project`, and `Sem`'s `Drop` gives the program back.)
         self.project = None;
-        let (built, paths) = Project::open_tracked(&self.root, &self.file);
+        let (built, paths) = Project::open_tracked(&self.root, &self.file, self.stubs.clone());
         // A path the session knew keeps the stamp from before the build: a file saved while the build ran is then seen by the next look. A new path is
         // stamped now.
         self.stamps = before.after_build(&paths);
@@ -198,6 +214,65 @@ mod tests {
             .collect();
         assert_eq!(names.len(), 1, "{names:?}");
         names.pop().unwrap()
+    }
+
+    /// Step 4 of S1: nothing reads a row yet, so the stubs given at open change no graph; and a rebuild keeps the ones the session was opened with.
+    #[test]
+    fn stubs_given_at_open_are_kept_by_a_reload_and_change_no_graph() {
+        let root = project("stubs-kept");
+        let (stubs, problems) = Stubs::none().with(&[(
+            "m.toml",
+            "format = 1\npackage = \"p\"\n\n[[function]]\nmodule = \"p\"\nname = \"a\"\nflow = [\"arg0 -> return\"]\n",
+        )]);
+        assert!(problems.is_empty());
+        let mut options = Options::new(MarkerStyle::docstring("ID"));
+        options.precision = Precision::Default;
+        let mut mine =
+            Session::open_with(&root, Path::new("src/main.ts"), options, stubs.clone()).unwrap();
+        let plain = open(&root);
+        assert_eq!(mine.stubs.digest(), stubs.digest());
+        assert_ne!(mine.stubs.digest(), plain.stubs.digest());
+        assert_eq!(callee_calls(&mine), callee_calls(&plain));
+        let entry = Entry::Def {
+            qualname: "main",
+            occurrence: 0,
+        };
+        let ask = |s: &Session| s.graph("src/main.ts", &entry, &Budget::default(), &Cancel::new());
+        assert_eq!(ask(&mine), ask(&plain));
+
+        assert!(mine.reload().reopened);
+        assert_eq!(mine.stubs.digest(), stubs.digest());
+        assert_eq!(
+            mine.project().unwrap().stubs().digest(),
+            stubs.digest(),
+            "the rebuilt project holds them"
+        );
+        assert_eq!(ask(&mine), ask(&plain));
+    }
+
+    #[test]
+    fn a_project_opened_with_no_stubs_gives_the_graph_of_open() {
+        let root = project("stubs-kept");
+        let mut options = Options::new(MarkerStyle::docstring("ID"));
+        options.precision = Precision::Default;
+        let entry = Entry::Def {
+            qualname: "main",
+            occurrence: 0,
+        };
+        let graph = |project: &Project| {
+            crate::call_graph(project, "src/main.ts", &entry, &options, &Cancel::new())
+        };
+        let plain = Project::open(&root, Path::new("src/main.ts")).unwrap();
+        let none = Project::open_with(&root, Path::new("src/main.ts"), Stubs::none()).unwrap();
+        assert!(graph(&plain).is_some());
+        assert_eq!(graph(&plain), graph(&none));
+    }
+
+    fn assert_send<T: Send>() {}
+
+    #[test]
+    fn a_session_with_stubs_is_still_send() {
+        assert_send::<Session>();
     }
 
     /// Case 13. The build reads `lib.ts` as it is, and `lib.ts` is saved again before the build ends. That `refresh` may give either tree (the program holds

@@ -16,7 +16,7 @@ stubs
 │     │                                is fixed
 │     ├── S1  the format, the parser ─ rows as data; no engine ─────────────────────────── 05-s1-the-format-and-the-parser.md
 │     ├── S2  finding the function ─── a row → the library's declaration; two commands ─── 06-s2-finding-the-function.md
-│     ├── W2  links by name ────────── `record()` reaches the def `record`: the first ──── 07-w2-links-by-name.md
+│     ├── W2  links by name ────────── `record()` reaches the def `record` (DONE) ──────── 07-w2-links-by-name.md
 │     │                                user of rows
 │     ├── S3  values through a call ── after TC6: `useMemo`, `Effect.gen`, `yield*` ────── 08-s3-values-through-a-library.md
 │     ├── S4  keys ─────────────────── services, React context: this is W3 ─────────────── 09-s4-keys-and-services.md
@@ -91,7 +91,7 @@ where a row comes from                         who writes it
 
 | | |
 |---|---|
-| built | nothing |
+| built | **S1** (2026-12-08, branch `ts-stubs-s1`, `75d11cf`..`cff7620`): the format, its reader, `react.toml`, `--stubs`, `stubs check`; no row is used yet. **S2** (2026-12-10, same branch, `62611de`..`4260788`, 705 / 0 / 13): a row finds its function, `row_at`, the derived classes, `stubs check` loads the project, `stubs missing`; still no row is used. User's guide: [`languages/typescript/docs/stubs.md`](../../../languages/typescript/docs/stubs.md) |
 | decided (D82) | no search for implementations; library behaviour is described by rows, shipped and user-written; data, TOML; a bad row is skipped and reported; the format is fixed only after S0 |
 | measured so far | text counts on T3 Code and V-NOC ([02](02-the-conditions.md)); one probe of how the analyzer names a library function today ([03](03-the-design.md) §3) |
 | yours | the questions of [11](11-steps-and-decisions.md) §3. The first one that blocks anything is Q-ST1 (what a key gives when nobody provided it), and it blocks only S4 |

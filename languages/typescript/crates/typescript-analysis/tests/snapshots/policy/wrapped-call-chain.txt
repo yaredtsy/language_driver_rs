@@ -1,0 +1,5 @@
+== callChain
+callChain
+edges:
+callChain | bound | unresolved function_typed_value
+callChain | curried | unresolved function_typed_value

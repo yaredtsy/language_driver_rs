@@ -1,0 +1,26 @@
+stubs/react.toml (shipped): 2 rows: 2 matched, 0 idle, 0 broken
+../typescript-analysis/tests/fixtures/stubs/match/stubs/bundled.toml: 6 rows: 5 matched, 0 idle, 1 broken
+../typescript-analysis/tests/fixtures/stubs/match/stubs/bundled.toml:4: JSON.stringify: matched: bundled:///libs/lib.es5.d.ts:1169 (2 declarations)
+../typescript-analysis/tests/fixtures/stubs/match/stubs/bundled.toml:9: console.log: matched: bundled:///libs/lib.dom.d.ts:43766
+../typescript-analysis/tests/fixtures/stubs/match/stubs/bundled.toml:14: Promise.resolve: matched: bundled:///libs/lib.es2015.promise.d.ts:64 (3 declarations)
+../typescript-analysis/tests/fixtures/stubs/match/stubs/bundled.toml:19: Promise.then: matched: bundled:///libs/lib.es5.d.ts:1555
+../typescript-analysis/tests/fixtures/stubs/match/stubs/bundled.toml:24: nope: broken: no global nope
+../typescript-analysis/tests/fixtures/stubs/match/stubs/bundled.toml:29: toolbox.run: matched: node_modules/lib/index.d.ts:20
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml: 13 rows: 9 matched, 2 idle, 2 broken
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:5: id: matched: node_modules/lib/Tools.d.ts:1
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:10: Tools.id: matched: node_modules/lib/Tools.d.ts:1
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:10: Tools.id: clashes with ../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:5 on node_modules/lib/Tools.d.ts:1; that row is used
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:15: hid: matched: node_modules/lib/Hidden.d.ts:1
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:20: x: idle: the module "lib/Unused" is the file node_modules/lib/Unused.d.ts, which this program does not hold
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:25: nope: broken: the module "lib/Tools" has no export "nope"
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:30: over: matched: node_modules/lib/Tools.d.ts:6 (3 declarations)
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:35: Svc.of: matched: node_modules/lib/index.d.ts:6
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:40: Box.put: matched: node_modules/lib/index.d.ts:8
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:45: useCallback: matched: node_modules/@types/react/index.d.ts:4
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:50: React.useCallback: broken: the module "react" has no export "React"
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:55: f: idle: the module "nowhere/at-all" resolves to no file
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:60: keep(): matched: node_modules/lib/Tools.d.ts:2
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:65: Key: matched: node_modules/lib/index.d.ts:9
+../typescript-analysis/tests/fixtures/stubs/match/stubs/rows.toml:65: Key: "key(this) -> this.result" read; not used by this version
+../typescript-analysis/tests/fixtures/stubs/match/stubs/user-react.toml: 1 row: 1 matched, 0 idle, 0 broken
+../typescript-analysis/tests/fixtures/stubs/match/stubs/user-react.toml:5: memo: matched: node_modules/@types/react/index.d.ts:5

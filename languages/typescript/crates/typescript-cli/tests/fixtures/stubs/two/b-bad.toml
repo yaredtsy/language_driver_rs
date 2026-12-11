@@ -1,0 +1,12 @@
+format = 1
+package = "wrap-lib"
+
+[[function]]
+module = "wrap-lib"
+name = "wrap"
+wraps = ["return wraps arg0"]
+
+[[function]]
+module = "wrap-lib"
+name = "poke"
+flow = ["return -> arg0"]

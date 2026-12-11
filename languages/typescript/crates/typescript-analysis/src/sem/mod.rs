@@ -13,7 +13,7 @@
     )
 )]
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
@@ -32,7 +32,7 @@ use tsrs_vfs::{FS, bundled, cachedvfs, osvfs, trackingvfs};
 
 use typescript_syntax::{Def, DefKind, Dialect, MarkerStyle, Outline, Placement, Span};
 
-use crate::OpenError;
+use crate::{OpenError, Stubs};
 
 mod collect;
 #[cfg(test)]
@@ -42,12 +42,14 @@ mod field;
 mod flow;
 mod handed;
 mod hierarchy;
+mod missing;
 mod project;
 /// What a site calls, and what a def is (TS4 step 3). The resolver is a port of `tsrs_ls`'s `resolve_call_hierarchy_declaration` (`callhierarchy.rs`, a
 /// private module there, so it cannot be called: S-TS3 in `ENGINE.md`), which is what "follow the engine" (D7) means for a call: from the callee
 /// expression, a declaration that is itself callable, else the declaration of the symbol the checker finds there, once.
 mod resolve;
 mod stamps;
+mod stubs;
 #[cfg(test)]
 mod tests;
 mod uncovered;
@@ -108,16 +110,28 @@ pub(crate) struct FileDefs {
     /// the same text is named by where it is (D34), so a def's id is the same in every request, whatever else the request reaches. `false` for a def with no
     /// marker.
     pub(crate) owns_marker: Vec<bool>,
+    /// The wrapped defs (`Def::wrappers` not empty) by their `name_range`, which is the holder's name: the index into `outline.defs`. Read by key only, never
+    /// iterated (rule 9), so `wrapped_def_named_at` is a lookup, not a scan of the file's defs for each name the layer reads.
+    wrapped_by_name: HashMap<Span, usize>,
 }
 
 impl FileDefs {
+    /// The map of `wrapped_by_name` for an outline.
+    fn wrapped_by_name_of(outline: &Outline) -> HashMap<Span, usize> {
+        let mut map = HashMap::new();
+        for (index, def) in outline.defs.iter().enumerate() {
+            if !def.wrappers.is_empty() {
+                // 🦀 `entry().or_insert` keeps the first def when two have one name span, as the scan it replaces (`position`) found the first.
+                map.entry(def.name_range).or_insert(index);
+            }
+        }
+        map
+    }
+
     /// The def the outline made of a function written inside the call that the holder named at `name` holds (`Def::wrappers` not empty): `make` for
     /// the name `make` in `const make = gen(function* () { … })`. The holder's name is the def's `name_range`.
     pub(crate) fn wrapped_def_named_at(&self, name: Span) -> Option<usize> {
-        self.outline
-            .defs
-            .iter()
-            .position(|def| !def.wrappers.is_empty() && def.name_range == name)
+        self.wrapped_by_name.get(&name).copied()
     }
 }
 
@@ -237,6 +251,8 @@ impl<'p> Func<'p> {
 
 pub struct Sem {
     root: PathBuf,
+    /// The file the program was opened for, as the engine spells it: what a stub row's module is resolved from (`stubs.rs`).
+    entry: String,
     /// The program is freed by `Drop`. A `P<…>` taken from it must not outlive `self`.
     program: &'static Program,
     /// Every config file that fed this program: the ones the owner search read (a broken one too) and the ones they extend. Relative to the root
@@ -257,6 +273,14 @@ pub struct Sem {
     bodies: RefCell<HashMap<P<Node>, Arc<Body>>>,
     /// The numbers the defs of this program are given, and the table of each def's body (`Sem::flow`).
     flows: flow::Flows,
+    /// What the stub rows say about this program's libraries, made by the first caller of `Sem::matched` (`stubs.rs`).
+    matched: OnceCell<stubs::Matched>,
+    /// The library behaviour (rows) this program is analysed with: given by `with_stubs` when the project is opened and kept for the program's life.
+    /// `Sem::open` alone has none, which is what every release before stubs did. The resolver asks it (`wrapped_named`), so it is `Sem`'s and not `Project`'s.
+    stubs: Stubs,
+    /// For each holder declaration, what the rule of `07-w2-links-by-name.md` §2 says of it (`handed.rs`, `wrapped_named`): one answer per holder, not per
+    /// site. Read by key only, never iterated (rule 9), as `bodies` is.
+    wrapped_rule: RefCell<HashMap<P<Node>, handed::Held>>,
     // Fields drop in this order, after `Drop::drop` has freed the program: the loaders' regions, then the program's own.
     _loaders: Arc<ProgramRegions>,
     region: Region,
@@ -269,6 +293,18 @@ impl Sem {
     /// with type errors is not an error.
     pub fn open(root: &Path, file: &Path) -> Result<Sem, OpenError> {
         Sem::open_tracked(root, file).0
+    }
+
+    /// This program with `stubs` as its library rows (a program opened by `open` has none). Called once, right after the program is built, before any
+    /// request: the table of matches (`matched`) is built from them by the first caller and kept.
+    pub(crate) fn with_stubs(mut self, stubs: Stubs) -> Sem {
+        self.stubs = stubs;
+        self
+    }
+
+    /// The stubs this program was given.
+    pub(crate) fn stubs(&self) -> &Stubs {
+        &self.stubs
     }
 
     /// `open`, and the paths a later look must stamp to know the program is out of date (`docs/03-typescript/11-step6-text-and-disk.md` §4), sorted, with
@@ -374,6 +410,7 @@ impl Sem {
             .collect();
         let config_file = config_name.as_ref().map(|name| relative_to(&root, name));
         let sem = Sem {
+            entry: to_engine_path(file),
             root,
             program,
             config_files,
@@ -384,6 +421,9 @@ impl Sem {
             file_defs: RefCell::new(HashMap::new()),
             bodies: RefCell::new(HashMap::new()),
             flows: flow::Flows::new(),
+            matched: OnceCell::new(),
+            stubs: Stubs::none(),
+            wrapped_rule: RefCell::new(HashMap::new()),
             _loaders: loaders,
             region,
         };
@@ -488,11 +528,13 @@ impl Sem {
             .filter_map(|(index, node)| Some((((*node)?), index)))
             .collect();
         let owns_marker = marker_owners(&outline);
+        let wrapped_by_name = FileDefs::wrapped_by_name_of(&outline);
         let made = Arc::new(FileDefs {
             outline,
             nodes,
             def_of,
             owns_marker,
+            wrapped_by_name,
         });
         self.file_defs
             .borrow_mut()
@@ -556,6 +598,7 @@ impl Sem {
             nodes,
             def_of,
             owns_marker: defs.owns_marker.clone(),
+            wrapped_by_name: defs.wrapped_by_name.clone(),
         });
         for cached in self
             .file_defs

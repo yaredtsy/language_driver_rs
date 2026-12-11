@@ -13,6 +13,7 @@ mod relevance;
 mod scratch;
 mod sem;
 mod session;
+mod stubs;
 mod trust;
 mod value;
 mod walk;
@@ -30,6 +31,10 @@ pub use analyzer_core::wire::{Frame, LineSpan, Sources, WireOptions, WireStyle, 
 pub use calls::{Breakdown, Options, Precision, breakdown, call_graph};
 pub use key::CONTEXT_ID_VERSION;
 pub use session::{Refreshed, Session};
+pub use stubs::{
+    MissingStub, StubClash, StubFile, StubProblem, StubProblemKind, StubReport, StubRow, StubState,
+    Stubs,
+};
 pub use typescript_syntax::{DefKind, MarkerStyle, Placement, Span};
 
 /// Config, package and lock files whose change means "load again". The last two are bun's text and binary lock files.
@@ -78,6 +83,7 @@ fn matches_a_glob(path: &str) -> bool {
 
 /// A loaded TypeScript / JavaScript program. Dropping it frees the program.
 pub struct Project {
+    /// The program, which also holds the library behaviour written as rows (`Sem::stubs`): the resolver asks them.
     sem: sem::Sem,
 }
 
@@ -86,19 +92,53 @@ impl Project {
     /// searching no higher than `root`. With none, an inferred project: `file` alone is the root and its imports pull in the rest. A
     /// project that loads with type errors is not an error. A file that is not under `root` once `..` is resolved is [`OpenError::OutsideRoot`]:
     /// project code is under the root (D33), and the tree of a file beside it would name the machine's paths.
+    ///
+    /// The stubs are the shipped ones; [`Project::open_with`] gives others.
     pub fn open(root: &Path, file: &Path) -> Result<Project, OpenError> {
+        Project::open_with(root, file, Stubs::shipped())
+    }
+
+    /// [`Project::open`] with the given `stubs`: the library behaviour (rows read from stub files, see [`Stubs`]) this program is analysed with. A caller
+    /// that has none of its own uses `open`, which gives [`Stubs::shipped`]; [`Stubs::none`] is what every release before stubs did. The stubs belong
+    /// to the program and live as long as it does.
+    pub fn open_with(root: &Path, file: &Path, stubs: Stubs) -> Result<Project, OpenError> {
         Ok(Project {
-            sem: sem::Sem::open(root, file)?,
+            sem: sem::Sem::open(root, file)?.with_stubs(stubs),
         })
+    }
+
+    /// What each row of the stubs this program was opened with found in it: matched to declarations, idle (its library is not in the program) or broken
+    /// (its library has no such name), with the rows that name one declaration twice. The table is built by the first call and kept for the life of the
+    /// program, so asking again gives an equal report and costs no search. Files are in the order of `stubs check`: shipped first, then the user's by name.
+    pub fn stubs_report(&self) -> StubReport {
+        self.sem.stub_report()
+    }
+
+    /// The library functions that have no row (in these stubs) and that the project's calls give a function to, or use the value of: what to write a row
+    /// for, most calls first. It reads every file of the project, so it is a command's question and never part of a request.
+    pub fn stubs_missing(&self) -> Vec<MissingStub> {
+        self.sem.stubs_missing()
+    }
+
+    /// The stubs this program was opened with.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by S3"))]
+    pub(crate) fn stubs(&self) -> &Stubs {
+        self.sem.stubs()
     }
 
     /// `open`, and the paths a [`Session`] stamps to know the program is out of date (`Sem::open_tracked`), given when the build fails too.
     pub(crate) fn open_tracked(
         root: &Path,
         file: &Path,
+        stubs: Stubs,
     ) -> (Result<Project, OpenError>, Vec<String>) {
         let (built, paths) = sem::Sem::open_tracked(root, file);
-        (built.map(|sem| Project { sem }), paths)
+        (
+            built.map(|sem| Project {
+                sem: sem.with_stubs(stubs),
+            }),
+            paths,
+        )
     }
 
     /// The project's own code, relative to the root with `/`, sorted: source code under the root (D33). Left out: `node_modules`, declaration files

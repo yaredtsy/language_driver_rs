@@ -153,26 +153,51 @@ fn every_def_without_a_former_name_is_led_to_by_the_body_it_is_written_in() {
     );
 }
 
-const LED_TO: usize = 21;
-const IN_A_CLASS_BODY: usize = 2;
+const LED_TO: usize = 33;
+const IN_A_CLASS_BODY: usize = 3;
 
-/// The rows `wrapped-call` and `wrapped-jsx`: the wrapping call's own result is a library-made function, counted once, as before W1.
+/// The rows `wrapped-call` and `wrapped-jsx`: the wrapping call's own result is a library-made function, counted once, as before W1, **unless** W2 reaches the
+/// def: a call of `record` is the def (`src/call.ts`, class 2), so it counts 0; `<Fwd />` stays a leaf (`forwardRef` is class 3 and has no row in the fixture),
+/// so `src/fwd.tsx` still counts 1.
 #[test]
 fn the_library_made_function_is_counted_where_the_rows_say() {
     let root = fixtures().join("wrapped");
-    for (file, entry) in [("src/call.ts", "caller"), ("src/fwd.tsx", "Page")] {
-        let project = Project::open(&root, Path::new(file)).unwrap();
-        let graph = call_graph(
-            &project,
-            file,
-            &Entry::Def {
-                qualname: entry,
-                occurrence: 0,
-            },
-            &engine_options(),
-            &Cancel::new(),
-        )
-        .unwrap();
-        assert_eq!(breakdown(&graph).library_made, 1, "{file} {entry}");
+    for (file, entry, counted) in [("src/call.ts", "caller", 0), ("src/fwd.tsx", "Page", 1)] {
+        let graph = graph_of(&root, file, entry);
+        assert_eq!(breakdown(&graph).library_made, counted, "{file} {entry}");
     }
+}
+
+/// The graph of `entry` of `file` in the fixture project `root`, the layer off, with the fixture's own stubs.
+fn graph_of(root: &Path, file: &str, entry: &str) -> typescript_analysis::Graph {
+    let project = common::open_fixture(root, Path::new(file)).unwrap();
+    call_graph(
+        &project,
+        file,
+        &Entry::Def {
+            qualname: entry,
+            occurrence: 0,
+        },
+        &engine_options(),
+        &Cancel::new(),
+    )
+    .unwrap()
+}
+
+/// Row `wrapped-call-chain`: the two names hold what no wrapper returned (`.bind(null)` after the wrapping call, a call of its result), so each of the two sites
+/// is counted `wrapped_call_not_outermost`. `callIdentity` (`const f = id(…)`, the wrapping call is the whole value) counts none, and the key is not in the
+/// stats at all (a counter is said only when above 0).
+#[test]
+fn a_wrapper_that_is_not_the_whole_value_is_counted() {
+    let root = fixtures().join("wrapped");
+    let count = |file: &str, entry: &str| {
+        graph_of(&root, file, entry)
+            .stats
+            .language
+            .get("wrapped_call_not_outermost")
+            .copied()
+            .unwrap_or(0)
+    };
+    assert_eq!(count("src/w2_chain.ts", "callChain"), 2);
+    assert_eq!(count("src/w2_identity.ts", "callIdentity"), 0);
 }

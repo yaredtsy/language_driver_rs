@@ -1,0 +1,32 @@
+format = 1
+package = "match"
+
+[[function]]
+module = "typescript:lib"
+name = "JSON.stringify"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "typescript:lib"
+name = "console.log"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "typescript:lib"
+name = "Promise.resolve"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "typescript:lib"
+name = "Promise.then"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "typescript:lib"
+name = "nope"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "lib"
+name = "toolbox.run"
+flow = ["arg0 -> return"]

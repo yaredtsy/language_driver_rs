@@ -1,0 +1,4 @@
+== callOther
+callOther
+edges:
+callOther | p | external wrapkit program()

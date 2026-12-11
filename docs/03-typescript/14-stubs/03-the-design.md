@@ -240,7 +240,7 @@ and the shipped rows are inside the binary, so they change with it. Two things a
 | **a form of a step**: `store(sel)` against `store()` | zustand: 242 and 11 sites on V-NOC | the made function's type has both forms: `(): S` and `<U>(selector: (state: S) => U): U` (read in zustand's `react.d.ts`), and the second is class R at that call. So a call of the made function may be answered from its own resolved signature, with no word. Not tried. And the row draws nothing until a store's actions are defs ([`13-wrapped-functions/10`](../13-wrapped-functions/10-w1c-members-written-in-place.md)) |
 | **a form of the row's own call**: `Effect.map(self, f)` against `Effect.map(f)` | 116 names on T3 | every one tried draws nothing outside a chain. Decided with the chain |
 
-**The rule that makes waiting safe: a file that is valid today means the same in every later version.** A new word, a new field or a
+**From 1.0.0 (D90; before it, any part may change when the change pays, named in the tag notes): a file that is valid today means the same in every later version.** A new word, a new field or a
 new derived class may add meaning. It may not change what an existing row says. So a row with no word for a form is about every
 form (§3.2 point 1), for good. An older analyzer that meets a newer file reports the unknown word or field with its line and skips
 that row or that file (§7): loud, never half-read. `format` changes only if this rule ever has to be broken.
@@ -363,10 +363,11 @@ What keeps the rule from being a trap for the person who writes a row:
   loaded, and 212 other files of the package are. A function is found through the module that declares it."
 - The shipped files have a test: every row is matched when only its own module is imported (S5, "keeping shipped files true").
 
-**Not checked:** how `stubs missing` gets the import spelling of a declaring file that the project itself never imported by name (a
-project that writes only `from "effect"`). The spike's row column is built from the spellings the project wrote. Whether tsrs has, at
-the pin, the function an editor uses to write an import for a file is a `[check]` for S2. Until it is answered, `stubs missing` prints
-the spelling the project used and marks the row "through a re-export".
+**Checked in S2 step 6 (2026-12-10, `2d493bf`):** tsrs has the function an editor uses, `get_module_specifiers`. For a package's
+main file it answers the bare name (`pkg`); for a file the package's `exports` hides it answers a relative path
+(`../node_modules/pkg/internal/impl`), which a row cannot use. So `stubs missing` asks it first, then tries the bare modules of the
+same package that the project imports, and keeps a module only when a row naming it would match the declaration. With none, it prints
+the declaring file's path, marked `(no module a row can name)` ([06](06-s2-finding-the-function.md) §6).
 
 ### 3.4 A project with no dependencies installed
 
@@ -426,7 +427,10 @@ that the value is taken after the program ran, and on a key it is where the read
 
 A wrapped def is compared by the type of its **holder**: for `const record = Effect.fn("x")(function* (e: string) {…})` the check uses
 the type of `record` (a function that returns an Effect), not the type of the generator inside. It is the holder's value that flows.
-`[check]` in W2: where the tripwire reads a def's type today.
+`[check]` in W2: where the tripwire reads a def's type today. **Answered (W2 step 0, [07](07-w2-links-by-name.md) §4)**: `Sem::fits`
+reads the function's own type, and W2 makes it read the holder's. **Amended there too**: a row that says *the name is the function*
+(W2's `flow`/`wraps` on a wrapper) is **not** caught by the tripwire. The site's type comes from the holder, and so does the type `fits`
+compares, so a lying row draws an edge nothing marks. The tripwire catches a value drawn where a different value's type stands (S3, S4).
 
 What a stub cannot hurt, whatever it says: a def's name, range or parent; a site the engine resolved; another project.
 

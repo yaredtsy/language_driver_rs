@@ -1,0 +1,8 @@
+format = 1
+package = "react"
+
+# a user row on a declaration the shipped react.toml also describes
+[[function]]
+module = "react"
+name = "memo"
+flow = ["arg0 -> return"]

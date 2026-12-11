@@ -1,0 +1,7 @@
+# expect: 7:9 NotASentence
+format = 1
+package = "p"
+[[function]]
+module = "m"
+name = "fn"
+flow = ["arg0 ->\treturn"]

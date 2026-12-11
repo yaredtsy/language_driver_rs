@@ -1,0 +1,7 @@
+== callMember
+callMember
+  api.load
+    a
+edges:
+api.load | a | call a
+callMember | api.load | call api.load

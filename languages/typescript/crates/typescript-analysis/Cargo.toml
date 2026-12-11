@@ -25,6 +25,8 @@ tsrs_core         = { workspace = true }
 tsrs_scanner      = { workspace = true }
 tsrs_compiler     = { workspace = true }
 tsrs_checker      = { workspace = true }
+tsrs_module       = { workspace = true }
+tsrs_modulespecifiers = { workspace = true }
 tsrs_tsoptions    = { workspace = true }
 tsrs_vfs          = { workspace = true }
 indexmap          = { workspace = true }
@@ -32,6 +34,7 @@ rustc-hash        = { workspace = true }
 bitflags          = { workspace = true }
 smallvec          = { workspace = true }
 serde             = { workspace = true }
+toml              = { workspace = true }
 
 [dev-dependencies]
 typescript-analysis = { path = ".", features = ["__testing"] }

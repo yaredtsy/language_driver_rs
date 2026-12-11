@@ -1,0 +1,50 @@
+== main
+-- off
+main
+  record [Passed]
+    send
+  record
+    send
+edges:
+main | record | pass record
+main | o.record | unresolved function_typed_value
+main | record | call record
+record | send | call send
+-- on
+main
+  record [Passed]
+    send
+  record
+    send
+  record
+    send
+edges:
+main | record | pass record
+main | o.record | call record
+main | record | call record
+record | send | call send
+== Panel.run
+-- off
+Panel.run
+  Panel.load [Passed]
+    save
+  Panel.load
+    save
+edges:
+Panel.load | save | call save
+Panel.run | this.load | pass Panel.load
+Panel.run | f | unresolved function_typed_value
+Panel.run | this.load | call Panel.load
+-- on
+Panel.run
+  Panel.load [Passed]
+    save
+  Panel.load
+    save
+  Panel.load
+    save
+edges:
+Panel.load | save | call save
+Panel.run | this.load | pass Panel.load
+Panel.run | f | call Panel.load
+Panel.run | this.load | call Panel.load

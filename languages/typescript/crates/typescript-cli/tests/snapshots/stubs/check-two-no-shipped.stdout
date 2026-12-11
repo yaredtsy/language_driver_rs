@@ -1,0 +1,5 @@
+tests/fixtures/stubs/two/a-good.toml: 1 row: 0 matched, 1 idle, 0 broken
+tests/fixtures/stubs/two/a-good.toml:4: memo: idle: the module "memo-lib" resolves to no file
+tests/fixtures/stubs/two/b-bad.toml: 1 row: 0 matched, 1 idle, 0 broken
+tests/fixtures/stubs/two/b-bad.toml:12:9: a flow into an argument, `outer.argN` or `this`: a call cannot change what its caller holds
+tests/fixtures/stubs/two/b-bad.toml:4: wrap: idle: the module "wrap-lib" resolves to no file

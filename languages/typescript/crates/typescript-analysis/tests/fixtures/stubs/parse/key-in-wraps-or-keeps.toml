@@ -1,0 +1,7 @@
+# expect: 7:10 KeyInWrapsOrKeeps
+format = 1
+package = "p"
+[[function]]
+module = "m"
+name = "fn"
+wraps = ["return wraps key(arg0)"]

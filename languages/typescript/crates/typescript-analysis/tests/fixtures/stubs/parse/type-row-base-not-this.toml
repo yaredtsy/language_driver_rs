@@ -1,0 +1,7 @@
+# expect: 7:9 TypeRowBaseNotThis
+format = 1
+package = "p"
+[[type]]
+module = "m"
+name = "Key"
+flow = ["return -> this"]

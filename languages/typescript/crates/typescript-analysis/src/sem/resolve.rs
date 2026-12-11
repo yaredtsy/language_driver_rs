@@ -1,9 +1,10 @@
 use analyzer_core::graph::{DefInfo, StableDef};
 use analyzer_core::outline::DefKind;
-use tsrs_ast::SymbolFlags;
+use tsrs_ast::{Symbol, SymbolFlags};
 use tsrs_checker::{Checker, TypeFlags};
 
 use super::collect::{Access, AccessCandidate, CallNode, SiteKind, unwrap_expression};
+use super::handed::carrying_calls;
 use super::hierarchy::{
     declarations_of, declarations_of_signature, declarations_of_union_symbol,
     is_property_function_value, symbol_of_declaration,
@@ -59,6 +60,9 @@ pub(crate) struct SiteFacts {
     pub(crate) outside_root: u64,
     /// Where the function of a `function_typed_value` answer comes from, when the site has one (`FunctionOrigin`).
     pub(crate) function_typed: Option<FunctionOrigin>,
+    /// The callee's name holds a wrapped def, but a wrapping call is not the whole value of its holder (`wrapped_call_not_outermost`, W2 `07` §2.2): the
+    /// site keeps the answer it had.
+    pub(crate) wrapped_not_outermost: bool,
 }
 
 /// Where the function a `function_typed_value` call goes through comes from, told by the **leftmost name** of the callee expression: `onClose` in `onClose()`,
@@ -353,7 +357,27 @@ impl Sem {
             return Fits::Unchecked;
         };
         let callee = checker.get_type_at_location(site.expr);
-        let Some(symbol) = checker.get_symbol_of_declaration_exported(target_node) else {
+        // a wrapped def (`Def::wrappers` not empty) is drawn where its **holder** is called, and the engine's type there is the holder's: the generator inside
+        // `fn("x")(function* () {…})` never fits it. So the type compared is the symbol's type of the declaration the carrying calls stop at (07 §4); where they
+        // stop at anything else the answer is `Unchecked`.
+        let declared = if self.wrappers_of(target, style).is_some_and(|n| n > 0) {
+            match carrying_calls(target_node).1 {
+                Some(holder)
+                    if matches!(
+                        holder.kind(),
+                        Kind::VariableDeclaration
+                            | Kind::PropertyDeclaration
+                            | Kind::PropertyAssignment
+                    ) =>
+                {
+                    holder
+                }
+                _ => return Fits::Unchecked,
+            }
+        } else {
+            target_node
+        };
+        let Some(symbol) = checker.get_symbol_of_declaration_exported(declared) else {
             return Fits::Unchecked;
         };
         let target_type = checker.get_type_of_symbol(symbol);
@@ -425,6 +449,25 @@ impl Sem {
             );
         }
         let mut declarations = self.prefer_project_bodies(declarations_of(&mut checker, callee));
+        // W2 (`07-w2-links-by-name.md` §3a): a call of a name that holds a wrapped def reaches the def when the row of every wrapping call says the name is the
+        // function. Asked here, where `declarations_of` found nothing for the holder's initializer (a call, not a function), and before the union symbol and the
+        // signature, which would only reach the generator inside the wrapper. Not a `new` (no row is about a construct), and not an accessor or a decorator.
+        if declarations.is_empty()
+            && call.call.kind() != Kind::NewExpression
+            && call.kind != SiteKind::Decorator
+        {
+            let wrapped = self.wrapped_named(&mut checker, unwrap_expression(callee), style);
+            facts.wrapped_not_outermost = wrapped.not_outermost;
+            if !wrapped.defs.is_empty() {
+                let found = wrapped
+                    .defs
+                    .into_iter()
+                    .filter_map(|def| self.node_of(def, style))
+                    .map(|node| self.classify(&mut checker, node, style))
+                    .collect();
+                return (found, facts);
+            }
+        }
         let mut unresolved_members = false;
         if declarations.is_empty()
             && let Some((members, all_resolved)) =
@@ -620,19 +663,7 @@ impl Sem {
         checker: &mut Checker,
         callee: P<Node>,
     ) -> Option<Vec<Resolved<'_>>> {
-        // `super(…)` names the base class's constructor: the checker's symbol for the keyword is the constructor's *type* (`ErrorConstructor`), and
-        // the same class must not have two names (`new Error()` is `Error`), so the base is read from the `extends` expression, as `init_chain` does
-        let callee = if callee.kind() == Kind::SuperKeyword {
-            let class = ast::find_ancestor(Some(callee), ast::is_class_like)?;
-            expression_of(ast::get_class_extends_heritage_element(class)?)?
-        } else {
-            callee
-        };
-        let mut symbol = checker.get_symbol_at_location_exported(callee)?;
-        if symbol.flags().intersects(SymbolFlags::Alias) {
-            symbol = checker.get_aliased_symbol(symbol);
-        }
-        let declarations = symbol.declarations().to_vec();
+        let declarations = symbol_of_callee(checker, callee)?.declarations().to_vec();
         if declarations.is_empty() {
             return None;
         }
@@ -719,22 +750,7 @@ impl Sem {
         if !self.is_project_code(file) {
             // not in `node_modules` and not a bundled library: a `.d.ts` of the repo's, or a file outside the root, named by where it is
             let package = self.package_of(file).unwrap_or_else(|| self.place_of(file));
-            // an arrow held by a property of an object literal is named by the property
-            let named = if is_property_function_value(declaration) {
-                declaration.parent()
-            } else {
-                Some(declaration)
-            };
-            // the name as written, spelled by the one rule the outline uses (`typescript_syntax::spell_name`): `[Symbol.iterator]` for a computed name
-            let own = named
-                .and_then(|node| node.name())
-                .and_then(|name| spelled(source_file.text(), name))
-                .or_else(|| {
-                    symbol_of_declaration(checker, declaration)
-                        .map(|symbol| checker.symbol_to_string_exported(symbol))
-                })
-                .unwrap_or_default();
-            let name = qualified_name(declaration, own);
+            let name = declared_name(checker, declaration);
             return Resolved::External {
                 package,
                 name,
@@ -1168,6 +1184,29 @@ pub(super) fn is_signature_without_a_body(declaration: P<Node>) -> bool {
     }
 }
 
+/// The name a library declaration has in a row: the name as written, spelled by the one rule the outline uses (`typescript_syntax::spell_name`: `[Symbol.iterator]`
+/// for a computed name), qualified by the classes, interfaces and namespaces around it (`Svc.of`). An arrow held by a property of an object literal is named by the
+/// property. `External` edges and `stubs missing` both name a declaration this way.
+pub(super) fn declared_name(checker: &mut Checker, declaration: P<Node>) -> String {
+    let Some(source_file) = ast::get_source_file_of_node(declaration) else {
+        return String::new();
+    };
+    let named = if is_property_function_value(declaration) {
+        declaration.parent()
+    } else {
+        Some(declaration)
+    };
+    let own = named
+        .and_then(|node| node.name())
+        .and_then(|name| spelled(source_file.text(), name))
+        .or_else(|| {
+            symbol_of_declaration(checker, declaration)
+                .map(|symbol| checker.symbol_to_string_exported(symbol))
+        })
+        .unwrap_or_default();
+    qualified_name(declaration, own)
+}
+
 /// The name of an external as the outline would qualify it: the names of the classes, interfaces and namespaces around the declaration, then its own
 /// (`Math.max`, `Array.map`, `helper`). Two methods of one package must not share a name: the merged wire counts a repeated target as one. A module
 /// whose name is a string (`declare module "x"`) adds nothing, since the package says it.
@@ -1346,4 +1385,23 @@ fn under_type_parameters(node: P<Node>) -> bool {
         at = here.parent();
     }
     false
+}
+
+/// The symbol a callee names, as the checker gives it: the first half of `external_declarations`, shared with `Sem::row_at` (S2 step 3: one function, not a
+/// second copy). An import alias is followed to what it imports. `None` when the checker gives no symbol for the node.
+///
+/// `super(…)` names the base class's constructor: the checker's symbol for the keyword is the constructor's *type* (`ErrorConstructor`), and the same class
+/// must not have two names (`new Error()` is `Error`), so the base is read from the `extends` expression, as `init_chain` does.
+pub(super) fn symbol_of_callee(checker: &mut Checker, callee: P<Node>) -> Option<P<Symbol>> {
+    let callee = if callee.kind() == Kind::SuperKeyword {
+        let class = ast::find_ancestor(Some(callee), ast::is_class_like)?;
+        expression_of(ast::get_class_extends_heritage_element(class)?)?
+    } else {
+        callee
+    };
+    let mut symbol = checker.get_symbol_at_location_exported(callee)?;
+    if symbol.flags().intersects(SymbolFlags::Alias) {
+        symbol = checker.get_aliased_symbol(symbol);
+    }
+    Some(symbol)
 }

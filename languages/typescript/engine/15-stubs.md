@@ -1,4 +1,4 @@
-# Stubs: what the engine says (S0)
+# Stubs: what the engine says (S0, S2)
 
 Part of `languages/typescript/ENGINE.md`. The plan is `docs/03-typescript/14-stubs/`; S0 is [`04`](../../../docs/03-typescript/14-stubs/04-s0-measure-and-spikes.md).
 One spike workspace, `languages/typescript/spikes/s0-stubs/` (one binary, subcommands `census`, `resolve`, `imports`, `keys`,
@@ -266,3 +266,73 @@ of them (memo's component type against the inner function's type is the case to 
 | spike 4 B: a key told from a program | by the base chain, not by `[Symbol.iterator]` | `[[type]]` rows stay, matched by "extends" |
 | spike 4, 2c: a read ends at a def | 1,277 of 3,707 on T3 (34%), a floor | S4 stays (`09` §2a); the rest waits for Q-ST5 and TC6 |
 | spike 5: the ground | the analyzer's open sites: T3 6,246, V-NOC 473; of T3's, 2,884 are key reads | S4 is T3's largest; on V-NOC the largest groups are parameters (D60, not stubs) and wrapped holders (W2) |
+
+## S2: what the analyzer calls (built)
+
+Plan: [`06`](../../../docs/03-typescript/14-stubs/06-s2-finding-the-function.md). Built `62611de`..`4260788` (2026-12-08 to 2026-12-10), pin
+`13a31a4`, all of it in `sem/stubs.rs` and `sem/missing.rs`. Every item is public at the pin; nothing is patched and no `.d.ts` text is read
+(the one text read is `skip_trivia` for a declaration's line).
+
+| For | Engine items |
+|---|---|
+| a row's module → a file | `tsrs_module::new_resolver` with `ResolverOptions` and a `ResolutionHost` written in `sem` over the program's `CompilerHost` (`Program::host`) and `tsrs_vfs::FS`; `Program::get_default_resolution_mode_for_file` (the entry file's mode: CommonJS or `RESOLUTION_MODE_ESM`); `Program::options`, `Program::get_source_file` |
+| a row's module → an ambient module (`declare module "fs"`) | `Checker::try_find_ambient_module_exported`, asked **before** the resolver: the resolver finds `@types/node`'s `index.d.ts` for `"fs"`, which is not a module |
+| a row's name → declarations | `SourceFile::symbol`; `Checker::get_exports_of_module_exported` (for `export =`, the exports of its target); `get_aliased_symbol`, `get_merged_symbol_exported` (an alias is resolved before merging, also for a one-part name: the bug of step 6); a member: `Symbol::exports`, then `get_type_of_symbol_exported` + `get_property_of_type_exported` |
+| a global (`typescript:lib`) | `Checker::get_global_symbol_exported(name, SymbolFlags::All, None)` |
+| a call → its row | `Checker::get_symbol_at_location_exported` on the base callee's name (`symbol_of_callee` in `sem/resolve.rs`, shared with the `External` edges); for `Tools["id"]` asked at the string literal |
+| the derived classes | `Checker::get_signature_from_declaration_exported`, `get_signatures_of_type_exported` (`SignatureKind`), `get_return_type_of_signature_exported`, `get_type_of_symbol_exported`; `TypeFlags` |
+| `stubs missing`: a declaration → a module a row can name | `tsrs_modulespecifiers::get_module_specifiers` (module symbol, checker, options, the entry file, the program, `UserPreferences::default()`, `ModuleSpecifierOptions::default()`, `false`). **A direct dependency from step 6**, the same rev `tsrs_compiler` pulls in (one lock line) |
+| a declaration's line | `tsrs_scanner::skip_trivia` from the node's position |
+
+From S0's list, not used by S2: `get_declared_type_of_symbol_exported`, `get_base_types_exported`, `get_base_constructor_type_of_class_exported`,
+`is_type_assignable_to_exported` (a value of a `[[type]]` by "is or extends" is S4's), `get_resolved_signature_exported` (a call is matched by the
+name, S0's decision; a derived row reads the declaration's signature).
+
+**What the engine answers, checked in S2:**
+
+| Question | Answer |
+|---|---|
+| `get_module_specifiers` for a file the package's `exports` hides (03 §3.3a `[check]`) | a **relative path** (`../node_modules/pkg/internal/impl`), not a name a row can use; for a package's main file, the bare name (`pkg`) |
+| the same for a package inside another's `node_modules` | `b/node_modules/a`: a row with it matches, but nobody imports it; dropped |
+| `get_module_specifiers` for a bundler chunk | the chunk's path (`@vitest/runner/dist/tasks.d-C7UxawJ9.js`), which exports names under minified aliases (`beforeEach as l`): plain names are tried in every module before any export's alias |
+| `@types/react` (`export = React; declare namespace React`) | the declaration's name is `React.useState`; the export path a row writes is `react` · `useState` (S0); `stubs missing` drops leading parts until a row would match |
+| a function declared in one package and exported by another (`QueryClient` in `@tanstack/query-core`, imported as `@tanstack/react-query`) | the specifier names the declaring package, which the project may not import; any other bare import of the project whose exports reach it is tried |
+| a global a package declares (`process.cwd`, `Buffer.from`), a member of a type no module exports (`useForm()`'s `handleSubmit`) | no module reaches it: printed with its path and `(no module a row can name)` |
+
+**Measures** (release binaries; `/usr/bin/time -l`, peak memory footprint). Projects as in S0: V-NOC's frontend (`src/main.tsx`), T3's server
+with Effect linked (`src/bin.ts`).
+
+| | V-NOC | T3 server |
+|---|---|---|
+| `stubs check`, no rows / the two shipped rows (`dd9233f`) | 0.21 / 0.07 s, 109 / 111 MB | 0.40 / 0.19 s, 454 / 458 MB |
+| `stubs missing` (`4260788`) | 98 lines, 2 with no module; 153 MB | 1,023 lines (145,521 sites), 74 with no module; 7.2 s, 1.30 GB |
+
+Matching is not measurable with two rows (the difference is under the cold/warm noise of opening the program). `stubs missing` costs what
+the checker costs to resolve every call of the project; how it got there (6c's search at 3.0 GB, 6d's per-module index) is in `06` §6.
+
+## W2: a call of a wrapped name (built)
+
+Plan: [`07`](../../../docs/03-typescript/14-stubs/07-w2-links-by-name.md). Built `8a10c1c`..`694bc01` (2026-12-10), pin `13a31a4`, in
+`sem/handed.rs` (`wrapped_named`, `carrying_calls`, `wrapping_calls`), `sem/resolve.rs` (`callee_found`, `fits`), `sem/flow.rs`
+(`expr_of`, `pass_to`) and `sem/mod.rs` (`FileDefs::wrapped_by_name`, `Sem` owns the stubs). No new engine item; what each part asks:
+
+| For | Engine items |
+|---|---|
+| the name's symbol | `get_symbol_at_location_exported`, `get_shorthand_assignment_value_symbol` (a shorthand `{ record }`), `get_aliased_symbol`, `Symbol::declarations` (as `functions_named`) |
+| the walk up from the def's function to the holder | `Node::parent`, the call's arguments (`view::arguments_of`), `view::initializer_of`; no type is asked |
+| each wrapper's row | `row_at` (S2's items above) |
+| the tripwire, by the holder's type | `get_symbol_of_declaration_exported` on the holder declaration, `get_type_of_symbol`, `get_type_at_location` on the callee, `is_type_assignable_to_exported` (as before W2, on another node) |
+
+**Engine answers found while building W2.**
+- `declarations_of` (the port of the call hierarchy) answers nothing for a `const` whose initializer is a call, and the checker's resolved
+  signature names the function **inside** the wrapper (a class-1 wrapper instantiates `T` with it), which is no valid call-hierarchy
+  declaration: so a call of a wrapped name has no declaration from the engine, and W2 is asked right after `declarations_of` (W0's
+  finding, confirmed in 07 §3a).
+- A wrapped def's node is its **function** (the outline's span), so the type the checker gives it is the function's own: for an
+  `Effect.fn` body, a generator function. A generator function **is** assignable to a function type returning `void`
+  (`(e) => Generator<…>` to `(e) => void`), so a tripwire on the wrong node can pass by accident; a body that returns a value is what
+  tells the two apart (row `wrapped-value`, 07 §8 mutation d).
+- On T3's server checkout, `provider/CodexProvider.ts` cannot resolve its three imports of the workspace package
+  `effect-codex-app-server` (TS2307: `t3code-effect/node_modules` does not link it). The `Effect.fn` holders there then infer
+  `Effect<…, unknown, unknown>`, and tsrs reports the parameter default `= probeCodexAppServerProvider` as TS2719/TS2375. The tripwire's
+  mark at `yield* probe({…})` agrees with that diagnostic. Not checked against tsc.

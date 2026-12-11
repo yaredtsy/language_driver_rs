@@ -1,0 +1,8 @@
+== callNested
+callNested
+  C
+    a
+edges:
+C | a | call a
+callNested | C | call C
+callNested | D | external wrapkit memo()

@@ -1,0 +1,7 @@
+== callRow
+callRow
+  c
+    a
+edges:
+c | a | call a
+callRow | c | call c

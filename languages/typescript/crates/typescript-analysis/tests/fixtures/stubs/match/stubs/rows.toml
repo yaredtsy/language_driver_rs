@@ -1,0 +1,68 @@
+format = 1
+package = "match"
+
+# the same declaration through two spellings: a clash, and the first by line (this one) wins
+[[function]]
+module = "lib/Tools"
+name = "id"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "lib"
+name = "Tools.id"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "lib/Hidden"
+name = "hid"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "lib/Unused"
+name = "x"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "lib/Tools"
+name = "nope"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "lib/Tools"
+name = "over"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "lib"
+name = "Svc.of"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "lib"
+name = "Box.put"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "react"
+name = "useCallback"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "react"
+name = "React.useCallback"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "nowhere/at-all"
+name = "f"
+flow = ["arg0 -> return"]
+
+[[function]]
+module = "lib/Tools"
+name = "keep()"
+flow = ["arg0 -> return"]
+
+[[type]]
+module = "lib"
+name = "Key"
+flow = ["key(this) -> this.result"]

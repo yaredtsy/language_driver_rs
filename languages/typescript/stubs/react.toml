@@ -1,0 +1,14 @@
+format = 1
+package = "react"
+
+# `memo(component)` returns the component itself, wrapped for caching: calling the result renders `component`.
+[[function]]
+module = "react"
+name = "memo"
+flow = ["arg0 -> return"]
+
+# `forwardRef(render)` returns a component that calls `render` with the props and the ref it is given.
+[[function]]
+module = "react"
+name = "forwardRef"
+wraps = ["return wraps arg0"]

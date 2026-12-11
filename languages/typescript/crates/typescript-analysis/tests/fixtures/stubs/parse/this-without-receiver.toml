@@ -1,0 +1,7 @@
+# expect: 7:9 ThisWithoutReceiver
+format = 1
+package = "p"
+[[function]]
+module = "m"
+name = "memo"
+flow = ["this -> return"]

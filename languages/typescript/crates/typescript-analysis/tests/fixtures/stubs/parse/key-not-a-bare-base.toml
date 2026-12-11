@@ -1,0 +1,7 @@
+# expect: 7:9 KeyNotABareBase
+format = 1
+package = "p"
+[[function]]
+module = "m"
+name = "fn"
+flow = ["key(key(arg0)) -> return"]

@@ -1,0 +1,7 @@
+== callIdentity
+callIdentity
+  f
+    a
+edges:
+callIdentity | f | call f
+f | a | call a
