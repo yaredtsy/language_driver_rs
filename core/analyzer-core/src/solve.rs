@@ -3,13 +3,21 @@
 //!
 //! A language plugs in through [`Lang`]. It does not recurse into callees and does not check limits: `walk` reads
 //! **one** body, and the solver does the rest. Python does not use this: its context-sensitive solver is its own.
+//!
+//! A walk may also *ask* what another context returns ([`Ask`]); the rules for the answer are in `engine`.
 
+mod engine;
+#[cfg(test)]
+mod value_tests;
+
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
+use self::engine::Engine;
 use crate::graph::{
     Basis, Context, ContextId, Cut, DefInfo, Edge, EdgeTo, External, Graph, Reason, Root, Site,
     Stats, Status,
@@ -145,16 +153,6 @@ pub trait Ask<L: Lang + ?Sized> {
     /// What `(g, key)` returns: final, or, inside a cycle, the value so far. `None` when the walk of `g` was cut: the asker is marked as having read a cut
     /// (by the solver) and treats the value as unknown.
     fn returns(&self, g: L::Func, key: &L::Key) -> Option<L::Ret>;
-}
-
-/// The handle of a language that never asks.
-struct NoAsk;
-
-impl<L: Lang + ?Sized> Ask<L> for NoAsk {
-    fn returns(&self, _: L::Func, _: &L::Key) -> Option<L::Ret> {
-        debug_assert!(false, "no language asks yet");
-        None
-    }
 }
 
 /// A request to stop, and an optional deadline. Cheap to clone; every clone sees the same flag.
@@ -303,18 +301,27 @@ pub enum Start<L: Lang> {
 
 pub struct Solver<L: Lang> {
     lang: L,
-    memo: HashMap<(L::Func, L::Key), Summary<L>>,
+    /// Behind a `RefCell` because a walk that asks inserts into it while the walk that asked is still running. Borrowed for a lookup or an insert,
+    /// never across a walk.
+    memo: RefCell<Memo<L>>,
     limits: Limits,
+    /// What happened in the last call, in order (tests: nothing of a group is in the memo before it is final).
+    #[cfg(test)]
+    trace: RefCell<Vec<engine::Event>>,
 }
 
 type Node<L> = (<L as Lang>::Func, <L as Lang>::Key);
+/// What the solver remembers: one summary for each context.
+type Memo<L> = HashMap<Node<L>, Summary<L>>;
 
 impl<L: Lang> Solver<L> {
     pub fn new(lang: L, limits: Limits) -> Self {
         Solver {
             lang,
-            memo: HashMap::new(),
+            memo: RefCell::new(HashMap::new()),
             limits,
+            #[cfg(test)]
+            trace: RefCell::new(Vec::new()),
         }
     }
 
@@ -328,24 +335,19 @@ impl<L: Lang> Solver<L> {
 
     /// Forget every summary (a file changed, and the language cannot say which ones).
     pub fn clear(&mut self) {
-        self.memo.clear();
+        self.memo.get_mut().clear();
     }
 
     /// One body, memoized: what "expand one node" costs. A summary that was cut is walked again.
     pub fn summary(&mut self, f: L::Func, key: &L::Key, cancel: &Cancel) -> &Summary<L> {
         let node = (f, key.clone());
-        self.ensure(&node, cancel);
-        &self.memo[&node]
-    }
-
-    /// `true` when the summary was already known.
-    fn ensure(&mut self, node: &Node<L>, cancel: &Cancel) -> bool {
-        if self.memo.get(node).is_some_and(|s| s.cut.is_none()) {
-            return true;
+        {
+            let engine = Engine::new(&self.lang, &self.memo, &self.limits, cancel);
+            engine.root(&node);
+            #[cfg(test)]
+            self.trace.replace(engine.trace());
         }
-        let summary = self.lang.walk(node.0, &node.1, &NoAsk, cancel);
-        self.memo.insert(node.clone(), summary);
-        false
+        &self.memo.get_mut()[&node]
     }
 
     /// Everything reachable from `entries`, until a limit. [`graph_within`](Self::graph_within) with no budget and a function at each start.
@@ -361,11 +363,11 @@ impl<L: Lang> Solver<L> {
     /// at does not depend on the order the engine lists things in, and a context at tree depth `d` stands for one at graph distance `<= d`; the
     /// result is sorted by [`Graph::new`].
     pub fn graph_within(&mut self, starts: &[Start<L>], budget: &Budget, cancel: &Cancel) -> Graph {
+        let engine = Engine::new(&self.lang, &self.memo, &self.limits, cancel);
         let mut run = Run::<L> {
             seen: HashSet::new(),
             queue: VecDeque::new(),
             infos: HashMap::new(),
-            per_function: HashMap::new(),
         };
         let mut defs = Vec::new();
         let mut contexts = Vec::new();
@@ -413,15 +415,11 @@ impl<L: Lang> Solver<L> {
                 continue;
             }
 
-            let stop = if stats.walks >= u64::from(self.limits.max_contexts) {
+            let stop = if engine.walks() >= u64::from(self.limits.max_contexts) {
                 Some(Cut::MaxContexts)
             } else if self.limits.max_depth.is_some_and(|d| depth >= d) {
                 Some(Cut::MaxDepth)
-            } else if self
-                .limits
-                .max_contexts_per_function
-                .is_some_and(|m| run.per_function.get(&node.0).is_some_and(|n| *n >= m))
-            {
+            } else if engine.function_full(&node) {
                 Some(Cut::MaxContextsPerFunction)
             } else {
                 cancel.reason()
@@ -433,14 +431,14 @@ impl<L: Lang> Solver<L> {
                 continue;
             }
             read += 1;
-            *run.per_function.entry(node.0).or_insert(0) += 1;
+            engine.note_read(&node);
 
-            let hit = self.ensure(&node, cancel);
-            stats.walks += u64::from(!hit);
+            let hit = engine.root(&node);
             stats.reuse_hits += u64::from(hit);
 
-            // `memo` and `lang` are separate fields, so the summary can stay borrowed while we call `describe`.
-            let summary = &self.memo[&node];
+            // The memo is borrowed while the sites are drawn and not while anything is walked: nothing below walks.
+            let memo = self.memo.borrow();
+            let summary = &memo[&node];
             if let Some(why) = summary.cut {
                 context.status = Status::Incomplete(why);
                 stats.cut(why);
@@ -490,6 +488,10 @@ impl<L: Lang> Solver<L> {
             }
             contexts.push(context);
         }
+        stats.walks = engine.walks();
+        stats.value_walks = engine.value_walks();
+        #[cfg(test)]
+        self.trace.replace(engine.trace());
         Graph::new(roots, defs, contexts, edges, stats)
     }
 
@@ -504,8 +506,6 @@ struct Run<L: Lang> {
     queue: VecDeque<(Node<L>, u32)>,
     /// `describe` can be expensive in an engine; ask once per function per call.
     infos: HashMap<L::Func, DefInfo>,
-    /// Contexts of each function read in this call (`Limits::max_contexts_per_function`). Only counted into, never iterated (rule 9).
-    per_function: HashMap<L::Func, u32>,
 }
 
 impl<L: Lang> Run<L> {
