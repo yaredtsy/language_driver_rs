@@ -261,3 +261,19 @@ Readings the coder made, accepted as rules:
 | a cut in this call | the context keeps its cut summary in the memo for the call; the next call walks it again. A cut summary is final once in a call and counts once; walked again in a later call, it counts again, as before |
 | rounds | 32 rounds after the first walk: a group that never settles is walked 33 times |
 | nesting in rounds | a round's walks run at the head's depth + 1, which the head passed, so `max_nesting` is not looked at again for them; `max_contexts` and the cancel are, before every round walk |
+
+### 11.1 Step 4 (TypeScript reads values), 2026-12-12
+
+`b5c14c9` (4a, fixtures) and `2f6cfa5` (4b, the value), reviewed: accepted, with 4c to close (CLI tests, `bind-own-method`'s on half, the
+relevance sink, `needs` reading returns). Found while building:
+
+- **Rule 6 does not hold in TypeScript yet.** "Nothing yet" (`pending()`) and data are the same `Value::data()`, and a member of data is
+  unknown by design (a string's `trim` is a function); so are `Omit` and a field read of data. A member of "nothing yet" must be "nothing
+  yet", or an early unknown sticks (§5 rule 6, the Rust note of §5). **Step 5 adds a distinct "nothing yet" value** to TypeScript's
+  `Value`: the bottom of every join, and every `eval` arm of it answers it. Until then, a cycle read through a member is less precise, and
+  still the same from every entry (the rounds start every member at the same value).
+- Resolving a site from inside `eval::solve` re-entered `env.vars.get_or_init` (the panic §6.1 predicted for module values, met inside one
+  body): `Env` keeps the value being solved, and a read from inside the solve sees the round's value.
+- A walk with the layer on walks a callee for its value before the BFS reaches it: `summaries reused` rises (tour `main`: 14 walks, 0
+  reused → 15 walks, 2 reused, 2 value walks).
+- `Caps::RETURNS` gates the whole of it: with the bit off nothing moves (the keyed bit-off files did not change).
