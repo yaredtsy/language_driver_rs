@@ -1174,6 +1174,7 @@ fn components(reads: &[Vec<usize>]) -> Vec<Vec<usize>> {
 /// no row read before it has its value, except inside a cycle, where the values really are the least answer of all of its rows together. For values of
 /// functions the answer is the same as before, since only a read through a member depends on the order.
 fn solve(world: &dyn World, env: &Env) -> Box<[Value]> {
+    let _origin = crate::probe::scope("variable row");
     let rows = env.flow.vars.len();
     let quiet = Quiet(world);
     // a read of a variable made from inside the solve (`row_of`) sees `env.partial`, which every write below is copied to; put back when `solve` ends

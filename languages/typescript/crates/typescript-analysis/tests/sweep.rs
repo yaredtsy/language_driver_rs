@@ -423,6 +423,8 @@ struct Totals {
     solve: SolveReport,
     nesting_entries: Vec<String>,
     deepest_entry: Option<(u32, String)>,
+    /// What asked, over the run: `(origin, ended callable)` to a count (`Walked::asks`).
+    asks: BTreeMap<(String, bool), u64>,
     /// `Some` only when the site measure is asked for: it keeps every site of the run.
     sites: Option<BTreeMap<SiteKey, SiteSeen>>,
 }
@@ -454,6 +456,9 @@ impl Totals {
         self.solve.most_rounds = self.solve.most_rounds.max(report.most_rounds);
         self.solve.groups_capped += report.groups_capped;
         self.solve.max_nesting_cuts += report.max_nesting_cuts;
+        for (key, n) in &walked.asks {
+            *self.asks.entry(key.clone()).or_default() += n;
+        }
         if report.max_nesting_cuts > 0
             || graph
                 .as_ref()
@@ -497,6 +502,7 @@ impl Totals {
         let stats = &graph.stats;
         for (key, value) in [
             ("walks", stats.walks),
+            ("value_walks", stats.value_walks),
             ("contexts", stats.contexts),
             ("reuse_hits", stats.reuse_hits),
             ("frontier", stats.frontier),
@@ -634,6 +640,13 @@ fn sweep_every_def_of_a_project() {
     let started = Instant::now();
     let mut options = Options::new(STYLE);
     options.precision = precision;
+    // the cap on the nesting of value walks (`Limits::max_nesting`), for the measure of `09-return-values` §11.2
+    if let Some(nesting) = std::env::var("TS_SWEEP_MAX_NESTING").ok().map(|text| {
+        text.parse::<u32>()
+            .expect("TS_SWEEP_MAX_NESTING is a number")
+    }) {
+        options.limits.max_nesting = nesting;
+    }
     let session = Session::open(&root, Path::new(&file), options)
         .unwrap_or_else(|error| panic!("the project does not open: {error:?}"));
     let open_time = started.elapsed();
@@ -789,6 +802,7 @@ fn sweep_every_def_of_a_project() {
         solve: totals_solve,
         nesting_entries: totals_nesting,
         deepest_entry: totals_deepest,
+        asks: totals_asks,
         ..
     } = totals;
     let depth_text = depth.map_or_else(|| "the whole graph".to_owned(), |depth| depth.to_string());
@@ -808,6 +822,19 @@ fn sweep_every_def_of_a_project() {
         "resident memory: {before_open:.1} MB before open, {after_open:.1} MB after open, {after_last:.1} MB after the last graph"
     );
     eprintln!("all the graphs: {all_graphs:?}");
+    eprintln!(
+        "what asked (origin, ended holding a function/class/object/instance: asks that walked):"
+    );
+    for ((origin, callable), n) in &totals_asks {
+        eprintln!(
+            "  {origin:14} {}: {n}",
+            if *callable {
+                "callable"
+            } else {
+                "data/unknown"
+            }
+        );
+    }
     eprintln!("solver (value walks):");
     eprintln!(
         "  deepest stack: {} (first met at {:?})",

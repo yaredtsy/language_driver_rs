@@ -74,6 +74,11 @@ impl Precision {
     pub(crate) fn layer(self) -> Option<Caps> {
         match self {
             Precision::Default => None,
+            // a probe of the measures (`TS_PROBE_NO_RETURNS=1`, only in a build with `__testing`): TC5's layer, with `Caps::RETURNS` off
+            #[cfg(feature = "__testing")]
+            Precision::Precise if std::env::var_os("TS_PROBE_NO_RETURNS").is_some() => {
+                Some(Caps::BUILT - Caps::RETURNS)
+            }
             Precision::Precise => Some(Caps::BUILT),
         }
     }
@@ -706,6 +711,7 @@ impl World for TypeScript<'_> {
 /// What the context `env` is the walk of returns: the join of what each of its `return`s is, evaluated in the walk's env (`10-tc6` §2). Data for a body with
 /// no `return` (the join of nothing is "nothing yet", and it is the value of a function that gives nothing back); unknown when the table cannot say.
 fn returned(world: &Walking<'_, '_>, env: &Env) -> Value {
+    let _origin = crate::probe::scope("returned");
     if !world.knows(Caps::RETURNS) {
         return Value::unknown();
     }
@@ -775,6 +781,25 @@ impl<'p> Lang for TypeScript<'p> {
             .extend(counts.replaced.iter().cloned());
     }
 
+    fn probe_show(&self, f: Self::Func, key: &Self::Key, ret: Option<&Value>) -> String {
+        let digest = self.digest(key);
+        let name = self.sem.describe(f, self.style).qname;
+        match ret {
+            Some(ret) => format!(
+                "{name} @{:02x}{:02x}{:02x}{:02x} = {ret:?}",
+                digest[0], digest[1], digest[2], digest[3]
+            ),
+            None => format!(
+                "{name} @{:02x}{:02x}{:02x}{:02x}",
+                digest[0], digest[1], digest[2], digest[3]
+            ),
+        }
+    }
+
+    fn probe_callable(&self, ret: &Value) -> bool {
+        ret.known().iter().any(|one| !matches!(one, One::Undefined))
+    }
+
     fn walk(
         &self,
         f: Self::Func,
@@ -784,6 +809,8 @@ impl<'p> Lang for TypeScript<'p> {
     ) -> Summary<Self> {
         #[cfg(test)]
         self.walked.borrow_mut().push((f, *key));
+        #[cfg(feature = "__testing")]
+        crate::probe::walked();
         // the layer on: this body's table, read once per program and kept (`Sem::flow`); off, nothing is read at all
         let def = self.sem.def_id(f);
         // what this walk counts goes into a value of its own, returned in the summary
@@ -807,6 +834,8 @@ impl<'p> Lang for TypeScript<'p> {
             (Some(env), None) => returned(&walking, env),
             _ => Value::unknown(),
         };
+        #[cfg(feature = "__testing")]
+        crate::probe::gave(def, *key, &summary.returns);
         summary.counts = self
             .walking
             .borrow_mut()
@@ -857,6 +886,7 @@ pub(crate) fn graph_and_walk(
         emptied: solver.lang().emptied_sites(),
         replaced: solver.lang().replaced_sites(),
         solve: solver.report(),
+        asks: crate::probe::take(),
     };
     Some((graph, walked))
 }
@@ -880,6 +910,8 @@ fn graph_solved<'p>(
         Entry::File => sem.file_entry(file)?,
         _ => return None,
     };
+    #[cfg(feature = "__testing")]
+    let _ = crate::probe::take();
     let lang = TypeScript::new(sem, opts.marker).with_layer(opts.precision.layer());
     // what the walk of a body says it counted is in `lang`'s notes; what the request itself met (a class entry's construction) is said here
     let ((solver, mut graph), unhandled) = counted(|| {

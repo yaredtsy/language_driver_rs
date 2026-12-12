@@ -146,6 +146,17 @@ pub trait Lang {
     ) -> Summary<Self>;
     /// Add what a walk counted: called once for each summary that is final.
     fn count(&self, counts: &Self::Counts);
+
+    /// Not an answer: how a measure shows a context, and its value when it has one (`SOLVE_PROBE`, `docs/02-tree-rules/09-return-values.md` §11.2). Nothing by
+    /// default.
+    fn probe_show(&self, _f: Self::Func, _key: &Self::Key, _ret: Option<&Self::Ret>) -> String {
+        String::new()
+    }
+
+    /// Not an answer: whether a value holds something that can run or hold members (a measure of a group). `false` by default.
+    fn probe_callable(&self, _ret: &Self::Ret) -> bool {
+        false
+    }
 }
 
 /// What a walk may ask the solver.

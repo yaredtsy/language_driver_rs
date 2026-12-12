@@ -14,6 +14,11 @@ use crate::graph::Cut;
 
 /// Rounds a group may take before its members are given the language's widest value.
 const MAX_ROUNDS: u32 = 32;
+/// Whether `SOLVE_PROBE` is set: a measure, not an answer.
+fn probing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("SOLVE_PROBE").is_some())
+}
 /// "No running depth read": larger than any depth.
 const NONE: usize = usize::MAX;
 
@@ -386,6 +391,9 @@ impl<'a, L: Lang> Engine<'a, L> {
         let mut group_cut: Option<Cut> = None;
         let mut round = 0;
         let mut capped = false;
+        // `SOLVE_PROBE=1`: what each round changed, kept and printed only for a group that reached the round cap
+        let probe = probing();
+        let mut changes: Vec<String> = Vec::new();
         'rounds: loop {
             round += 1;
             let mut changed = false;
@@ -417,6 +425,34 @@ impl<'a, L: Lang> Engine<'a, L> {
                     drop(st);
                     return self.merge(&members, head, lowest, group_cut);
                 }
+                if probe && let Some(before) = st.slots[m].current.as_ref() {
+                    let name = self.lang.probe_show(node.0, &node.1, None);
+                    if before.returns != next.returns {
+                        changes.push(format!(
+                            "round {round}: {name}: returns {} -> {}",
+                            self.lang.probe_show(node.0, &node.1, Some(&before.returns)),
+                            self.lang.probe_show(node.0, &node.1, Some(&next.returns)),
+                        ));
+                    }
+                    if before.sites.len() != next.sites.len() {
+                        changes.push(format!(
+                            "round {round}: {name}: {} sites -> {}",
+                            before.sites.len(),
+                            next.sites.len()
+                        ));
+                    } else {
+                        for (a, b) in before.sites.iter().zip(next.sites.iter()) {
+                            if !same_sites::<L>(std::slice::from_ref(a), std::slice::from_ref(b)) {
+                                changes.push(format!(
+                                    "round {round}: {name}: site {:?} targets {} -> {}",
+                                    a.site,
+                                    a.targets.len(),
+                                    b.targets.len()
+                                ));
+                            }
+                        }
+                    }
+                }
                 let slot = &mut st.slots[m];
                 changed |= slot.current.as_ref().is_none_or(|c| {
                     c.returns != next.returns || !same_sites::<L>(&c.sites, &next.sites)
@@ -444,7 +480,45 @@ impl<'a, L: Lang> Engine<'a, L> {
             .borrow_mut()
             .report
             .note_group(members.len(), round, capped);
+        if probe && (capped || members.len() >= 100) {
+            self.print_group(&members, head, capped, &changes);
+        }
         self.settle(&members, head, group_cut, capped)
+    }
+
+    /// `SOLVE_PROBE=1`: a group that hit the round cap (with every round's changes), or a large one (its head, and how many members end holding something
+    /// callable). To stderr.
+    fn print_group(&self, members: &[usize], head: usize, capped: bool, changes: &[String]) {
+        let st = self.st.borrow();
+        let show = |m: usize, with_ret: bool| {
+            let node = &st.nodes[m];
+            let ret = st.slots[m].current.as_ref().map(|s| &s.returns);
+            self.lang
+                .probe_show(node.0, &node.1, if with_ret { ret } else { None })
+        };
+        let callable = members
+            .iter()
+            .filter(|&&m| {
+                st.slots[m]
+                    .current
+                    .as_ref()
+                    .is_some_and(|s| self.lang.probe_callable(&s.returns))
+            })
+            .count();
+        eprintln!(
+            "GROUP {} head={} members={} callable={callable}",
+            if capped { "CAPPED" } else { "big" },
+            show(head, false),
+            members.len()
+        );
+        if capped {
+            for &m in members {
+                eprintln!("  member {}", show(m, true));
+            }
+            for line in changes {
+                eprintln!("  {line}");
+            }
+        }
     }
 
     /// The group is final: every member's last summary goes into the memo, together.

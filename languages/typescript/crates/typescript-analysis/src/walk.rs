@@ -204,7 +204,12 @@ impl World for Walking<'_, '_> {
             !self.lang.sem.checker_is_held(),
             "a value was asked of the solver while this walk held the checker handle"
         );
-        match self.ask.returns(func, &key) {
+        #[cfg(feature = "__testing")]
+        let before = crate::probe::walks();
+        let answer = self.ask.returns(func, &key);
+        #[cfg(feature = "__testing")]
+        crate::probe::asked(before, def, key);
+        match answer {
             None => Value::unknown(),
             // the one place a final "nothing yet" becomes data: a context that only returns its own result gives no value, and every reader of a final value
             // reads it as data (a member of it is unknown, as a string's). Inside a cycle (`top` false) it stays "nothing yet" for the rounds.
@@ -462,6 +467,7 @@ fn keyed<'p>(
     target: Target<TypeScript<'p>>,
     captures: Option<Captures>,
 ) -> Target<TypeScript<'p>> {
+    let _origin = crate::probe::scope("key");
     match target {
         Target::Call(func, _) => {
             let this = this_of_target(lang, env, site_index, func);
@@ -490,6 +496,7 @@ fn construction_this<'p>(
     site_index: usize,
     class: Func<'p>,
 ) -> Value {
+    let _origin = crate::probe::scope("key");
     if !lang.knows(Caps::INSTANCES) {
         return Value::unknown();
     }
@@ -509,6 +516,7 @@ fn construction_this<'p>(
 /// here says it captures (sound: a variable this env does not have is unknown, and dropped). Empty for a def that captures nothing, and when the layer does
 /// not know `CAPTURES`.
 fn captured_of(lang: &Walking<'_, '_>, env: &Env, callee: DefId) -> Box<[(VarId, Value)]> {
+    let _origin = crate::probe::scope("key");
     if !lang.knows(Caps::CAPTURES) {
         return Box::new([]);
     }
@@ -535,6 +543,7 @@ fn this_of_target<'p>(
     site_index: usize,
     callee: Func<'p>,
 ) -> Value {
+    let _origin = crate::probe::scope("key");
     if !lang.knows(Caps::INSTANCES) {
         return Value::unknown();
     }
@@ -601,6 +610,7 @@ fn key_of<'p>(
     captures: Option<Captures>,
     this: Value,
 ) -> KeyId {
+    let _origin = crate::probe::scope("key");
     let args = env
         .flow
         .sites
@@ -909,6 +919,7 @@ fn resolve_from_env<'p>(
     found: &[Resolved<'p>],
     jsx: bool,
 ) -> Option<Spoken<'p>> {
+    let _origin = crate::probe::scope("callee");
     let site = env.flow.sites.get(site_index)?;
     // a class is constructed by `new` and by a JSX tag, never by a call (TC4 step 7)
     let constructs = matches!(site.kind, FlowKind::New | FlowKind::Jsx);
@@ -1039,6 +1050,7 @@ fn replaced<'p>(
     site_index: usize,
     found: &[Resolved<'p>],
 ) -> Option<Spoken<'p>> {
+    let _origin = crate::probe::scope("callee");
     if !lang.knows(Caps::INSTANCES) || found.is_empty() {
         return None;
     }
@@ -1175,6 +1187,7 @@ fn field_replaced<'p>(
     constructs: bool,
     jsx: bool,
 ) -> Option<Spoken<'p>> {
+    let _origin = crate::probe::scope("callee");
     let site = env.flow.sites.get(site_index)?;
     if !lang.knows(Caps::INSTANCES) || site.kind != FlowKind::Call {
         return None;

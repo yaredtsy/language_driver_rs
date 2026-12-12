@@ -19,6 +19,9 @@ pub struct Walked {
     pub replaced: Vec<Replaced>,
     /// What the solver's stack and groups did for this graph (`09-return-values` §6 `[measure]`): not in `Stats`, so no graph moves.
     pub solve: analyzer_core::solve::SolveReport,
+    /// For each ask that walked a context: the read of the asking walk that caused it (`callee`, `key`, `returned`, `variable row`, `other`) and whether the
+    /// context's final value holds a function, a class, an object or an instance; how many (`09-return-values` §11.2, step 5c measure).
+    pub asks: std::collections::BTreeMap<(String, bool), u64>,
 }
 
 /// One site where the layer took the engine's methods away for the override the receiver's instances give (`09-tc5` §4).
