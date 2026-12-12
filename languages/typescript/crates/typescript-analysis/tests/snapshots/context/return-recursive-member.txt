@@ -1,0 +1,28 @@
+== main
+-- off
+main
+  make
+    make [Recursive]
+    leaf [Passed]
+      log
+edges:
+leaf | log | call log
+main | make | call make
+main | make(3).inner | unresolved function_typed_value
+make | make | call make
+make | leaf | pass leaf
+-- on
+main
+  make
+    make [Recursive]
+    leaf [Passed]
+      log
+  leaf
+    log
+edges:
+leaf | log | call log
+main | make | call make
+main | make(3).inner | call leaf
+main | make(3).inner | unresolved function_typed_value
+make | make | call make
+make | leaf | pass leaf

@@ -1,0 +1,84 @@
+== mainA
+-- off
+mainA
+  a
+    b
+      a [Recursive]
+      other [Passed]
+        y
+    work [Passed]
+      x
+edges:
+a | b | call b
+a | work | pass work
+b | a | call a
+b | other | pass other
+mainA | a | call a
+mainA | a(2) | unresolved no_declaration
+other | y | call y
+work | x | call x
+-- on
+mainA
+  a
+    b
+      a [Recursive]
+      other [Passed]
+        y
+    work [Passed]
+      x
+  work
+    x
+  other
+    y
+edges:
+a | b | call b
+a | work | pass work
+b | a | call a
+b | other | pass other
+mainA | a | call a
+mainA | a(2) | call other
+mainA | a(2) | call work
+other | y | call y
+work | x | call x
+== mainB
+-- off
+mainB
+  b
+    a
+      b [Recursive]
+      work [Passed]
+        x
+    other [Passed]
+      y
+edges:
+a | b | call b
+a | work | pass work
+b | a | call a
+b | other | pass other
+mainB | b | call b
+mainB | b(2) | unresolved no_declaration
+other | y | call y
+work | x | call x
+-- on
+mainB
+  b
+    a
+      b [Recursive]
+      work [Passed]
+        x
+    other [Passed]
+      y
+  work
+    x
+  other
+    y
+edges:
+a | b | call b
+a | work | pass work
+b | a | call a
+b | other | pass other
+mainB | b | call b
+mainB | b(2) | call other
+mainB | b(2) | call work
+other | y | call y
+work | x | call x
