@@ -114,3 +114,39 @@ fn a_member_of_a_parameter_that_is_only_returned_is_in_the_key() {
         "{found:#?}"
     );
 }
+
+/// `ident(leaf)()` with `const ident = (x) => x`: the arrow's body is an expression, with no `return` statement.
+#[test]
+fn an_arrow_whose_body_is_its_parameter_returns_the_argument() {
+    let found = edges("throughArrow");
+    assert!(
+        found
+            .iter()
+            .any(|edge| edge.starts_with("throughArrow | ident(leaf) | call leaf")),
+        "{found:#?}"
+    );
+}
+
+/// `pick(true, leaf, leaf)()`: both branches of `c ? x : other` are returned.
+#[test]
+fn a_conditional_return_reaches_both_branches() {
+    let found = edges("throughConditional");
+    assert!(
+        found
+            .iter()
+            .any(|edge| edge.starts_with("throughConditional | pick(true, leaf, leaf) | call leaf")),
+        "{found:#?}"
+    );
+}
+
+/// `orElse(leaf, leaf)()`: `x ?? other` returns either.
+#[test]
+fn a_coalesce_return_reaches_both_operands() {
+    let found = edges("throughCoalesce");
+    assert!(
+        found
+            .iter()
+            .any(|edge| edge.starts_with("throughCoalesce | orElse(leaf, leaf) | call leaf")),
+        "{found:#?}"
+    );
+}

@@ -6,7 +6,7 @@
 use rustc_hash::FxHashSet;
 
 use crate::eval::World;
-use crate::flow::{DefId, Expr, Flow, FlowKind, Part, Returns};
+use crate::flow::{DefId, Expr, Flow, FlowKind, Part};
 use crate::needs::{Reads, each_expr};
 
 /// For each parameter of `def` (in `Flow::params` order): whether its value can reach a call of the body, and **last**, one more flag, for the def's `this`
@@ -21,7 +21,7 @@ use crate::needs::{Reads, each_expr};
 /// reason for a context; with a cast the parameter is not in the key, the row is data, and the site keeps the engine's answer: sound). A hand-over is still a
 /// sink, whatever it initializes (D22): `const n: number = cb.length` hands `cb.length` over, so `cb` stays relevant. A marked parameter marks the atoms of its
 /// default and its own row (the body may assign it). A
-/// condition is not in the table, so a parameter read only in one is not marked; a return is not there either until TC6, which adds it to the sinks.
+/// condition is not in the table, so a parameter read only in one is not marked; a returned expression is not a sink of its own: a `return` is a hand-over (TC6 step 4c: `ident(x)`, `c ? x : other` and `x ?? other` stay relevant through it).
 ///
 /// `this` is marked from the atom `Expr::This(d)` with `d == def`, when the layer reads `instances`, wherever `Expr::Param(i)` would mark `i`: a sink, what a
 /// marked row is assigned, a default.
@@ -47,15 +47,6 @@ pub(crate) fn relevant(world: &dyn World, def: DefId) -> Box<[bool]> {
     }
     for held in &flow.handed {
         marks.atoms(&held.value);
-    }
-    // a returned expression is a sink too (TC6 step 4): the caller gets what the return holds, so a parameter that can reach one is relevant, or a callee
-    // that only returns its argument (`function ident(x) { return x; }`) would leave `x` unknown in every key
-    if reads.returns
-        && let Returns::Of(returned) = &flow.returns
-    {
-        for expr in returned.iter() {
-            marks.atoms(expr);
-        }
     }
     // a nested def named anywhere in the table is given what it needs: a variable of this def that it needs is read by the code it makes
     let mut named: FxHashSet<DefId> = FxHashSet::default();

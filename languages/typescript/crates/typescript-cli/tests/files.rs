@@ -130,7 +130,7 @@ fn calls_prints_the_tree_and_then_the_breakdown() {
 
 breakdown:
   edges: 4 call, 0 construct, 0 external, 0 unresolved
-  contexts 5, bodies walked 5, summaries reused 0
+  contexts 5, bodies walked 5, summaries reused 1
   cuts in the graph: none
 "
     );

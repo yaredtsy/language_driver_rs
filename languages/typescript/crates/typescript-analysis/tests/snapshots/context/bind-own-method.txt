@@ -13,11 +13,12 @@ uncovered: bind=1
 -- on
 main
   run
+    other
   handler.bind
     other [Passed]
 edges:
 handler.bind | other | pass other
-main | run | call run
+main | run | call run @b6a599f6
 main | handler.bind | call handler.bind
-run | cb | unresolved function_typed_value
+run @b6a599f6 | cb | call other
 uncovered: bind=1

@@ -1172,7 +1172,6 @@ fn reads(lang: &TypeScript<'_>, callee: DefId) -> Option<Vec<BTreeSet<Box<str>>>
         crate::needs::Reads {
             objects: true,
             instances: false,
-            returns: false,
         },
         &mut |expr| {
             if let Expr::Member(inner, name) = expr

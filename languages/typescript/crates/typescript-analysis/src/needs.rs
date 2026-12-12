@@ -18,8 +18,6 @@ use crate::flow::{DefId, Expr, Flow, Part, VarId};
 pub(crate) struct Reads {
     pub(crate) objects: bool,
     pub(crate) instances: bool,
-    /// With `returns`, a returned expression is a sink of `relevance` (TC6 step 4). `each_expr` does not enter returns: what a nested def needs is unchanged.
-    pub(crate) returns: bool,
 }
 
 impl Reads {
@@ -27,7 +25,6 @@ impl Reads {
     pub(crate) const ALL: Reads = Reads {
         objects: true,
         instances: true,
-        returns: true,
     };
 
     /// What the layer of `world` reads.
@@ -35,7 +32,6 @@ impl Reads {
         Reads {
             objects: world.knows(Caps::OBJECTS),
             instances: world.knows(Caps::INSTANCES),
-            returns: world.knows(Caps::RETURNS),
         }
     }
 }

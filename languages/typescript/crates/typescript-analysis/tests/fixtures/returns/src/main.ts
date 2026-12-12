@@ -48,3 +48,21 @@ function member(o: { f: () => void }): () => void {
 function throughMember() {
     member({ f: leaf })();
 }
+
+// a parameter reached only by an expression-bodied arrow, a conditional, a `??`: the cases a hand-over might not cover
+const ident = (x: () => void): (() => void) => x;
+function throughArrow() {
+    ident(leaf)();
+}
+function pick(c: boolean, x: () => void, other: () => void): () => void {
+    return c ? x : other;
+}
+function throughConditional() {
+    pick(true, leaf, leaf)();
+}
+function orElse(x: (() => void) | undefined, other: () => void): () => void {
+    return x ?? other;
+}
+function throughCoalesce() {
+    orElse(leaf, leaf)();
+}
