@@ -856,6 +856,7 @@ pub(crate) fn graph_and_walk(
     let walked = crate::testing::Walked {
         emptied: solver.lang().emptied_sites(),
         replaced: solver.lang().replaced_sites(),
+        solve: solver.report(),
     };
     Some((graph, walked))
 }

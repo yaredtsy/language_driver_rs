@@ -17,6 +17,8 @@ pub struct Walked {
     pub emptied: Vec<(StableDef, Site)>,
     /// The sites where the layer replaced the engine's answer, sorted, without repeats.
     pub replaced: Vec<Replaced>,
+    /// What the solver's stack and groups did for this graph (`09-return-values` §6 `[measure]`): not in `Stats`, so no graph moves.
+    pub solve: analyzer_core::solve::SolveReport,
 }
 
 /// One site where the layer took the engine's methods away for the override the receiver's instances give (`09-tc5` §4).

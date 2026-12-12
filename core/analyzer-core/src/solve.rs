@@ -299,8 +299,48 @@ pub enum Start<L: Lang> {
     },
 }
 
+/// What the solver's stack and groups did, over every call it has made: a measure for a sweep, not an answer (it is not in [`Stats`](crate::graph::Stats), so no
+/// graph or serialized output moves). `docs/02-tree-rules/09-return-values.md` §6 `[measure]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SolveReport {
+    /// The deepest stack of walks met: 1 is the breadth-first loop's own walk alone.
+    pub deepest_stack: u32,
+    /// Groups (a head that ran rounds), counting one that was merged into a larger cycle by rule 4b.
+    pub groups: u64,
+    /// The most members one group had when it ended.
+    pub largest_group: u32,
+    /// The most rounds one group took.
+    pub most_rounds: u32,
+    /// Groups that reached the round cap (rule 5), so their members were given the language's widest value.
+    pub groups_capped: u64,
+    /// Contexts asked for a value that were cut by `Limits::max_nesting` (each counted when it is first cut in a call).
+    pub max_nesting_cuts: u64,
+}
+
+impl SolveReport {
+    pub(crate) fn note_group(&mut self, members: usize, rounds: u32, capped: bool) {
+        self.groups += 1;
+        self.largest_group = self.largest_group.max(members as u32);
+        self.most_rounds = self.most_rounds.max(rounds);
+        self.groups_capped += u64::from(capped);
+    }
+
+    /// Fold `other` (another call's) into this.
+    pub(crate) fn merge(&mut self, other: &SolveReport) {
+        self.deepest_stack = self.deepest_stack.max(other.deepest_stack);
+        self.groups += other.groups;
+        self.largest_group = self.largest_group.max(other.largest_group);
+        self.most_rounds = self.most_rounds.max(other.most_rounds);
+        self.groups_capped += other.groups_capped;
+        self.max_nesting_cuts += other.max_nesting_cuts;
+    }
+}
+
 pub struct Solver<L: Lang> {
     lang: L,
+    /// What the groups and the stack did, over every call (`report`).
+    report: RefCell<SolveReport>,
     /// Behind a `RefCell` because a walk that asks inserts into it while the walk that asked is still running. Borrowed for a lookup or an insert,
     /// never across a walk.
     memo: RefCell<Memo<L>>,
@@ -318,6 +358,7 @@ impl<L: Lang> Solver<L> {
     pub fn new(lang: L, limits: Limits) -> Self {
         Solver {
             lang,
+            report: RefCell::new(SolveReport::default()),
             memo: RefCell::new(HashMap::new()),
             limits,
             #[cfg(test)]
@@ -327,6 +368,11 @@ impl<L: Lang> Solver<L> {
 
     pub fn lang(&self) -> &L {
         &self.lang
+    }
+
+    /// What the stack and the groups did in every call this solver has made.
+    pub fn report(&self) -> SolveReport {
+        self.report.borrow().clone()
     }
 
     pub fn lang_mut(&mut self) -> &mut L {
@@ -344,6 +390,7 @@ impl<L: Lang> Solver<L> {
         {
             let engine = Engine::new(&self.lang, &self.memo, &self.limits, cancel);
             engine.root(&node);
+            self.report.borrow_mut().merge(&engine.report());
             #[cfg(test)]
             self.trace.replace(engine.trace());
         }
@@ -490,6 +537,7 @@ impl<L: Lang> Solver<L> {
         }
         stats.walks = engine.walks();
         stats.value_walks = engine.value_walks();
+        self.report.borrow_mut().merge(&engine.report());
         #[cfg(test)]
         self.trace.replace(engine.trace());
         Graph::new(roots, defs, contexts, edges, stats)

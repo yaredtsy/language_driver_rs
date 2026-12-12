@@ -52,6 +52,7 @@ use std::hash::Hasher;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use analyzer_core::solve::SolveReport;
 use typescript_analysis::testing::{Walked, session_graph_and_walk};
 use typescript_analysis::{
     Budget, Cancel, ContextId, EdgeTo, Entry, Graph, MarkerStyle, Options, Placement, Precision,
@@ -418,11 +419,50 @@ struct Totals {
     counts: BTreeMap<String, u64>,
     gaps: Vec<String>,
     unhandled: Vec<String>,
+    /// What the solver's stack and groups did over the run, and the entries whose graph has a context cut `max_nesting` (the measure of `09-return-values` §6).
+    solve: SolveReport,
+    nesting_entries: Vec<String>,
+    deepest_entry: Option<(u32, String)>,
     /// `Some` only when the site measure is asked for: it keeps every site of the run.
     sites: Option<BTreeMap<SiteKey, SiteSeen>>,
 }
 
 impl Totals {
+    /// What the solver did for the graph of one entry: folded into the run's report; the entry named when its graph has a context cut by the nesting limit and
+    /// when it has the deepest stack so far. Called before `add`, which takes the graph.
+    fn note_solve(
+        &mut self,
+        file: &str,
+        qualname: &str,
+        occurrence: u16,
+        graph: &Option<Graph>,
+        walked: &Option<Walked>,
+    ) {
+        let Some(walked) = walked else { return };
+        let name = format!("{file} {qualname}#{occurrence}");
+        let report = &walked.solve;
+        self.solve.deepest_stack = self.solve.deepest_stack.max(report.deepest_stack);
+        if self
+            .deepest_entry
+            .as_ref()
+            .is_none_or(|(deepest, _)| report.deepest_stack > *deepest)
+        {
+            self.deepest_entry = Some((report.deepest_stack, name.clone()));
+        }
+        self.solve.groups += report.groups;
+        self.solve.largest_group = self.solve.largest_group.max(report.largest_group);
+        self.solve.most_rounds = self.solve.most_rounds.max(report.most_rounds);
+        self.solve.groups_capped += report.groups_capped;
+        self.solve.max_nesting_cuts += report.max_nesting_cuts;
+        if report.max_nesting_cuts > 0
+            || graph
+                .as_ref()
+                .is_some_and(|g| g.stats.cuts.keys().any(|cut| cut.as_str() == "max_nesting"))
+        {
+            self.nesting_entries
+                .push(format!("{name} ({} contexts cut)", report.max_nesting_cuts));
+        }
+    }
     /// Adds the graph of one entry. `time` was taken right after the graph was made, before anything here.
     fn add(
         &mut self,
@@ -651,6 +691,7 @@ fn sweep_every_def_of_a_project() {
                     &walked,
                 );
             }
+            totals.note_solve(&line.file, qualname, occurrence, &graph, &walked);
             totals.add(&line.file, qualname, occurrence, graph, time);
         }
     } else {
@@ -696,6 +737,7 @@ fn sweep_every_def_of_a_project() {
                         &walked,
                     );
                 }
+                totals.note_solve(name, &def.qualname, this, &graph, &walked);
                 totals.add(name, &def.qualname, this, graph, time);
             }
             if file_code {
@@ -713,6 +755,7 @@ fn sweep_every_def_of_a_project() {
                         &walked,
                     );
                 }
+                totals.note_solve(name, "FILE", 0, &graph, &walked);
                 totals.add(name, "FILE", 0, graph, time);
             }
         }
@@ -743,6 +786,9 @@ fn sweep_every_def_of_a_project() {
         gaps,
         unhandled,
         sites,
+        solve: totals_solve,
+        nesting_entries: totals_nesting,
+        deepest_entry: totals_deepest,
         ..
     } = totals;
     let depth_text = depth.map_or_else(|| "the whole graph".to_owned(), |depth| depth.to_string());
@@ -762,6 +808,27 @@ fn sweep_every_def_of_a_project() {
         "resident memory: {before_open:.1} MB before open, {after_open:.1} MB after open, {after_last:.1} MB after the last graph"
     );
     eprintln!("all the graphs: {all_graphs:?}");
+    eprintln!("solver (value walks):");
+    eprintln!(
+        "  deepest stack: {} (first met at {:?})",
+        totals_solve.deepest_stack, totals_deepest
+    );
+    eprintln!(
+        "  contexts cut max_nesting: {}",
+        totals_solve.max_nesting_cuts
+    );
+    eprintln!(
+        "  entries with a max_nesting cut: {}; the first 10: {:#?}",
+        totals_nesting.len(),
+        &totals_nesting[..totals_nesting.len().min(10)]
+    );
+    eprintln!(
+        "  groups: {}, largest group: {}, most rounds: {}, groups at the 32-round cap: {}",
+        totals_solve.groups,
+        totals_solve.largest_group,
+        totals_solve.most_rounds,
+        totals_solve.groups_capped
+    );
     made.sort_by_key(|made| std::cmp::Reverse(made.time));
     eprintln!("the 10 slowest entries:");
     for slow in made.iter().take(10) {

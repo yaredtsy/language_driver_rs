@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use super::{Ask, Cancel, Lang, Limits, Memo, Node, Summary, Target};
+use super::{Ask, Cancel, Lang, Limits, Memo, Node, SolveReport, Summary, Target};
 use crate::graph::Cut;
 
 /// Rounds a group may take before its members are given the language's widest value.
@@ -69,6 +69,8 @@ struct St<L: Lang> {
     per_function: HashMap<L::Func, u32>,
     walks: u64,
     value_walks: u64,
+    /// What the groups and the stack did, for [`SolveReport`].
+    report: SolveReport,
     #[cfg(test)]
     trace: Vec<Event>,
 }
@@ -178,6 +180,7 @@ impl<'a, L: Lang> Engine<'a, L> {
                 per_function: HashMap::new(),
                 walks: 0,
                 value_walks: 0,
+                report: SolveReport::default(),
                 #[cfg(test)]
                 trace: Vec::new(),
             }),
@@ -191,6 +194,11 @@ impl<'a, L: Lang> Engine<'a, L> {
 
     pub(super) fn value_walks(&self) -> u64 {
         self.st.borrow().value_walks
+    }
+
+    /// What the stack and the groups did in this call.
+    pub(super) fn report(&self) -> SolveReport {
+        self.st.borrow().report.clone()
     }
 
     #[cfg(test)]
@@ -270,6 +278,7 @@ impl<'a, L: Lang> Engine<'a, L> {
             });
             st.walks += 1;
             st.value_walks += u64::from(value);
+            st.report.deepest_stack = st.report.deepest_stack.max(depth as u32 + 1);
             st.event(EventKind::Walk);
             (ix, depth)
         };
@@ -404,6 +413,7 @@ impl<'a, L: Lang> Engine<'a, L> {
                 }
                 if lowest < depth {
                     // rule 4b: it read a context running below the head, so the group is part of a larger cycle
+                    st.report.note_group(members.len(), round, false);
                     drop(st);
                     return self.merge(&members, head, lowest, group_cut);
                 }
@@ -430,6 +440,10 @@ impl<'a, L: Lang> Engine<'a, L> {
         // a context that joined during a pass the cut ended is a member too
         members.append(&mut self.st.borrow_mut().take_parked(head));
         members.sort_unstable();
+        self.st
+            .borrow_mut()
+            .report
+            .note_group(members.len(), round, capped);
         self.settle(&members, head, group_cut, capped)
     }
 
@@ -610,6 +624,7 @@ impl<L: Lang> Ask<L> for Engine<'_, L> {
 impl<L: Lang> Engine<'_, L> {
     /// A context asked for was cut: keep that for the rest of the call and mark the asker.
     fn cut_here(&self, st: &mut St<L>, node: Node<L>, why: Cut) -> Option<L::Ret> {
+        st.report.max_nesting_cuts += u64::from(why == Cut::MaxNesting);
         st.cut_here.insert(node, (why, false));
         st.read_cut(why);
         None
