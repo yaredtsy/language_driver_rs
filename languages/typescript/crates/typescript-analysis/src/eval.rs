@@ -65,6 +65,11 @@ pub(crate) trait World {
     /// The value of `var`, a variable of a file's own code (`DefId::index` is `None`): its row of that file's table, solved under the open key, kept for the
     /// request. Unknown when the file has no table.
     fn module_value(&self, var: VarId) -> Value;
+    /// Whether the code of one file reads a variable of another file through `module_value` (TC6 step 6: a walk asks that file's context through the solver, and an
+    /// import cycle is a group). A world with no walk to ask through says no, and a variable of another file is unknown there, counted `module_reads_module`.
+    fn files_read_files(&self) -> bool {
+        false
+    }
     /// What `name` is on an instance of the project class `class` (TC5, `09-tc5` §9 row 4).
     fn member(&self, class: DefId, name: &str) -> MemberOf;
     /// `class`, then each project base class in order (TC5, `09-tc5` §9 row 4).
@@ -161,6 +166,10 @@ impl World for Quiet<'_> {
 
     fn module_value(&self, var: VarId) -> Value {
         self.0.module_value(var)
+    }
+
+    fn files_read_files(&self) -> bool {
+        self.0.files_read_files()
     }
 
     fn member(&self, class: DefId, name: &str) -> MemberOf {
@@ -886,12 +895,21 @@ fn variable(world: &dyn World, env: &Env, id: VarId, vars: Vars) -> Value {
         return as_read(world, Some(id), value);
     }
     if world.knows(Caps::MODULES) && id.def.index().is_none() {
-        if env.def.index().is_some() {
+        if env.def.index().is_some() || world.files_read_files() {
             return as_read(world, Some(id), world.module_value(id));
         }
         world.note(MODULE_READS_MODULE);
     }
     Value::unknown()
+}
+
+/// The value of every row of `env`'s table, solved the first time and kept for the walk (`Env::vars`): what a file's own code gives back (`calls::file_rows`).
+pub(crate) fn variables(world: &dyn World, env: &Env) -> Arc<[Value]> {
+    env.vars
+        .get_or_init(|| solve(world, env))
+        .iter()
+        .cloned()
+        .collect()
 }
 
 /// The value of row `row` of the table: the settled one, or the current round's.

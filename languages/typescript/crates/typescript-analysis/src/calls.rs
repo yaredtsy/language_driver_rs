@@ -725,13 +725,67 @@ fn returned(world: &Walking<'_, '_>, env: &Env) -> Value {
     }
 }
 
+/// What the context of a file's own code gives back: the value of each row of its table (`Flow::vars`), solved in its walk's env. Unknown when the layer does not
+/// know `RETURNS` (nothing reads it then: `World::module_value` takes the other way).
+fn file_rows(world: &Walking<'_, '_>, env: &Env) -> Ret {
+    if !world.knows(Caps::RETURNS) {
+        return Ret::Func(Value::unknown());
+    }
+    Ret::File(crate::eval::variables(world, env))
+}
+
+/// What a context gives back (`09-return-values` §6.1, `10-tc6` §5): a function's value, or, for a file's own code, the value of each of its variables.
+///
+/// Why one type for both: the solver's `Lang::Ret` is one type per language, and a file's code is a context like a function's (`Entry::File` is a `Func` with no
+/// outline index). A variable of a file is asked **through the handle**, like a return value, so a value read inside a cycle is the value so far and nothing
+/// is kept past the walk that read it.
+///
+/// "Nothing yet" and "widest" need no variant of their own: `pending()` is `Func(nothing)` and `widest()` is `Func(wide)`, and a `Func` read as a file means "this
+/// value in every row" (`Ret::row`). A file's walk always answers `File`.
+///
+/// > 🦀 `Arc<[Value]>` is a shared slice: cloning a `Ret` (the solver keeps one per context and hands copies to askers) copies a pointer, not the rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Ret {
+    /// What a function returns.
+    Func(Value),
+    /// The value of each row of a file's table (`Flow::vars`), by row index.
+    File(Arc<[Value]>),
+}
+
+impl Ret {
+    /// A function's value; unknown for a file's variables (nothing asks a file for its return value).
+    pub(crate) fn value(&self) -> Value {
+        match self {
+            Ret::Func(value) => value.clone(),
+            Ret::File(_) => Value::unknown(),
+        }
+    }
+
+    /// Row `row` of a file's variables. A `Func` is that value in every row: "nothing yet", "widest", and unknown (a context that was cut). A row the file does
+    /// not have is unknown.
+    pub(crate) fn row(&self, row: usize) -> Value {
+        match self {
+            Ret::Func(value) => value.clone(),
+            Ret::File(rows) => rows.get(row).cloned().unwrap_or_else(Value::unknown),
+        }
+    }
+
+    /// Every value it holds: for the probes.
+    pub(crate) fn values(&self) -> &[Value] {
+        match self {
+            Ret::Func(value) => std::slice::from_ref(value),
+            Ret::File(rows) => rows,
+        }
+    }
+}
+
 impl<'p> Lang for TypeScript<'p> {
     /// The engine answers with the type checker.
     const BASIS: Basis = Basis::Type;
     type Func = Func<'p>;
     type Key = Key;
     /// What a context returns (TC6, `10-tc6` §2): the join of its `return`s' values, or unknown (the layer off, a body the table cannot say).
-    type Ret = Value;
+    type Ret = Ret;
     type Counts = Counts<'p>;
 
     fn describe(&self, f: Self::Func) -> DefInfo {
@@ -747,18 +801,32 @@ impl<'p> Lang for TypeScript<'p> {
     }
 
     /// "Nothing yet" (`09-return-values` §5 rule 1, §11.1): its own value, the bottom of every join, not data. Never unknown: an early unknown would stay.
-    fn pending(&self) -> Value {
-        Value::nothing()
+    fn pending(&self) -> Ret {
+        Ret::Func(Value::nothing())
     }
 
-    fn widest(&self) -> Value {
-        Value::wide()
+    fn widest(&self) -> Ret {
+        Ret::Func(Value::wide())
     }
 
     /// A round's value joined with the last (`09-return-values` §5, D92): an object cut at the depth limit is written as less than the object that held it
     /// (`wrap(e)` with `e.cause` an object two deep), so the walk's own value can go down, and a group whose value goes up and down never settles.
-    fn grow(&self, last: &Value, next: Value) -> Value {
-        join(self, last, &next)
+    ///
+    /// For a file the join is row by row; a `Func` against a file's rows is that value in every row (`Ret::row`), so "nothing yet" joined with the first round is
+    /// the first round.
+    fn grow(&self, last: &Ret, next: Ret) -> Ret {
+        match (last, next) {
+            (Ret::Func(last), Ret::Func(next)) => Ret::Func(join(self, last, &next)),
+            (last, Ret::File(next)) => Ret::File(
+                next.iter()
+                    .enumerate()
+                    .map(|(row, next)| join(self, &last.row(row), next))
+                    .collect(),
+            ),
+            (Ret::File(last), Ret::Func(next)) => {
+                Ret::File(last.iter().map(|last| join(self, last, &next)).collect())
+            }
+        }
     }
 
     /// Add what a final summary's walk counted (`09-return-values` §5.1). The only place that writes `notes`, `handed`, `emptied`, `replaced` and `defs_walked`
@@ -787,15 +855,16 @@ impl<'p> Lang for TypeScript<'p> {
             .extend(counts.replaced.iter().cloned());
     }
 
-    fn probe_show(&self, f: Self::Func, key: &Self::Key, ret: Option<&Value>) -> String {
+    fn probe_show(&self, f: Self::Func, key: &Self::Key, ret: Option<&Ret>) -> String {
         let digest = self.digest(key);
         let name = self.sem.describe(f, self.style).qname;
         match ret {
             Some(ret) => {
                 // an object is a number into the table; a probe wants its members too
                 let objects: Vec<String> = ret
-                    .known()
+                    .values()
                     .iter()
+                    .flat_map(|value| value.known())
                     .filter_map(|one| match one {
                         One::Object(id) => {
                             let data = self.nested.borrow().object(*id).clone();
@@ -816,8 +885,13 @@ impl<'p> Lang for TypeScript<'p> {
         }
     }
 
-    fn probe_callable(&self, ret: &Value) -> bool {
-        ret.known().iter().any(|one| !matches!(one, One::Undefined))
+    fn probe_callable(&self, ret: &Ret) -> bool {
+        ret.values().iter().any(|value| {
+            value
+                .known()
+                .iter()
+                .any(|one| !matches!(one, One::Undefined))
+        })
     }
 
     fn walk(
@@ -850,12 +924,14 @@ impl<'p> Lang for TypeScript<'p> {
         let walking = Walking::new(self, ask, f);
         let mut summary = walk::body(&walking, f, env.as_ref(), cancel);
         // what this context gives back. Evaluated before the counts are taken, so what evaluating it counts is this walk's. A cut summary is never reused.
+        // A file's own code gives back its variables (`10-tc6` §5), solved in this walk's env like any body's rows; a function, the join of its `return`s.
         summary.returns = match (&env, summary.cut) {
-            (Some(env), None) => returned(&walking, env),
-            _ => Value::unknown(),
+            (Some(env), None) if def.index().is_none() => file_rows(&walking, env),
+            (Some(env), None) => Ret::Func(returned(&walking, env)),
+            _ => Ret::Func(Value::unknown()),
         };
         #[cfg(feature = "__testing")]
-        crate::probe::gave(def, *key, &summary.returns);
+        crate::probe::gave(def, *key, summary.returns.values());
         summary.counts = self
             .walking
             .borrow_mut()
@@ -1314,7 +1390,7 @@ pub(crate) mod tests {
     pub(crate) struct Nothing;
 
     impl analyzer_core::solve::Ask<TypeScript<'_>> for Nothing {
-        fn returns(&self, _: Func<'_>, _: &KeyId) -> Option<Value> {
+        fn returns(&self, _: Func<'_>, _: &KeyId) -> Option<super::Ret> {
             None
         }
     }

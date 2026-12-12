@@ -6,6 +6,7 @@ main | first | unresolved function_typed_value
 -- on
 main
   a
+  b
 edges:
 main | first | call a
-main | first | unresolved function_typed_value
+main | first | call b

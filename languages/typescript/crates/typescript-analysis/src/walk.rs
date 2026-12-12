@@ -12,7 +12,7 @@ use analyzer_core::solve::{Ask, Cancel, SiteCalls, Summary, Target};
 use rustc_hash::FxHashMap;
 use typescript_syntax::MarkerStyle;
 
-use crate::calls::{Counts, TypeScript};
+use crate::calls::{Counts, Ret, TypeScript};
 use crate::caps::Caps;
 use crate::env::{Env, VARIABLE_ADDED_TO_ENGINE, VARIABLE_ASSIGNED_MORE_THAN_ONCE};
 use crate::eval::{CallTarget, World, eval, member, or_static_class};
@@ -167,8 +167,37 @@ impl World for Walking<'_, '_> {
         World::object_data(self.lang, id)
     }
 
+    /// With `RETURNS` on, a variable of a file is asked of that file's context through the handle (`10-tc6` §5): the row of the variable in what `(file, open
+    /// key)` returns, final or the value so far inside a cycle. Nothing of a file's env is kept across walks (`09-return-values` §6.1). With it off, the env the
+    /// language keeps for the request (`TypeScript::module_value`).
     fn module_value(&self, var: VarId) -> Value {
-        World::module_value(self.lang, var)
+        if !self.lang.knows(Caps::RETURNS) {
+            return World::module_value(self.lang, var);
+        }
+        let Some(row) = World::flow(self.lang, var.def).and_then(|flow| flow.var_index(var.at))
+        else {
+            return Value::unknown();
+        };
+        let Some(func) = self.lang.sem.func(var.def) else {
+            return Value::unknown();
+        };
+        #[cfg(feature = "__testing")]
+        let before = crate::probe::walks();
+        let answer = self.ask.returns(func, &KeyId::OPEN);
+        #[cfg(feature = "__testing")]
+        crate::probe::asked(before, var.def, KeyId::OPEN);
+        match answer {
+            None => Value::unknown(),
+            // as `returns`: a row nobody ever wrote is data once the answer is final
+            Some(ret) => match ret.row(row) {
+                value if self.top && value.is_nothing() => Value::data(),
+                value => value,
+            },
+        }
+    }
+
+    fn files_read_files(&self) -> bool {
+        self.lang.knows(Caps::RETURNS)
     }
 
     fn member(&self, class: DefId, name: &str) -> MemberOf {
@@ -213,8 +242,10 @@ impl World for Walking<'_, '_> {
             None => Value::unknown(),
             // the one place a final "nothing yet" becomes data: a context that only returns its own result gives no value, and every reader of a final value
             // reads it as data (a member of it is unknown, as a string's). Inside a cycle (`top` false) it stays "nothing yet" for the rounds.
-            Some(value) if self.top && value.is_nothing() => Value::data(),
-            Some(value) => value,
+            Some(ret) => match ret.value() {
+                value if self.top && value.is_nothing() => Value::data(),
+                value => value,
+            },
         }
     }
 
@@ -344,14 +375,14 @@ fn body_of<'p>(
                 Site::at(0),
                 vec![Target::Unresolved(Reason::new(DEF_WITHOUT_NODE))],
             )],
-            Value::unknown(),
+            Ret::Func(Value::unknown()),
             Counts::none(),
         );
     };
     let mut found = Vec::with_capacity(sites.len());
     for (index, site) in sites.into_iter().enumerate() {
         if cancel.is_cancelled() {
-            return Summary::new(found, Value::unknown(), Counts::none())
+            return Summary::new(found, Ret::Func(Value::unknown()), Counts::none())
                 .with_cut(cancel.reason().unwrap_or(Cut::Cancelled));
         }
         let (targets, emptied) = lang.take_site(env, index);
@@ -388,7 +419,7 @@ fn body_of<'p>(
     lang.note_handed_over(&hand_overs.handed);
     lang.note_uncovered(&hand_overs.uncovered);
     lang.note_body_n(SIGNATURE_PASSED, hand_overs.signatures_passed);
-    Summary::new(found, Value::unknown(), Counts::none())
+    Summary::new(found, Ret::Func(Value::unknown()), Counts::none())
 }
 
 /// What the site at `site_index` of `f` can reach. In its final form already: the engine answers first, always; then, when the layer knows `PARAMS`, it

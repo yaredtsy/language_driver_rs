@@ -54,8 +54,9 @@ mod on {
     }
 
     /// The last value a walk of `(def, key)` gave: the final one, since the last walk of a context is its final.
-    pub(crate) fn gave(def: DefId, key: KeyId, value: &Value) {
-        LAST.with(|last| last.borrow_mut().insert((def, key), callable(value)));
+    pub(crate) fn gave(def: DefId, key: KeyId, values: &[Value]) {
+        let callable = values.iter().any(callable);
+        LAST.with(|last| last.borrow_mut().insert((def, key), callable));
     }
 
     /// `(origin, ended callable)` counts since the last `take`; clears.

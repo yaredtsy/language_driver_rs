@@ -590,11 +590,12 @@ fn the_variable_counters_count_where_the_table_says() {
                 });
             assert_eq!(said(VALUE_WIDENED_DEPTH), widened_depth, "{at}");
             assert_eq!(said(VARIABLE_ADDED_TO_ENGINE), added, "{at}");
-            // TC3 step 4: `first`'s value reads `second`, a variable of another file, once, in the table of `one.ts`; with `MODULES` off nothing reads it
+            // TC3 step 4: `first`'s value reads `second`, a variable of another file, once, in the table of `one.ts`; with `MODULES` off nothing reads it. The
+            // layer here has `RETURNS` off (TC6 step 6 answers it through the solver), so `module-import-cycle` says it too: `x` reads `y`, `y` reads `x`
             let reads_module = (layer.contains(Caps::MODULES)
-                && fixture.ends_with("/module-reads-module")
-                && entry == "main")
-                .then_some(1);
+                && ((fixture.ends_with("/module-reads-module") && entry == "main")
+                    || fixture.ends_with("/module-import-cycle")))
+            .then_some(1);
             assert_eq!(said(MODULE_READS_MODULE), reads_module, "{at}");
             assert_eq!(
                 said(VARIABLE_ASSIGNED_MORE_THAN_ONCE),
@@ -687,9 +688,16 @@ fn each_context_walked_alone(fixture: &str, file: &str, entry: &str) -> usize {
         .entry(file, entry, 0, STYLE)
         .unwrap_or_else(|| panic!("{fixture}: no entry `{entry}`"));
     let (solver, graph) = solve_from(&sem, start, Some(Caps::BUILT));
-    let walked = &solver.lang().walked();
+    // a file's own code is walked for the values of its variables (TC6 step 6) and is not a node of the graph, and nor is a function only that walk calls
+    // (`const handler = make()`: `make` is walked for its value, `main` never reaches it): what is left is every context the graph draws
+    let walked: Vec<_> = solver
+        .lang()
+        .walked()
+        .into_iter()
+        .filter(|(func, _)| graph.def(&sem.describe(*func, STYLE).id).is_some())
+        .collect();
     assert_eq!(walked.len(), graph.contexts.len(), "{fixture} {entry}");
-    for (func, key) in walked {
+    for (func, key) in &walked {
         let digest = solver.lang().digest(key);
         let mut id = ContextId::of(sem.describe(*func, STYLE).id);
         id.digest = digest;
@@ -756,7 +764,7 @@ fn each_context_walked_alone(fixture: &str, file: &str, entry: &str) -> usize {
 struct Alone<'a, 'p> {
     lang: &'a TypeScript<'p>,
     running: std::cell::RefCell<Vec<(Func<'p>, KeyId)>>,
-    kept: std::cell::RefCell<HashMap<(Func<'p>, KeyId), Value>>,
+    kept: std::cell::RefCell<HashMap<(Func<'p>, KeyId), crate::calls::Ret>>,
 }
 
 impl<'a, 'p> Alone<'a, 'p> {
@@ -770,12 +778,12 @@ impl<'a, 'p> Alone<'a, 'p> {
 }
 
 impl<'p> analyzer_core::solve::Ask<TypeScript<'p>> for Alone<'_, 'p> {
-    fn returns(&self, func: Func<'p>, key: &KeyId) -> Option<Value> {
+    fn returns(&self, func: Func<'p>, key: &KeyId) -> Option<crate::calls::Ret> {
         if let Some(value) = self.kept.borrow().get(&(func, *key)) {
             return Some(value.clone());
         }
         if self.running.borrow().contains(&(func, *key)) {
-            return Some(Value::nothing());
+            return Some(crate::calls::Ret::Func(Value::nothing()));
         }
         self.running.borrow_mut().push((func, *key));
         let summary = Lang::walk(self.lang, func, key, self, &Cancel::new());
@@ -1513,4 +1521,77 @@ fn a_cycle_gives_the_same_contexts_and_edges_from_every_entry() {
     assert_eq!(from_a.len(), 4, "{from_a:?}");
     assert_eq!(from_a, from_b);
     assert_eq!(edges_a, edges_b);
+}
+
+/// TC6 step 6, `module-import-cycle`: two files whose variables read each other are one group, so what a file's context gives back does not depend on which of
+/// the two was asked first (`09-return-values` §5). `callX` asks `a.ts` first and `callY` asks `b.ts` first; in the two solves the contexts of `work` and
+/// `other` (their digests and edges) and the two files' own code (digest, sites, and the value of each of its variables) are the same.
+#[test]
+fn an_import_cycle_gives_the_same_answer_from_either_entry() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/context/module-import-cycle");
+    let sem = Sem::open(&root, Path::new("src/main.ts")).unwrap();
+    // what a solve says of the contexts of `work`, `other` and the two files' code
+    let sem = &sem;
+    let seen = |entry: &str| -> Vec<String> {
+        let start = sem.entry("src/main.ts", entry, 0, STYLE).unwrap();
+        let (mut solver, graph) = solve_from(sem, start, Some(Caps::BUILT));
+        let mut found = Vec::new();
+        for context in &graph.contexts {
+            let qname = &graph.def(&context.id.func).unwrap().qname;
+            if qname == "work" || qname == "other" {
+                let mut edges: Vec<String> = graph
+                    .edges_from(&context.id)
+                    .iter()
+                    .map(|edge| {
+                        format!("{:?} {} {}", edge.site, edge.passed, written_edge(&edge.to))
+                    })
+                    .collect();
+                edges.sort();
+                found.push(format!("{qname} {:?} {edges:?}", context.id.digest));
+            }
+        }
+        for file in ["src/a.ts", "src/b.ts"] {
+            let func = sem.file_entry(file).unwrap();
+            let digest = solver.lang().digest(&KeyId::OPEN);
+            let summary = solver.summary(func, &KeyId::OPEN, &Cancel::new());
+            let sites: Vec<String> = summary
+                .sites
+                .iter()
+                .flat_map(|site| {
+                    site.targets.iter().map(move |target| match target {
+                        Target::Call(func, _) => {
+                            format!("{:?} call {:?}", site.site, sem.describe(*func, STYLE).id)
+                        }
+                        _ => format!("{:?} other", site.site),
+                    })
+                })
+                .collect();
+            found.push(format!(
+                "{file} {digest:?} {sites:?} {:?} {:?}",
+                summary.returns, summary.cut
+            ));
+        }
+        found
+    };
+    let from_x = seen("callX");
+    let from_y = seen("callY");
+    assert_eq!(from_x, from_y);
+    // and it is not the empty answer: both files give back their variables (`Ret::File`), both functions are reached, each file's two variables hold both
+    for file in ["src/a.ts", "src/b.ts"] {
+        assert!(
+            from_x
+                .iter()
+                .any(|line| line.starts_with(file) && line.contains("File(")),
+            "{from_x:?}"
+        );
+    }
+    assert!(
+        from_x.iter().any(|line| line.starts_with("work ")),
+        "{from_x:?}"
+    );
+    assert!(
+        from_x.iter().any(|line| line.starts_with("other ")),
+        "{from_x:?}"
+    );
 }
