@@ -391,13 +391,18 @@ fn a_cut_callee_marks_its_asker_and_a_second_ask_does_not_walk_it() {
 
 #[test]
 fn max_nesting_cuts_at_depth_64() {
+    let limits = Limits {
+        max_nesting: 64,
+        ..Limits::default()
+    };
     let names: Vec<&'static str> = (0..70).map(|i| leak(format!("f{i}"))).collect();
     let mut program: Vec<(&'static str, Vec<Line>)> = names
         .windows(2)
         .map(|w| (w[0], vec![RetOf(w[1])]))
         .collect();
     program.push((names[69], vec![Val("v")]));
-    let (s, g) = run(&program, "f0");
+    let mut s = Solver::new(Vals::new(&program), limits);
+    let g = s.graph(&[("f0", ())], &Cancel::new());
     assert_eq!(status_of(&g, "f0"), Status::Incomplete(Cut::MaxNesting));
     assert_eq!(
         s.lang().walked().len(),

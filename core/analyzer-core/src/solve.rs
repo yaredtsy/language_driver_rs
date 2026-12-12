@@ -250,9 +250,12 @@ pub struct Limits {
     /// cuts the same context). The next context of that function is listed and not walked: `Cut::MaxContextsPerFunction`. A context on the
     /// frontier or cut by another limit is not counted. `None`: no limit; a language with one context per function needs none.
     pub max_contexts_per_function: Option<u32>,
-    /// Walks made for a value that may be running one inside the other: past it the walk is cut, `Cut::MaxNesting`.
+    /// Walks made for a value that may be running one inside the other: past it the walk is cut, `Cut::MaxNesting`. The default is 256: the
+    /// compiler's own deepest real nesting is 124 (measured on the TypeScript checker, D92), so the cap is twice that, not a guess at 64.
     pub max_nesting: u32,
 }
+
+const DEFAULT_MAX_NESTING: u32 = 256;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -260,7 +263,7 @@ impl Default for Limits {
             max_contexts: 100_000,
             max_depth: Some(1_000),
             max_contexts_per_function: None,
-            max_nesting: 64,
+            max_nesting: DEFAULT_MAX_NESTING,
         }
     }
 }
@@ -271,7 +274,7 @@ impl Limits {
             max_contexts,
             max_depth,
             max_contexts_per_function: None,
-            max_nesting: 64,
+            max_nesting: DEFAULT_MAX_NESTING,
         }
     }
 }
