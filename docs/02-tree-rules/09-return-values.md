@@ -349,3 +349,18 @@ What asks (asks that walked; "callable" = the final value holds a function, clas
 
 The owner kept this cost in TC6 (D92). What is computed for nothing, measured one request at a time, and the ways out for a later step in
 every language: [`10-the-cost-of-values.md`](10-the-cost-of-values.md).
+
+### 11.4 Step 5 closed: the cap and a value that only grows (2026-12-12)
+
+`336bc6d` (`Limits::max_nesting` defaults to 256, D92) and `2f7dd04` (`Lang::grow`, row `return-self-object`). Accepted.
+
+- **Cause confirmed** (on the fixture, with `SOLVE_PROBE`): `wrap` returned object 3 = `{cause: undefined | object 2, run}` in round 3;
+  round 4 would nest object 3 three deep, past `MAX_DEPTH` 2, and the depth cut (`nested.rs` `normal_value`, the too-deep object becomes
+  an open member) gave object 2 again: 3 → 2 → 3 until round 32.
+- **The fix is in core's shape**: `Lang::grow(last, next) -> Ret`, called by the engine after each member's walk in a round, default
+  `next` (no other language changes); TypeScript joins the two. The language could not do it alone: the previous round's value is the
+  engine's, and a walk never sees it. **§4's `Lang` gains this method; §5 rule 4 reads "a member's value is `grow(last, next)`"**, which is
+  what makes the Rust note's "boxes only gain" hold for a language whose cut is not a growth.
+- `return-self-object` settles (`call work`, no `max_rounds`); undoing the fix fails it alone. vscode `vs/base` again (release, probe,
+  depth 1,000): 977 groups, the largest 6, **0 at the round cap, at most 3 rounds**, 0 cut by the 256 cap.
+- The fixture and the fix went in as one commit, not fixture first; accepted (the mutation shows the row guards the fix).
