@@ -755,6 +755,12 @@ impl<'p> Lang for TypeScript<'p> {
         Value::wide()
     }
 
+    /// A round's value joined with the last (`09-return-values` §5, D92): an object cut at the depth limit is written as less than the object that held it
+    /// (`wrap(e)` with `e.cause` an object two deep), so the walk's own value can go down, and a group whose value goes up and down never settles.
+    fn grow(&self, last: &Value, next: Value) -> Value {
+        join(self, last, &next)
+    }
+
     /// Add what a final summary's walk counted (`09-return-values` §5.1). The only place that writes `notes`, `handed`, `emptied`, `replaced` and `defs_walked`
     /// for a walk. In the order summaries become final, which with no `ask` is the order the walks ran.
     fn count(&self, counts: &Counts<'p>) {
@@ -785,10 +791,24 @@ impl<'p> Lang for TypeScript<'p> {
         let digest = self.digest(key);
         let name = self.sem.describe(f, self.style).qname;
         match ret {
-            Some(ret) => format!(
-                "{name} @{:02x}{:02x}{:02x}{:02x} = {ret:?}",
-                digest[0], digest[1], digest[2], digest[3]
-            ),
+            Some(ret) => {
+                // an object is a number into the table; a probe wants its members too
+                let objects: Vec<String> = ret
+                    .known()
+                    .iter()
+                    .filter_map(|one| match one {
+                        One::Object(id) => {
+                            let data = self.nested.borrow().object(*id).clone();
+                            Some(format!("{id:?} = {data:?}"))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                format!(
+                    "{name} @{:02x}{:02x}{:02x}{:02x} = {ret:?} {objects:?}",
+                    digest[0], digest[1], digest[2], digest[3]
+                )
+            }
             None => format!(
                 "{name} @{:02x}{:02x}{:02x}{:02x}",
                 digest[0], digest[1], digest[2], digest[3]

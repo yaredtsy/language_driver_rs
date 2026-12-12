@@ -793,11 +793,12 @@ fn each_context_walked_alone_has_the_edges_of_the_graph() {
     let entries = every_entry();
     let mut contexts = 0;
     // a project whose calls go round a cycle needs the solver's rounds (`Alone` has none: a context asked while it runs is "nothing yet" for good, and a
-    // context walked for a value is walked again by the rounds), so the three cycle rows are read by the context table instead
+    // context walked for a value is walked again by the rounds), so the four cycle rows are read by the context table instead
     let cycles = [
         "tests/fixtures/context/return-recursive",
         "tests/fixtures/context/return-cycle",
         "tests/fixtures/context/return-recursive-member",
+        "tests/fixtures/context/return-self-object",
     ];
     for (fixture, file, entry) in entries
         .iter()

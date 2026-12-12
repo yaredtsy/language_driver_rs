@@ -133,6 +133,13 @@ pub trait Lang {
     fn pending(&self) -> Self::Ret;
     /// The value of every member of a group that did not settle in its round limit: the language's widest. `()` for a flat language.
     fn widest(&self) -> Self::Ret;
+    /// What a member of a group returns after a round, given what it returned in the last one (`next` is the walk's own). A group settles when no value changes,
+    /// so a language whose walk can write a value that is not a growth of the last (a depth cut that drops what a deeper form held) joins them here: a value
+    /// then only grows round to round. The engine owns the last value and `walk` never sees it, so only here can the language do it. The default is `next`: a
+    /// language whose walks already only grow, or that has no values, is unchanged.
+    fn grow(&self, _last: &Self::Ret, next: Self::Ret) -> Self::Ret {
+        next
+    }
     /// Walk ONE body under ONE key. No recursion into callees: the solver does that. `ask` answers what other contexts return.
     ///
     /// > 🦀 `&self`, not `&mut self`: the handle `ask` can walk another body while this walk is still running, so the language is borrowed by both

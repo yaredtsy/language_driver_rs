@@ -412,8 +412,11 @@ impl<'a, L: Lang> Engine<'a, L> {
                     st.event(EventKind::Walk);
                     st.nodes[m].clone()
                 };
-                let next = self.lang.walk(node.0, &node.1, self, self.cancel);
+                let mut next = self.lang.walk(node.0, &node.1, self, self.cancel);
                 let mut st = self.st.borrow_mut();
+                if let Some(last) = st.slots[m].current.as_ref() {
+                    next.returns = self.lang.grow(&last.returns, next.returns);
+                }
                 let top = st.stack.last().expect("the head's frame");
                 let (lowest, read_cut) = (top.lowest, top.cut);
                 if let Some(why) = read_cut.or(next.cut) {

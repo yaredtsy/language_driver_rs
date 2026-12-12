@@ -1,0 +1,27 @@
+== main
+-- off
+main
+  wrap
+    work [Passed]
+      log
+    wrap [Recursive]
+edges:
+main | wrap | call wrap
+main | wrap(err).run | unresolved function_typed_value
+work | log | call log
+wrap | work | pass work
+wrap | wrap | call wrap
+-- on
+main
+  wrap
+    work [Passed]
+      log
+    wrap [Recursive]
+  work
+    log
+edges:
+main | wrap | call wrap
+main | wrap(err).run | call work
+work | log | call log
+wrap | work | pass work
+wrap | wrap | call wrap
