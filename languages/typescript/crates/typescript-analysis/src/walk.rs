@@ -36,6 +36,9 @@ pub(crate) struct Walking<'a, 'p> {
     ask: &'a dyn Ask<TypeScript<'p>>,
     func: Func<'p>,
     def: DefId,
+    /// Whether this is the breadth-first loop's walk (depth 0, nothing running above it): every value it asks of the solver is final (`09-return-values` §5,
+    /// "a group exists only while a breadth-first step is running"), so "nothing yet" there is a function that never returns a value of its own: data.
+    top: bool,
     /// The sites resolved, by index; looked up, never iterated (rule 9).
     sites: RefCell<FxHashMap<usize, SiteSlot<'p>>>,
 }
@@ -71,6 +74,8 @@ impl<'a, 'p> Walking<'a, 'p> {
             ask,
             func,
             def: lang.sem.def_id(func),
+            // `walk` has pushed this walk's counts: one is the loop's own walk, more is a walk made for a value
+            top: lang.walking_depth() <= 1,
             sites: RefCell::default(),
         }
     }
@@ -199,7 +204,13 @@ impl World for Walking<'_, '_> {
             !self.lang.sem.checker_is_held(),
             "a value was asked of the solver while this walk held the checker handle"
         );
-        self.ask.returns(func, &key).unwrap_or_else(Value::unknown)
+        match self.ask.returns(func, &key) {
+            None => Value::unknown(),
+            // the one place a final "nothing yet" becomes data: a context that only returns its own result gives no value, and every reader of a final value
+            // reads it as data (a member of it is unknown, as a string's). Inside a cycle (`top` false) it stays "nothing yet" for the rounds.
+            Some(value) if self.top && value.is_nothing() => Value::data(),
+            Some(value) => value,
+        }
     }
 
     /// The targets of site `site` of this walk's body, resolved once and kept.

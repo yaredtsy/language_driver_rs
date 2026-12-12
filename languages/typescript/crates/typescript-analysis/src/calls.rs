@@ -542,6 +542,11 @@ impl<'p> TypeScript<'p> {
 
     /// Counts go into a throwaway `Counts` from here to `walking_pop_scratch`: a resolution made in the middle of `eval::solve` is not the final one, and
     /// what it counts is not the walk's to say.
+    /// How many walks' counts are on the stack: 1 inside the breadth-first loop's own walk, more inside a walk made for a value (`walk::Walking::top`).
+    pub(crate) fn walking_depth(&self) -> usize {
+        self.walking.borrow().len()
+    }
+
     pub(crate) fn walking_push_scratch(&self) {
         self.walking.borrow_mut().push(Counts::none());
     }
@@ -735,9 +740,9 @@ impl<'p> Lang for TypeScript<'p> {
         self.keys.borrow().digest(*key)
     }
 
-    /// "Nothing yet": data, empty and closed (`09-return-values` §5 rule 1). Never unknown: an early unknown would stay.
+    /// "Nothing yet" (`09-return-values` §5 rule 1, §11.1): its own value, the bottom of every join, not data. Never unknown: an early unknown would stay.
     fn pending(&self) -> Value {
-        Value::data()
+        Value::nothing()
     }
 
     fn widest(&self) -> Value {

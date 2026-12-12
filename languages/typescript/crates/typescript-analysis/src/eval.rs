@@ -235,7 +235,9 @@ fn eval_below(world: &dyn World, env: &Env, expr: &Expr, below: u32, vars: Vars)
         Expr::New(_) if !world.knows(Caps::INSTANCES) => Value::unknown(),
         Expr::New(callee) => {
             let value = eval_below(world, env, callee, below, vars);
-            if value.is_wide() {
+            if value.is_nothing() {
+                Value::nothing()
+            } else if value.is_wide() {
                 Value::unknown()
             } else {
                 let instances = value.known().iter().filter_map(|one| match one {
@@ -291,6 +293,9 @@ fn eval_below(world: &dyn World, env: &Env, expr: &Expr, below: u32, vars: Vars)
         Expr::Field(read) => field_read(world, env, read, below, vars),
         Expr::Omit(object, names) => {
             let value = eval_below(world, env, object, below, vars);
+            if value.is_nothing() {
+                return Value::nothing();
+            }
             match (value.known(), value.is_open()) {
                 ([One::Object(id)], false) => {
                     let data = world.object_data(*id);
@@ -327,19 +332,24 @@ fn eval_below(world: &dyn World, env: &Env, expr: &Expr, below: u32, vars: Vars)
 /// site whose callee is itself exactly data (`a()()` while `a()` is "nothing yet"), gives data and not unknown, and so does a site whose targets are being
 /// resolved now. An unknown would stay (a value only grows), and whether it came would depend on the order the walks ran in.
 fn call_value(world: &dyn World, env: &Env, site: usize, below: u32, vars: Vars) -> Value {
+    // a site whose targets are being resolved now reads as "nothing yet"
     let Some(targets) = world.call_targets(env, site) else {
-        return Value::data();
+        return Value::nothing();
     };
-    // what a target nothing can be read from gives: data when the callee is "nothing yet", unknown otherwise. Evaluated once, at the first such target.
+    // what a target nothing can be read from gives: "nothing yet" when the callee is, data when it is data, unknown otherwise. Evaluated once, at the first such
+    // target.
     let unread = || {
-        let callee_is_data = env.flow.sites.get(site).is_some_and(|flow| {
-            let callee = eval_below(world, env, &flow.callee, below, vars);
-            !callee.is_wide() && !callee.is_open() && callee.known().is_empty()
-        });
-        if callee_is_data {
-            Value::data()
-        } else {
-            Value::unknown()
+        let callee = env
+            .flow
+            .sites
+            .get(site)
+            .map(|flow| eval_below(world, env, &flow.callee, below, vars));
+        match callee {
+            Some(callee) if callee.is_nothing() => Value::nothing(),
+            Some(callee) if !callee.is_wide() && !callee.is_open() && callee.known().is_empty() => {
+                Value::data()
+            }
+            _ => Value::unknown(),
         }
     };
     let mut joined: Option<Value> = None;
@@ -364,6 +374,10 @@ fn call_value(world: &dyn World, env: &Env, site: usize, below: u32, vars: Vars)
 /// passed and the default are both kept. `Undefined` is taken out of `value` because it is what the default replaces. One rule for a parameter's default
 /// (`passed`) and a pattern element's `= d` (`Expr::Default`).
 fn defaulted(world: &dyn World, value: Value, default: impl FnOnce() -> Value) -> Value {
+    // a default of "nothing yet" is nothing yet: what was passed is not known, so neither is whether the default is taken
+    if value.is_nothing() {
+        return value;
+    }
     join(world, &value.without(One::Undefined), &default())
 }
 
@@ -732,6 +746,10 @@ fn field_value(world: &dyn World, class: DefId, name: &str) -> Value {
 /// it, `undefined`; one that is not complete, unknown; `undefined`, `undefined` (reading through nothing calls nothing); any other member, unknown. A value
 /// with no member (data: a string has methods) is unknown, and an open value is open.
 pub(crate) fn member(world: &dyn World, value: &Value, name: &str) -> Value {
+    // rule 6 (`09-return-values` §5): a member of "nothing yet" is "nothing yet"; a member of data is unknown, and that unknown would stick
+    if value.is_nothing() {
+        return Value::nothing();
+    }
     let mut found: Option<Value> = None;
     for one in value.known() {
         let got = match one {
@@ -781,6 +799,9 @@ pub(crate) fn member(world: &dyn World, value: &Value, name: &str) -> Value {
 /// the instances and objects the value does hold.
 fn field_read(world: &dyn World, env: &Env, read: &FieldRead, below: u32, vars: Vars) -> Value {
     let object = eval_below(world, env, &read.object, below, vars);
+    if object.is_nothing() {
+        return Value::nothing();
+    }
     let known = !object.known().is_empty()
         && object
             .known()
@@ -1470,17 +1491,25 @@ mod tests {
 
     /// An env whose table has one site, `callee()`, and the layer on: `Expr::Call(0)` is that site's value.
     fn env_with_call(callee: Expr) -> Env {
+        env_with_calls(vec![callee])
+    }
+
+    /// An env whose table has one site for each callee, in order: `Expr::Call(i)` is the value of site `i`.
+    fn env_with_calls(callees: Vec<Expr>) -> Env {
         Env::new(
             Arc::new(Flow {
                 params: Box::new([]),
-                sites: Box::new([crate::flow::SiteFlow {
-                    span: typescript_syntax::Span::new(0, 0),
-                    kind: crate::flow::FlowKind::Call,
-                    callee,
-                    receiver: None,
-                    args: Some(Box::new([])),
-                    anon: None,
-                }]),
+                sites: callees
+                    .into_iter()
+                    .map(|callee| crate::flow::SiteFlow {
+                        span: typescript_syntax::Span::new(0, 0),
+                        kind: crate::flow::FlowKind::Call,
+                        callee,
+                        receiver: None,
+                        args: Some(Box::new([])),
+                        anon: None,
+                    })
+                    .collect(),
                 anons: Box::new([]),
                 handed: Box::new([]),
                 unhandled: 0,
@@ -1540,14 +1569,92 @@ mod tests {
         );
     }
 
-    /// The case of `let x = f; x = x();`: the site is asked for while it is being resolved. It reads as "nothing yet": data, and not unknown, which a value
-    /// that only grows could never leave (`09-return-values` §5 rule 6).
+    /// The case of `let x = f; x = x();`: the site is asked for while it is being resolved. It reads as "nothing yet": its own value, and not unknown, which a
+    /// value that only grows could never leave (`09-return-values` §5 rule 6, §11.1).
     #[test]
     fn a_site_being_resolved_reads_as_nothing_yet() {
         let env = env_with_call(Expr::Def(d(1)));
         let mut world = world_knowing(&env, with_returns());
         world.calls.insert(0, None);
-        assert_eq!(eval(&world, &env, &Expr::Call(0)), Value::data());
+        assert_eq!(eval(&world, &env, &Expr::Call(0)), Value::nothing());
+    }
+
+    /// The expression `Call(0)` of a world where site 0 is being resolved: "nothing yet", the input of every arm below.
+    fn nothing_yet() -> (Env, ByHand) {
+        let env = env_with_calls(vec![Expr::Def(d(1)), Expr::Call(0)]);
+        let mut world = world_knowing(&env, with_returns() | Caps::OBJECTS);
+        world.calls.insert(0, None);
+        (env, world)
+    }
+
+    /// Rule 6 (`09-return-values` §5): every arm whose input is "nothing yet" answers "nothing yet", and a member of data stays unknown.
+    #[test]
+    fn every_arm_reading_nothing_yet_answers_nothing_yet() {
+        let (env, world) = nothing_yet();
+        let of = |expr: Expr| eval(&world, &env, &expr);
+        let nothing = || Box::new(Expr::Call(0));
+        assert_eq!(of(Expr::Call(0)), Value::nothing());
+        // a member, an omission
+        assert_eq!(of(Expr::Member(nothing(), "k".into())), Value::nothing());
+        assert_eq!(
+            of(Expr::Omit(nothing(), Box::new(["k".into()]))),
+            Value::nothing()
+        );
+        // a field read
+        let field = FieldRead {
+            object: Expr::Call(0),
+            name: "k".into(),
+            class: d(5),
+            init: d(6),
+        };
+        assert_eq!(of(Expr::Field(Box::new(field))), Value::nothing());
+        // a call of it: site 1's callee is site 0
+        assert_eq!(of(Expr::Call(1)), Value::nothing());
+        // `new` of it
+        assert_eq!(of(Expr::New(nothing())), Value::nothing());
+        // a default of it, whatever the default is
+        assert_eq!(
+            of(Expr::Default(nothing(), Box::new(Expr::Unknown))),
+            Value::nothing()
+        );
+        // a join with it is the other side, data and unknown included
+        assert_eq!(
+            of(Expr::OneOf(Box::new([Expr::Call(0), Expr::Data]))),
+            Value::data()
+        );
+        assert_eq!(
+            of(Expr::OneOf(Box::new([Expr::Call(0), Expr::Unknown]))),
+            Value::unknown()
+        );
+        // and a member of data stays unknown (a string has methods)
+        assert_eq!(
+            of(Expr::Member(Box::new(Expr::Data), "k".into())),
+            Value::unknown()
+        );
+    }
+
+    /// The round trip of a cycle: a context is "nothing yet" at round 0 and `{leaf}` after; read through a member the value ends closed, and with nothing
+    /// unknown beside it (a member of data would have been unknown, and it would have stayed).
+    #[test]
+    fn a_value_that_is_nothing_yet_and_then_an_object_ends_closed_through_a_member() {
+        let env = env_with_call(Expr::Def(d(1)));
+        let mut world = world_knowing(&env, with_returns() | Caps::OBJECTS);
+        world
+            .calls
+            .insert(0, Some(vec![CallTarget::Call(d(1), KeyId::OPEN)]));
+        let read = Expr::Member(Box::new(Expr::Call(0)), "inner".into());
+        // round 0: the callee's value so far
+        world.returned.insert((d(1), KeyId::OPEN), Value::nothing());
+        let first = eval(&world, &env, &read);
+        assert_eq!(first, Value::nothing());
+        // after: an object whose `inner` is a function, joined with what round 0 gave
+        let leaf = Value::of([One::Fn(d(2))], false);
+        let object = object_of(&world, vec![("inner", leaf.clone())], true);
+        world.returned.insert((d(1), KeyId::OPEN), object);
+        let second = eval(&world, &env, &read);
+        assert_eq!(second, leaf);
+        assert_eq!(first.join(&second), leaf);
+        assert!(!second.is_open());
     }
 
     /// A target nothing can be read from: data when the callee is itself "nothing yet" (`a()()` while `a()` is), unknown otherwise.

@@ -775,7 +775,7 @@ impl<'p> analyzer_core::solve::Ask<TypeScript<'p>> for Alone<'_, 'p> {
             return Some(value.clone());
         }
         if self.running.borrow().contains(&(func, *key)) {
-            return Some(Value::data());
+            return Some(Value::nothing());
         }
         self.running.borrow_mut().push((func, *key));
         let summary = Lang::walk(self.lang, func, key, self, &Cancel::new());
@@ -792,7 +792,17 @@ fn each_context_walked_alone_has_the_edges_of_the_graph() {
     // every entry of every row of the context table, and the `keys` fixture from its `main`
     let entries = every_entry();
     let mut contexts = 0;
-    for (fixture, file, entry) in &entries {
+    // a project whose calls go round a cycle needs the solver's rounds (`Alone` has none: a context asked while it runs is "nothing yet" for good, and a
+    // context walked for a value is walked again by the rounds), so the three cycle rows are read by the context table instead
+    let cycles = [
+        "tests/fixtures/context/return-recursive",
+        "tests/fixtures/context/return-cycle",
+        "tests/fixtures/context/return-recursive-member",
+    ];
+    for (fixture, file, entry) in entries
+        .iter()
+        .filter(|(f, ..)| !cycles.contains(&f.as_str()))
+    {
         contexts += each_context_walked_alone(fixture, file, entry);
     }
     eprintln!(
@@ -1465,4 +1475,41 @@ fn measure_contexts() {
             }
         }
     }
+}
+
+/// `return-cycle` entered from `mainA` and from `mainB` (TC6 step 5, `09-return-values` §11.1 and 3b's note on `member_order`): the contexts of `a`, `b`, `work` and
+/// `other`, their digests and every edge that leaves them, are the same from both entries. The order the walks run in differs (the value walks start at a different
+/// function), and so does the number each object or capture list is given in the request's tables; nothing that is drawn or digested may depend on it.
+#[test]
+fn a_cycle_gives_the_same_contexts_and_edges_from_every_entry() {
+    let sem = open("tests/fixtures/context/return-cycle");
+    let side = |entry: &str| -> (BTreeMap<String, Vec<[u8; 16]>>, Vec<String>) {
+        let start = sem.entry("src/main.ts", entry, 0, STYLE).unwrap();
+        let (_, graph) = solve_from(&sem, start, Some(Caps::BUILT));
+        let mut found = contexts(&graph);
+        found.retain(|name, _| ["a", "b", "work", "other"].contains(&name.as_str()));
+        let mut edges: Vec<String> = Vec::new();
+        for context in &graph.contexts {
+            let name = &graph.def(&context.id.func).unwrap().qname;
+            if !found.contains_key(name) {
+                continue;
+            }
+            for edge in graph.edges_from(&context.id) {
+                edges.push(format!(
+                    "{name} {:?} {:?} {} {}",
+                    context.id.digest,
+                    edge.site,
+                    edge.passed,
+                    written_edge(&edge.to)
+                ));
+            }
+        }
+        edges.sort();
+        (found, edges)
+    };
+    let (from_a, edges_a) = side("mainA");
+    let (from_b, edges_b) = side("mainB");
+    assert_eq!(from_a.len(), 4, "{from_a:?}");
+    assert_eq!(from_a, from_b);
+    assert_eq!(edges_a, edges_b);
 }
