@@ -1001,7 +1001,9 @@ fn row_value(world: &dyn World, env: &Env, i: usize, current: &[Value]) -> Value
     let row = &env.flow.vars[i];
     let mut value = match row.param {
         Some(index) => passed(world, env, index, Vars::Current(current)),
-        None => Value::data(),
+        // a local starts at "nothing yet", the identity of the join of what is written to it; with nothing written to it, it holds nothing callable: data
+        None if row.assigned.is_empty() => Value::data(),
+        None => Value::nothing(),
     };
     for assigned in &row.assigned {
         let written = eval_below(world, env, assigned, u32::MAX, Vars::Current(current));
@@ -1177,7 +1179,9 @@ fn solve(world: &dyn World, env: &Env) -> Box<[Value]> {
     // a read of a variable made from inside the solve (`row_of`) sees `env.partial`, which every write below is copied to; put back when `solve` ends
     let _solving = Solving::start(env, rows);
     let reads: Vec<Vec<usize>> = (0..rows).map(|i| reads_of_row(world, env, i)).collect();
-    let mut current: Vec<Value> = vec![Value::data(); rows];
+    // every row starts at "nothing yet" (rule 6 inside one body, `09-return-values` §5): a member of a row not computed yet is nothing yet, and a member of data
+    // would be unknown, which a value that only grows could never leave
+    let mut current: Vec<Value> = vec![Value::nothing(); rows];
     let mut capped = false;
     for component in components(&reads) {
         if let [row] = component[..]
@@ -1245,7 +1249,7 @@ struct Solving<'e>(&'e Env);
 
 impl<'e> Solving<'e> {
     fn start(env: &'e Env, rows: usize) -> Solving<'e> {
-        *env.partial.borrow_mut() = vec![Value::data(); rows];
+        *env.partial.borrow_mut() = vec![Value::nothing(); rows];
         env.solving.set(true);
         Solving(env)
     }
@@ -2682,9 +2686,10 @@ mod tests {
     }
 
     #[test]
-    fn a_cycle_through_a_member_settles_open() {
-        // `x = f; x = y.a;  y = { a: x }`: x and y read each other, so they iterate from data, as the old loop did. Round one reads `a` of data (unknown), and
-        // the round join keeps it: x is `{f}` and open. Not wrong, only wide; the order of the reads cannot help inside a cycle
+    fn a_cycle_through_a_member_settles_closed() {
+        // `x = f; x = y.a;  y = { a: x }`: x and y read each other, so they iterate, from "nothing yet" (rule 6 inside one body, TC6 step 5c). Round one reads
+        // `a` of nothing yet, which is nothing yet and not unknown, so nothing sticks: x is `{f}` and closed. Before 5c the rows started at data, `a` of data was
+        // unknown, and the round join kept it (`{f}` and open)
         let env = env_with_vars(
             vec![],
             vec![],
@@ -2695,7 +2700,7 @@ mod tests {
         );
         let world = world_knowing(&env, objects_on());
         let x = of_var(&world, &env, 10);
-        assert_eq!(x, opened(func(1)));
+        assert_eq!(x, func(1));
         assert!(world.notes.borrow().is_empty());
     }
 
