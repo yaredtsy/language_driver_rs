@@ -394,3 +394,49 @@ every language: [`10-the-cost-of-values.md`](10-the-cost-of-values.md).
 tsc's doubling is the cap of 256 (5c measured 4.67 M value walks at 128 and more). **vscode's ~9× over returns-off is outside what D92
 accepted (~1.4×)** and is new with step 6. Supposed, not checked: a module variable asks its file's context, that file's rows read other
 files' variables, and one request walks much of the import graph, for every entry. Step 6c isolates it before the owner decides.
+
+### 11.6 Step 6c: where step 6's cost is (2026-12-12)
+
+Probes only, not committed (uncommitted edits in six files): `TS_PROBE_NO_FILE_READS` (`files_read_files()` false),
+`TS_PROBE_NO_FILE_CONTEXT` (5d's module path: the kept `modules` env, calls in module rows unknown, `RETURNS` on), and four counters in
+core's `SolveReport` through a new `Lang::probe_is_file` (TypeScript: a def with no outline index). **The counters run in every build,
+not behind `__testing`, and scan the solver stack on every value walk: they must not be committed in that form.** Dev profile, 32 MiB,
+layer on, depth 1, one run at a time; vscode all `src` (207,648 entries, 819,179 sites), tsc `src/compiler` (55,470 sites).
+
+| | wall | walks | value walks | file walks | value walks under a file | groups | with a file (largest) | largest |
+|---|---|---|---|---|---|---|---|---|
+| vscode (a) as built | 946 s | 6,756,078 | 6,550,193 | 956,916 | 5,819,656 | 159,657 | 17,751 (271) | 271 |
+| vscode (b) no file reads | 865 s | 6,239,035 | 6,033,150 | 615,089 | 5,293,482 | 156,504 | 15,800 (271) | 271 |
+| vscode (c) no file context | 82 s | 741,747 | 535,862 | 0 | 0 | 15,515 | 0 | 6 |
+| tsc (a) | 177 s | 4,925,950 | 4,913,736 | 27,721 | 237,777 | 22,889 | 4,257 (12) | 704 |
+| tsc (b) | 173 s | 4,903,811 | 4,891,597 | 23,413 | 214,924 | 21,544 | 2,912 (12) | 704 |
+| tsc (c) | 126 s | 4,679,682 | 4,667,468 | 0 | 0 | 18,632 | 0 | 704 |
+
+- (c) gives 5d's walks back (741,747 against 741,927) and its largest group (6); (a) gives step 6's. (c)'s 0 file walks confirm the
+  file test. **Walls are noisy** (vscode (c) 82 s against 5c's 137 s and returns-off's 96 s, the same walks): compare walks.
+- **The guess of §11.5 is wrong in its cause.** Reads between files are 8% of vscode's wall and 0.5 M of 6.76 M walks. The cost is a file's
+  context being asked at all: 89% of vscode's value walks run with a file context on the stack, about 4.6 file walks per entry and 6 value
+  walks under each. Supposed, not checked: this is the cost note's I1 and I2 ([`10`](10-the-cost-of-values.md) §3) applied to a file:
+  reading one module variable walks the whole file's code (every top-level site, every row, every argument bound into a key), and a
+  file's functions that read its variables make one group with it (groups with a file reach 271 members even in (b), with no reads
+  between files). (b) against (c) mixes asking the file and evaluating its rows' calls; they were not separated.
+- tsc: most of its cost is there without the file context ((c) 126 s; returns off 2.9 s; that is the cap of 256, D92). The file context
+  adds 41%.
+- The five vscode entries with the most file walks tie at 187 (`chatListRenderer.test.ts`, 217–458 ms each); the run averages 4.5 ms per
+  entry in (a) and 0.4 ms in (c). The spread per entry (median, 95th, largest) was not printed.
+
+What each choice changes, edges by site (paired by position and the passed flag):
+
+| | sites gaining | losing | changing | edges gained | edges lost |
+|---|---|---|---|---|---|
+| vscode (a) vs (c) | 4,056 | 25 | 986 | def 4,908; value_type_mismatch 488; anonymous_function_called 199; function_typed_value 13 | function_typed_value 759; def 328; anonymous_function_called 4; any_or_untyped 3 |
+| vscode (b) vs (c) | 4,064 | 25 | 986 | the same, def 4,916 | the same |
+| vscode (a) vs (b) | 0 | 8 | 0 | none | 8 def |
+| tsc (a) vs (c) | 188 | 0 | 14 | anonymous_function_called 195; def 7 | function_typed_value 14 |
+| tsc (b) vs (c) | the same as (a) vs (c) | | | | |
+
+- The file context buys about 5,000 of vscode's 819,179 sites (0.6%) for about 9× its walks; reads between files buy nothing (−8 defs,
+  not explained: (a) reads more and draws fewer).
+- Not checked: whether the 328 lost defs and the 488 new `value_type_mismatch` are right. The dumps were deleted.
+
+The owner decides what step 6 keeps (§10's way: the choices and their measure, written in the step 6c review).
