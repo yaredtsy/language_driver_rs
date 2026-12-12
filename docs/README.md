@@ -52,7 +52,9 @@ language_driver_rs
 │   ├── edge basis                 what an edge rests on · why it is unresolved ───────── 05-edge-basis-note-for-ts4.md
 │   ├── passed edges (D22)         a def handed over, not called, gets a marked edge ──── 06-passed-edges.md
 │   ├── what a construction runs   fields, ctor, static, decorators · options, no code ── 07-what-a-construction-runs.md
-│   └── digest, scenario levels    the context digest in core (D57) · a level per scenario ── 08-the-digest-and-scenario-levels.md
+│   ├── digest, scenario levels    the context digest in core (D57) · a level per scenario ── 08-the-digest-and-scenario-levels.md
+│   ├── return values (D91)        the solver answers what a context returns ──────── 09-return-values.md
+│   └── the cost of values         what is computed for nothing · the ways out (later) ── 10-the-cost-of-values.md
 │
 ├── TYPESCRIPT / JAVASCRIPT ───────────────────────── 03-typescript/
 │   ├── what tsrs gives            exported · needs our work · risks ──────────────── 01-what-tsrs-gives.md

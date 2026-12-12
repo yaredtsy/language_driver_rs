@@ -346,3 +346,6 @@ What asks (asks that walked; "callable" = the final value holds a function, clas
   alternates between two objects and never settles: an object cut at the depth limit is written in a bare form that is not a growth,
   and a round's value is not joined with the last. Cause read, not confirmed.
 - Hand-overs never ask.
+
+The owner kept this cost in TC6 (D92). What is computed for nothing, measured one request at a time, and the ways out for a later step in
+every language: [`10-the-cost-of-values.md`](10-the-cost-of-values.md).
