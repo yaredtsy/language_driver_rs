@@ -186,7 +186,7 @@ Small, each behind a counter that exists, done last and only if N8 or the sweep 
 | 3 | `sem/flow.rs`: `returns`, `Expr::Call`, `await` | table snapshots (**done** 3a `03eeb07`; 3b `d0329e2`: TypeScript's `Counts`, 09 §5.1) |
 | 4 | `returns(g, key)`; `eval(Call)` | `return-instance`, `return-argument`, `return-object`, `return-hook`, `return-chain` (**done** 4a `b5c14c9`, 4b `2f6cfa5`, 4c `458e83c`; `return-captured` added; 09 §11.1) |
 | 5 | cycles: the value so far, the rounds, nothing kept before a group is final; cuts; the nesting cap | `return-recursive`, `return-cycle` from both entries; the cut test (**done** `ae46bdf`…`2f7dd04`: "nothing yet" its own value, `Lang::grow`, cap 256 by D92, row `return-self-object`; 09 §11.2–11.4) |
-| 6 | module constants | `return-module-const` |
+| 6 | module constants | `return-module-const` (**built** 6a `999c8e6`, 6b `1075adf`: the file's context answers its variables; rows `module-call-initializer`, `module-reads-module`, `module-import-cycle`; 09 §11.5; measure pending) |
 | 7 | relevance rule (c) | equal edges, fewer contexts (**not needed**, 2026-12-12: a `return` and an arrow's expression body are hand-over positions, and hand-overs are sinks already; step 4b added a return sink, 4c removed it when no case needed it, `tests/returns.rs`. `needs` reads returns the same way) |
 | 8 | §6's rows, if counted | their fixtures |
 | 9 | the four projects | `ENGINE.md`; the forecast of TC10 from `external_call_result`; **the time of one "expand this node" request** on the sample entries, which is the number that says whether a memo must outlive a request ([03](03-design.md) §15.1) |

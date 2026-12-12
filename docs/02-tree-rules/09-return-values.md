@@ -364,3 +364,21 @@ every language: [`10-the-cost-of-values.md`](10-the-cost-of-values.md).
 - `return-self-object` settles (`call work`, no `max_rounds`); undoing the fix fails it alone. vscode `vs/base` again (release, probe,
   depth 1,000): 977 groups, the largest 6, **0 at the round cap, at most 3 rounds**, 0 cut by the 256 cap.
 - The fixture and the fix went in as one commit, not fixture first; accepted (the mutation shows the row guards the fix).
+
+### 11.5 Step 6: a module's values come from its file's context (2026-12-12)
+
+`999c8e6` (6a, fixture `module-import-cycle`) and `1075adf` (6b). Accepted; the measure waits for disk.
+
+- TypeScript's `Ret` is `enum Ret { Func(Value), File(Arc<[Value]>) }`: one type, because the solver has one `Ret` per language and a
+  file's code is already a `Func` with no outline index. `File` holds one value per row of the file code's `Flow::vars`. `pending()` and
+  `widest()` are `Func(nothing yet)` and `Func(wide)`; a `Func` read as a file is "this value in every row", so a file not yet worked out
+  is nothing yet in every row and a cut file is unknown in every row. `grow` joins row by row.
+- With `Caps::RETURNS` on, `module_value` asks `returns(file, open key)` and takes the row; no `Env` of a file is kept across walks
+  (`TypeScript::modules` only with the bit off), which is 09 §6.1's rule. `World::files_read_files()` (default false; true only in a walk
+  with `RETURNS`) lifts `module_reads_module`: an import cycle is a group.
+- `module-call-initializer`, `module-reads-module` and `module-import-cycle` flipped as their rows say; nothing else moved.
+  `module-import-cycle` is the same from both entries (contexts, digests, edges, and each file's `Ret::File`).
+- A callee only a module row calls (`make`) and a file's code are walked for a value and not drawn; the "walked alone" test now compares
+  drawn contexts only.
+- Mutation (b), `pending()` unknown, is caught by the row snapshots and the walked-alone test, not by the two-entry test: the wrong answer
+  is the same from both entries. The rows are the guard.
