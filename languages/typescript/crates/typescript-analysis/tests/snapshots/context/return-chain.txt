@@ -20,10 +20,12 @@ main
       c
         work [Passed]
           log
+  work
+    log
 edges:
 a | b | call b
 b | c | call c
 c | work | pass work
 main | a | call a
-main | a() | unresolved no_declaration
+main | a() | call work
 work | log | call log

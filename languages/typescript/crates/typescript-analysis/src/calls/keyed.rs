@@ -566,7 +566,7 @@ fn the_variable_counters_count_where_the_table_says() {
         // TC3's layer: the rows of TC4 step 4 are read with `OBJECTS` on, and `the_counters_of_the_object_rows` (`tests/context.rs`) says what they count
         for (layer, unmodelled, added, more_than_once) in [
             (
-                Caps::BUILT - Caps::OBJECTS - Caps::INSTANCES,
+                Caps::BUILT - Caps::OBJECTS - Caps::INSTANCES - Caps::RETURNS,
                 unmodelled,
                 added,
                 more_than_once,
@@ -707,13 +707,7 @@ fn each_context_walked_alone(fixture: &str, file: &str, entry: &str) -> usize {
         *fresh.nested.borrow_mut() = solver.lang().nested.borrow().clone();
         let again = fresh.intern_key(data);
         assert_eq!(fresh.digest(&again), digest, "{fixture} {entry}");
-        let summary = Lang::walk(
-            &fresh,
-            *func,
-            &again,
-            &super::tests::Nothing,
-            &Cancel::new(),
-        );
+        let summary = Lang::walk(&fresh, *func, &again, &Alone::new(&fresh), &Cancel::new());
         let name = |func: Func<'_>| sem.describe(func, STYLE).id;
         let digest_of = |key: &KeyId| fresh.digest(key);
         let mut alone: Vec<String> = Vec::new();
@@ -756,6 +750,43 @@ fn each_context_walked_alone(fixture: &str, file: &str, entry: &str) -> usize {
     walked.len()
 }
 
+/// What a context walked alone is asked for the value of another (TC6 step 4): the other is walked alone too, in the same fresh language, and its value is
+/// kept. A context asked for while it is being walked is "nothing yet", as the solver answers. Enough for a program with no cycle among the calls whose values
+/// are read; a cycle is step 5's.
+struct Alone<'a, 'p> {
+    lang: &'a TypeScript<'p>,
+    running: std::cell::RefCell<Vec<(Func<'p>, KeyId)>>,
+    kept: std::cell::RefCell<HashMap<(Func<'p>, KeyId), Value>>,
+}
+
+impl<'a, 'p> Alone<'a, 'p> {
+    fn new(lang: &'a TypeScript<'p>) -> Self {
+        Alone {
+            lang,
+            running: Default::default(),
+            kept: Default::default(),
+        }
+    }
+}
+
+impl<'p> analyzer_core::solve::Ask<TypeScript<'p>> for Alone<'_, 'p> {
+    fn returns(&self, func: Func<'p>, key: &KeyId) -> Option<Value> {
+        if let Some(value) = self.kept.borrow().get(&(func, *key)) {
+            return Some(value.clone());
+        }
+        if self.running.borrow().contains(&(func, *key)) {
+            return Some(Value::data());
+        }
+        self.running.borrow_mut().push((func, *key));
+        let summary = Lang::walk(self.lang, func, key, self, &Cancel::new());
+        self.running.borrow_mut().pop();
+        self.kept
+            .borrow_mut()
+            .insert((func, *key), summary.returns.clone());
+        Some(summary.returns)
+    }
+}
+
 #[test]
 fn each_context_walked_alone_has_the_edges_of_the_graph() {
     // every entry of every row of the context table, and the `keys` fixture from its `main`
@@ -790,13 +821,7 @@ fn one_anonymous_target_per_site() {
         let data = solver.lang().keys.borrow().data(*key).clone();
         *fresh.nested.borrow_mut() = solver.lang().nested.borrow().clone();
         let again = fresh.intern_key(data);
-        let summary = Lang::walk(
-            &fresh,
-            *func,
-            &again,
-            &super::tests::Nothing,
-            &Cancel::new(),
-        );
+        let summary = Lang::walk(&fresh, *func, &again, &Alone::new(&fresh), &Cancel::new());
         // `h` has one call site, `g()`
         assert_eq!(summary.sites.len(), 1, "the sites of h");
         let site = &summary.sites[0];
@@ -1147,6 +1172,7 @@ fn reads(lang: &TypeScript<'_>, callee: DefId) -> Option<Vec<BTreeSet<Box<str>>>
         crate::needs::Reads {
             objects: true,
             instances: false,
+            returns: false,
         },
         &mut |expr| {
             if let Expr::Member(inner, name) = expr

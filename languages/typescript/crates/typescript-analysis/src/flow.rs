@@ -63,13 +63,6 @@ pub(crate) struct Flow {
     /// its own, so a call of it cannot write the object it is a member of.
     pub(crate) arrow: bool,
     /// What the def's own body returns (TC6 step 3, `09-return-values` §7).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "read by TC6 step 4's `Expr::Call` evaluation; only the table's tests read it today"
-        )
-    )]
     pub(crate) returns: Returns,
 }
 

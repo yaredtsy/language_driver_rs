@@ -31,12 +31,14 @@ impl Caps {
     /// value, read from a function of the file or through an import. `RELEVANCE` (TC3 step 6): a parameter that cannot reach a call, through variables
     /// and captures, is unknown in a key, so callers that differ only in it share a context. `OBJECTS` (TC4 step 4): an object's members are read through
     /// patterns (`const { a } = o`, a pattern parameter), members read into a name (`const f = o.a`), and captured objects; a member *call* is step 5's. `INSTANCES` (TC5 step 2): `new` of a class and an argument the checker types as a project class are an instance, and a member of an
-    /// instance is its class's method.
+    /// instance is its class's method. `RETURNS` (TC6 step 4): a call's value is what its callee returns, and a returned expression is a reason for a parameter to be in
+    /// a key.
     pub(crate) const BUILT: Caps = Caps::PARAMS
         .union(Caps::LOCALS)
         .union(Caps::CAPTURES)
         .union(Caps::MODULES)
         .union(Caps::RELEVANCE)
         .union(Caps::OBJECTS)
-        .union(Caps::INSTANCES);
+        .union(Caps::INSTANCES)
+        .union(Caps::RETURNS);
 }

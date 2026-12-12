@@ -339,6 +339,18 @@ mod tests {
         ) -> Option<DefId> {
             None
         }
+
+        fn returns(&self, _def: DefId, _key: crate::key::KeyId) -> crate::value::Value {
+            crate::value::Value::unknown()
+        }
+
+        fn call_targets(
+            &self,
+            _env: &crate::env::Env,
+            _site: usize,
+        ) -> Option<Arc<[crate::eval::CallTarget]>> {
+            Some(Arc::from([crate::eval::CallTarget::Unknown]))
+        }
     }
 
     fn d(index: u32) -> DefId {

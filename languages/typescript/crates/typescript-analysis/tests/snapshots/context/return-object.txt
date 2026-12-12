@@ -14,8 +14,10 @@ main
   makeApi
     makeApi.<locals>.save [Passed]
       store
+  makeApi.<locals>.save
+    store
 edges:
 main | makeApi | call makeApi
-main | api.save | unresolved function_typed_value
+main | api.save | call makeApi.<locals>.save
 makeApi | save | pass makeApi.<locals>.save
 makeApi.<locals>.save | store | call store

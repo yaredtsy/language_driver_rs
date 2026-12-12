@@ -73,6 +73,8 @@ main
   Json
   pick
     Csv
+  Csv.write
+    join
   twice
     encode
     encode
@@ -80,6 +82,7 @@ main
   each
   join
 edges:
+Csv.write | join | call join
 Json.write | encode | call encode
 Panel @9767d14a | back | pass Panel.<locals>.back @31fedcf3
 Panel.<locals>.back @31fedcf3 | onClose | call join
@@ -99,9 +102,9 @@ main | join | pass join
 main | send | call send @04d0c422
 main | Json | construct Json no init
 main | pick | call pick
-main | pick().write | unresolved function_typed_value
+main | pick().write | call Csv.write
 main | twice | call twice @718115a3
-main | twice(encode) | unresolved no_declaration
+main | twice(encode) | unresolved anonymous_function_called
 main | encode | pass encode
 main | each | call each @e33b6f72
 main | join | call join
@@ -238,9 +241,12 @@ pick | Csv | construct Csv no init
 lineG
   pick
     Csv
+  Csv.write
+    join
 edges:
+Csv.write | join | call join
 lineG | pick | call pick
-lineG | pick().write | unresolved function_typed_value
+lineG | pick().write | call Csv.write
 pick | Csv | construct Csv no init
 == lineH
 -- off
@@ -261,7 +267,7 @@ lineH
   encode [Passed]
 edges:
 lineH | twice | call twice @718115a3
-lineH | twice(encode) | unresolved no_declaration
+lineH | twice(encode) | unresolved anonymous_function_called
 lineH | encode | pass encode
 twice @718115a3 | f | call encode
 twice @718115a3 | f | call encode

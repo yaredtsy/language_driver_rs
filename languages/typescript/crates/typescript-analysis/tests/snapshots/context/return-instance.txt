@@ -11,7 +11,10 @@ pick | Csv | construct Csv no init
 main
   pick
     Csv
+  Csv.write
+    join
 edges:
+Csv.write | join | call join
 main | pick | call pick
-main | pick().write | unresolved function_typed_value
+main | pick().write | call Csv.write
 pick | Csv | construct Csv no init

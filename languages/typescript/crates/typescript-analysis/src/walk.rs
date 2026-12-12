@@ -2,23 +2,241 @@
 //! puts it where the core wants it: the sites of a def relative to its start, and for each site the targets, through `resolve(site, env)` in the final
 //! form it has on the first day (`docs/02-tree-rules/03-the-seam.md` §3).
 
+use std::cell::RefCell;
+use std::ops::Deref;
 use std::sync::Arc;
 
 use analyzer_core::graph::{Cut, External, Reason, Site, StableDef};
 use analyzer_core::outline::DefKind;
-use analyzer_core::solve::{Cancel, SiteCalls, Summary, Target};
+use analyzer_core::solve::{Ask, Cancel, SiteCalls, Summary, Target};
+use rustc_hash::FxHashMap;
 use typescript_syntax::MarkerStyle;
 
 use crate::calls::{Counts, TypeScript};
 use crate::caps::Caps;
 use crate::env::{Env, VARIABLE_ADDED_TO_ENGINE, VARIABLE_ASSIGNED_MORE_THAN_ONCE};
-use crate::eval::{World, eval, member, or_static_class};
-use crate::flow::{DefId, Expr, FieldRead, FlowKind, MemberOf, Slot, VarId};
+use crate::eval::{CallTarget, World, eval, member, or_static_class};
+use crate::flow::{DefId, Expr, FieldFunctions, FieldRead, Flow, FlowKind, MemberOf, Slot, VarId};
 use crate::key::{Key, KeyData, KeyId, bind};
+use crate::nested::{CaptureList, ObjectData};
 use crate::sem::{
     Fits, Func, FunctionOrigin, Init, Resolved, Sem, UNHANDLED_KEY, Uncovered, Why, counted,
 };
-use crate::value::{Captures, One, Value};
+use crate::trust::Trust;
+use crate::value::{Captures, ObjectId, One, Value};
+
+/// One walk and what its evaluations need: the language, the solver's handle for the values of other contexts (`ask`), and the targets of this body's sites,
+/// each resolved once and kept (TC6 step 4, `10-tc6` §4). It is the `World` the walk evaluates in; every question that is not about a call it hands to the
+/// language.
+///
+/// > 🦀 `Deref` makes a `&Walking` usable where a `&TypeScript` is wanted, and its methods callable on it, so the functions of this file that only read the
+/// > language keep working; the ones that **evaluate** take a `&Walking`, because `eval` asks the world about calls and only this world can answer.
+pub(crate) struct Walking<'a, 'p> {
+    lang: &'a TypeScript<'p>,
+    ask: &'a dyn Ask<TypeScript<'p>>,
+    func: Func<'p>,
+    def: DefId,
+    /// The sites resolved, by index; looked up, never iterated (rule 9).
+    sites: RefCell<FxHashMap<usize, SiteSlot<'p>>>,
+}
+
+/// What a walk keeps of one site.
+enum SiteSlot<'p> {
+    /// Being resolved now: asked again from inside its own resolution, it reads as "nothing yet" (`eval::call_value`).
+    Resolving,
+    /// Resolved with the final values of the body. `targets` is taken, once, by the loop of `body_of` that puts them in the summary.
+    Done {
+        calls: Arc<[CallTarget]>,
+        targets: Option<Vec<Target<TypeScript<'p>>>>,
+        emptied: bool,
+    },
+}
+
+impl<'p> Deref for Walking<'_, 'p> {
+    type Target = TypeScript<'p>;
+
+    fn deref(&self) -> &TypeScript<'p> {
+        self.lang
+    }
+}
+
+impl<'a, 'p> Walking<'a, 'p> {
+    pub(crate) fn new(
+        lang: &'a TypeScript<'p>,
+        ask: &'a dyn Ask<TypeScript<'p>>,
+        func: Func<'p>,
+    ) -> Self {
+        Walking {
+            lang,
+            ask,
+            func,
+            def: lang.sem.def_id(func),
+            sites: RefCell::default(),
+        }
+    }
+
+    /// What `eval` needs of a site, in its own terms.
+    fn calls_of(&self, targets: &[Target<TypeScript<'p>>]) -> Arc<[CallTarget]> {
+        targets
+            .iter()
+            .map(|target| match target {
+                Target::Call(func, key) => CallTarget::Call(self.lang.sem.def_id(*func), *key),
+                Target::Construct { class, .. } => {
+                    CallTarget::Construct(self.lang.sem.def_id(*class))
+                }
+                _ => CallTarget::Unknown,
+            })
+            .collect()
+    }
+
+    /// The targets of site `index` and whether the layer emptied it: resolved now unless a read of a call already did, then taken (once). Without an env (the
+    /// layer is off) nothing is kept: a site is resolved where the loop meets it, as before.
+    fn take_site(&self, env: Option<&Env>, index: usize) -> (Vec<Target<TypeScript<'p>>>, bool) {
+        let Some(env) = env else {
+            return resolve(self, self.func, index, None);
+        };
+        let _ = self.call_targets(env, index);
+        match self.sites.borrow_mut().get_mut(&index) {
+            Some(SiteSlot::Done {
+                targets, emptied, ..
+            }) => (targets.take().unwrap_or_default(), *emptied),
+            _ => (Vec::new(), false),
+        }
+    }
+}
+
+impl World for Walking<'_, '_> {
+    fn flow(&self, def: DefId) -> Option<Arc<Flow>> {
+        World::flow(self.lang, def)
+    }
+
+    fn around(&self, def: DefId) -> Option<DefId> {
+        World::around(self.lang, def)
+    }
+
+    fn widened(&self) {
+        World::widened(self.lang)
+    }
+
+    fn knows(&self, caps: Caps) -> bool {
+        World::knows(self.lang, caps)
+    }
+
+    fn note(&self, key: &'static str) {
+        World::note(self.lang, key)
+    }
+
+    fn needs(&self, def: DefId) -> Arc<[VarId]> {
+        World::needs(self.lang, def)
+    }
+
+    fn needs_known(&self, def: DefId) -> Option<Arc<[VarId]>> {
+        World::needs_known(self.lang, def)
+    }
+
+    fn relevant(&self, def: DefId) -> Arc<[bool]> {
+        World::relevant(self.lang, def)
+    }
+
+    fn trust(&self, var: VarId) -> Trust {
+        World::trust(self.lang, var)
+    }
+
+    fn trust_known(&self, var: VarId) -> Option<Trust> {
+        World::trust_known(self.lang, var)
+    }
+
+    fn capture(&self, list: Vec<(VarId, Value)>) -> (Option<Captures>, u32) {
+        World::capture(self.lang, list)
+    }
+
+    fn captured(&self, captures: Captures) -> CaptureList {
+        World::captured(self.lang, captures)
+    }
+
+    fn object(&self, members: Vec<(Box<str>, Value)>, complete: bool) -> (Option<ObjectId>, u32) {
+        World::object(self.lang, members, complete)
+    }
+
+    fn object_data(&self, id: ObjectId) -> ObjectData {
+        World::object_data(self.lang, id)
+    }
+
+    fn module_value(&self, var: VarId) -> Value {
+        World::module_value(self.lang, var)
+    }
+
+    fn member(&self, class: DefId, name: &str) -> MemberOf {
+        World::member(self.lang, class, name)
+    }
+
+    fn bases(&self, class: DefId) -> Arc<[DefId]> {
+        World::bases(self.lang, class)
+    }
+
+    fn field_functions(&self, class: DefId, name: &str) -> Option<Arc<FieldFunctions>> {
+        World::field_functions(self.lang, class, name)
+    }
+
+    fn static_class_at(
+        &self,
+        def: DefId,
+        site_index: usize,
+        slot: Slot,
+        value: &Expr,
+    ) -> Option<DefId> {
+        World::static_class_at(self.lang, def, site_index, slot, value)
+    }
+
+    /// The solver's answer for the context `(def, key)`: final, or the value so far inside a cycle. Unknown when it was cut (the solver marks this walk's
+    /// summary as having read a cut).
+    fn returns(&self, def: DefId, key: KeyId) -> Value {
+        let Some(func) = self.lang.sem.func(def) else {
+            return Value::unknown();
+        };
+        // the checker is a single handle that is never held across a call out of `sem` (`Sem::checker`, H1): a walk the solver starts from here may take it
+        debug_assert!(
+            !self.lang.sem.checker_is_held(),
+            "a value was asked of the solver while this walk held the checker handle"
+        );
+        self.ask.returns(func, &key).unwrap_or_else(Value::unknown)
+    }
+
+    /// The targets of site `site` of this walk's body, resolved once and kept.
+    ///
+    /// **While `eval::solve` is running on `env`** a site is resolved from the round's partial values and **nothing is kept**: what the round reads may grow,
+    /// and the counts and the emptied sites are the final resolution's to say (a scratch `Counts` takes what this resolution counts). Once the variables are
+    /// solved the resolution is final and kept, so `f()()` and a site read from several expressions cost one resolution each.
+    fn call_targets(&self, env: &Env, site: usize) -> Option<Arc<[CallTarget]>> {
+        if env.def != self.def {
+            // not this walk's body: nothing here to resolve
+            return Some(Arc::from([CallTarget::Unknown]));
+        }
+        match self.sites.borrow().get(&site) {
+            Some(SiteSlot::Done { calls, .. }) => return Some(Arc::clone(calls)),
+            Some(SiteSlot::Resolving) if !env.solving.get() => return None,
+            _ => {}
+        }
+        if env.solving.get() {
+            self.lang.walking_push_scratch();
+            let (targets, _) = resolve(self, self.func, site, Some(env));
+            self.lang.walking_pop_scratch();
+            return Some(self.calls_of(&targets));
+        }
+        self.sites.borrow_mut().insert(site, SiteSlot::Resolving);
+        let (targets, emptied) = resolve(self, self.func, site, Some(env));
+        let calls = self.calls_of(&targets);
+        self.sites.borrow_mut().insert(
+            site,
+            SiteSlot::Done {
+                calls: Arc::clone(&calls),
+                targets: Some(targets),
+                emptied,
+            },
+        );
+        Some(calls)
+    }
+}
 
 /// The reason of an `Unresolved` edge, and the key of its counter in `Stats.language`, for a def whose node is missing from the program's tree: a bug
 /// in one of the two parses, which must show on the graph and not as a body with no calls.
@@ -83,7 +301,7 @@ pub(crate) const WRAPPED_NOT_OUTERMOST: &str = "wrapped_call_not_outermost";
 /// Read `f`'s body once: its sites, each with its targets. The solver does the recursion. Says (`engine_kind_unhandled`) how many nodes of a kind the engine's
 /// accessors do not handle were met where one was expected: while reading the body, and while resolving what it calls and hands over.
 pub(crate) fn body<'p>(
-    lang: &TypeScript<'p>,
+    lang: &Walking<'_, 'p>,
     f: Func<'p>,
     env: Option<&Env>,
     cancel: &Cancel,
@@ -97,7 +315,7 @@ pub(crate) fn body<'p>(
 }
 
 fn body_of<'p>(
-    lang: &TypeScript<'p>,
+    lang: &Walking<'_, 'p>,
     f: Func<'p>,
     env: Option<&Env>,
     cancel: &Cancel,
@@ -110,17 +328,17 @@ fn body_of<'p>(
                 Site::at(0),
                 vec![Target::Unresolved(Reason::new(DEF_WITHOUT_NODE))],
             )],
-            (),
+            Value::unknown(),
             Counts::none(),
         );
     };
     let mut found = Vec::with_capacity(sites.len());
     for (index, site) in sites.into_iter().enumerate() {
         if cancel.is_cancelled() {
-            return Summary::new(found, (), Counts::none())
+            return Summary::new(found, Value::unknown(), Counts::none())
                 .with_cut(cancel.reason().unwrap_or(Cut::Cancelled));
         }
-        let (targets, emptied) = resolve(lang, f, index, env);
+        let (targets, emptied) = lang.take_site(env, index);
         if emptied {
             lang.note_emptied(f, site);
         }
@@ -154,7 +372,7 @@ fn body_of<'p>(
     lang.note_handed_over(&hand_overs.handed);
     lang.note_uncovered(&hand_overs.uncovered);
     lang.note_body_n(SIGNATURE_PASSED, hand_overs.signatures_passed);
-    Summary::new(found, (), Counts::none())
+    Summary::new(found, Value::unknown(), Counts::none())
 }
 
 /// What the site at `site_index` of `f` can reach. In its final form already: the engine answers first, always; then, when the layer knows `PARAMS`, it
@@ -163,7 +381,7 @@ fn body_of<'p>(
 /// nowhere else. The `bool` is `true` only when the layer spoke and left the site with no edge because its callee holds only `undefined`
 /// (`Spoken::emptied`): `body_of` lists such a site (`TypeScript::note_emptied`).
 fn resolve<'p>(
-    lang: &TypeScript<'p>,
+    lang: &Walking<'_, 'p>,
     f: Func<'p>,
     site_index: usize,
     env: Option<&Env>,
@@ -227,7 +445,7 @@ fn resolve<'p>(
 /// `target` with the key its call passes (`06-tc2` §5): a call, and the constructor a construction runs, get `key_of`; anything else is as it was. `captures` is
 /// the list a closure member carried to a call (`members`); a construction never has one.
 fn keyed<'p>(
-    lang: &TypeScript<'p>,
+    lang: &Walking<'_, 'p>,
     env: &Env,
     site_index: usize,
     target: Target<TypeScript<'p>>,
@@ -256,7 +474,7 @@ fn keyed<'p>(
 /// The `this` of the constructor a construction at `site_index` runs (TC5 step 4b, `09-tc5` §9): at a `super(…)` the caller's own `this`; at any other site the
 /// instance of `class`. Unknown unless the layer knows `INSTANCES`.
 fn construction_this<'p>(
-    lang: &TypeScript<'p>,
+    lang: &Walking<'_, 'p>,
     env: &Env,
     site_index: usize,
     class: Func<'p>,
@@ -279,7 +497,7 @@ fn construction_this<'p>(
 /// What a call or a hand-over of `callee` from this body passes for the variables of the functions around it (`07-tc3` §4): what evaluating `Expr::Def(callee)`
 /// here says it captures (sound: a variable this env does not have is unknown, and dropped). Empty for a def that captures nothing, and when the layer does
 /// not know `CAPTURES`.
-fn captured_of(lang: &TypeScript<'_>, env: &Env, callee: DefId) -> Box<[(VarId, Value)]> {
+fn captured_of(lang: &Walking<'_, '_>, env: &Env, callee: DefId) -> Box<[(VarId, Value)]> {
     if !lang.knows(Caps::CAPTURES) {
         return Box::new([]);
     }
@@ -301,7 +519,7 @@ fn captured_of(lang: &TypeScript<'_>, env: &Env, callee: DefId) -> Box<[(VarId, 
 /// `m` is another function is not this callee's `this`. When `v` has no known member, the receiver's static class `c` (`Receiver::class`), when its `m` is
 /// `callee`: `{Instance(c)}`. Anything else is unknown, and so is a known receiver of which nothing is kept: what runs that method's body there is not known.
 fn this_of_target<'p>(
-    lang: &TypeScript<'p>,
+    lang: &Walking<'_, 'p>,
     env: &Env,
     site_index: usize,
     callee: Func<'p>,
@@ -365,7 +583,7 @@ fn gives(lang: &TypeScript<'_>, class: DefId, name: &str, callee: DefId) -> bool
 /// or when the site's arguments were not read (`args: None`: a tagged template, a decorator, an accessor) and nothing is captured. A JSX element's one
 /// argument is `Unknown` until TC4, so it passes the open key with no rule of its own.
 fn key_of<'p>(
-    lang: &TypeScript<'p>,
+    lang: &Walking<'_, 'p>,
     env: &Env,
     site_index: usize,
     callee: Func<'p>,
@@ -429,8 +647,17 @@ struct Spoken<'p> {
 /// A target and the capture list a closure member carried to it (`members`); `None` for every other target.
 type Targeted<'p> = (Target<TypeScript<'p>>, Option<Captures>);
 
+/// Whether the callee is the result of a call, or a member of one (`ident(handler)()`, `pick().write()`): its value is what the callee returns (TC6).
+fn is_call_result(callee: &Expr) -> bool {
+    match callee {
+        Expr::Call(_) => true,
+        Expr::Member(inner, _) => is_call_result(inner),
+        _ => false,
+    }
+}
+
 /// Whether the engine's answer for one declaration depends on a value: a function-typed value or an untyped one. The only answers a value can replace
-/// (`03-design.md` §7); a `NoDeclaration` on a call's result has no value before TC6.
+/// (`03-design.md` §7). `NoDeclaration` on a call's result is one too since TC6 (`resolve_from_env`).
 fn is_open_entry(resolved: &Resolved<'_>) -> bool {
     matches!(
         resolved,
@@ -584,6 +811,8 @@ fn field_reads<'e>(expr: &'e Expr, found: &mut Vec<&'e FieldRead>) {
 fn holds_name(expr: &Expr) -> bool {
     match expr {
         Expr::Var(_) | Expr::Param(_) | Expr::This(_) => true,
+        // a call's value is what the callee returns (TC6 step 4): a value the layer may know, as a name's is
+        Expr::Call(_) => true,
         Expr::OneOf(members) => members.iter().any(holds_name),
         // a member read of a name is a name (TC4 step 5): `s.save` holds what `s` holds; an object, an omission and a default are not
         Expr::Member(inner, _) => holds_name(inner),
@@ -598,8 +827,7 @@ fn holds_name(expr: &Expr) -> bool {
         | Expr::Object(_)
         | Expr::Omit(..)
         | Expr::Default(..)
-        | Expr::New(_)
-        | Expr::Call(_) => false,
+        | Expr::New(_) => false,
     }
 }
 
@@ -663,7 +891,7 @@ fn site_reads_many_sources(env: &Env, site_index: usize) -> bool {
 ///   layer adds and never removes; if nothing is added, the engine's answer stands. One exception, `field_replaced` (TC5 step 4c-3, D75): an engine entry that is a
 ///   class field's initializer the constructors replaced is left out.
 fn resolve_from_env<'p>(
-    lang: &TypeScript<'p>,
+    lang: &Walking<'_, 'p>,
     env: &Env,
     f: Func<'p>,
     site_index: usize,
@@ -673,7 +901,14 @@ fn resolve_from_env<'p>(
     let site = env.flow.sites.get(site_index)?;
     // a class is constructed by `new` and by a JSX tag, never by a call (TC4 step 7)
     let constructs = matches!(site.kind, FlowKind::New | FlowKind::Jsx);
-    if !found.iter().any(is_open_entry) {
+    // a callee that is a call's result (`ident(handler)()`): the engine names no declaration for it, and that is "not known", as a function-typed value is, so the
+    // layer's answer takes its place when it has one (TC6 step 4, `10-tc6` §1 rows 2 and 6)
+    let call_result = is_call_result(&site.callee);
+    let is_open = |resolved: &Resolved<'_>| {
+        is_open_entry(resolved)
+            || (call_result && matches!(resolved, Resolved::Unknown(Why::NoDeclaration)))
+    };
+    if !found.iter().any(is_open) {
         if let Some(spoken) = replaced(lang, env, f, site_index, found) {
             return Some(spoken);
         }
@@ -742,7 +977,7 @@ fn resolve_from_env<'p>(
     }
     let mut targets: Vec<Targeted<'p>> = found
         .iter()
-        .filter(|resolved| !is_open_entry(resolved))
+        .filter(|resolved| !is_open(resolved))
         .cloned()
         .map(|resolved| (target(lang, resolved, jsx), None))
         .collect();
@@ -761,7 +996,7 @@ fn resolve_from_env<'p>(
         targets.extend(
             found
                 .iter()
-                .filter(|resolved| is_open_entry(resolved))
+                .filter(|resolved| is_open(resolved))
                 .cloned()
                 .map(|resolved| (target(lang, resolved, jsx), None)),
         );
@@ -787,7 +1022,7 @@ fn resolve_from_env<'p>(
 /// site is counted (`INSTANCE_DISPATCH_REPLACED`) and listed (`TypeScript::note_replaced`), so a test can allow exactly these lost edges. An open value, a
 /// signature, a library member and a receiver that is not a project instance all leave the engine's answer as it was.
 fn replaced<'p>(
-    lang: &TypeScript<'p>,
+    lang: &Walking<'_, 'p>,
     env: &Env,
     f: Func<'p>,
     site_index: usize,
@@ -921,7 +1156,7 @@ fn or_function_typed_value<'p>(
 /// Counted `FIELD_REPLACED`; the add-beside counter only when something was added. The record (`TypeScript::note_replaced`) has the left-out initializers as
 /// `engine` and the functions of the targets added as `by`.
 fn field_replaced<'p>(
-    lang: &TypeScript<'p>,
+    lang: &Walking<'_, 'p>,
     env: &Env,
     f: Func<'p>,
     site_index: usize,
@@ -1159,7 +1394,8 @@ mod tests {
             .entry("src/main.ts", "constArrowCalled", 0, STYLE)
             .unwrap();
         let lang = TypeScript::new(&sem, STYLE);
-        let summary = body(&lang, both, None, &Cancel::new());
+        let walking = Walking::new(&lang, &crate::calls::tests::Nothing, both);
+        let summary = body(&walking, both, None, &Cancel::new());
         // `register(both); both();`: the call of `register`, the hand-over of `both` (the argument), then the call of `both`
         let shape: Vec<bool> = summary.sites.iter().map(|s| s.passed).collect();
         assert_eq!(shape, [false, true, false]);

@@ -12,10 +12,12 @@ main | handler | pass handler
 -- on
 main
   ident
+  handler
+    save
   handler [Passed]
     save
 edges:
 handler | save | call save
 main | ident | call ident @3fa907f4
-main | ident(handler) | unresolved no_declaration
+main | ident(handler) | call handler
 main | handler | pass handler

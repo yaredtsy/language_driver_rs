@@ -21,8 +21,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::Project;
 use crate::caps::Caps;
 use crate::env::{Env, VARIABLE_WRITE_UNMODELLED};
-use crate::eval::{World, anon_kinds, eval, for_key};
-use crate::flow::{DefId, Expr, FieldFunctions, Flow, MemberOf, Slot, VarId};
+use crate::eval::{CallTarget, World, anon_kinds, eval, for_key, join};
+use crate::flow::{DefId, Expr, FieldFunctions, Flow, MemberOf, Returns, Slot, VarId};
 use crate::key::{CanonVar, Key, KeyData, KeyId, Keys};
 use crate::needs::{Reads, needs_of_component};
 use crate::nested::{CaptureList, Nested, ObjectData};
@@ -36,7 +36,7 @@ use crate::testing::Replaced;
 use crate::trust::{Trust, trust_of_component};
 use crate::value::VALUE_WIDENED_SET;
 use crate::value::{Captures, ObjectId, One, Value};
-use crate::walk;
+use crate::walk::{self, Walking};
 
 /// The key of the counter in `Stats.language` for a key that named a def or a variable the program does not know: it is the open key then (`intern_key`). It
 /// should never be counted; a number above 0 is a bug to look for.
@@ -540,6 +540,16 @@ impl<'p> TypeScript<'p> {
         self.note_walk_n(key, 1);
     }
 
+    /// Counts go into a throwaway `Counts` from here to `walking_pop_scratch`: a resolution made in the middle of `eval::solve` is not the final one, and
+    /// what it counts is not the walk's to say.
+    pub(crate) fn walking_push_scratch(&self) {
+        self.walking.borrow_mut().push(Counts::none());
+    }
+
+    pub(crate) fn walking_pop_scratch(&self) {
+        self.walking.borrow_mut().pop();
+    }
+
     /// `n` more of `key`, as `note_walk`; nothing when `n` is 0.
     pub(crate) fn note_walk_n(&self, key: &'static str, n: u64) {
         match self.walking.borrow_mut().last_mut() {
@@ -677,6 +687,31 @@ impl World for TypeScript<'_> {
         self.sem
             .static_class_at(def, site_index, slot, value, self.style)
     }
+
+    /// A language with no walk to ask through (a fact of the code, the file's own variables): unknown. A walk evaluates in a `Walking`, which asks the solver.
+    fn returns(&self, _def: DefId, _key: KeyId) -> Value {
+        Value::unknown()
+    }
+
+    fn call_targets(&self, _env: &Env, _site: usize) -> Option<Arc<[CallTarget]>> {
+        Some(Arc::from([CallTarget::Unknown]))
+    }
+}
+
+/// What the context `env` is the walk of returns: the join of what each of its `return`s is, evaluated in the walk's env (`10-tc6` §2). Data for a body with
+/// no `return` (the join of nothing is "nothing yet", and it is the value of a function that gives nothing back); unknown when the table cannot say.
+fn returned(world: &Walking<'_, '_>, env: &Env) -> Value {
+    if !world.knows(Caps::RETURNS) {
+        return Value::unknown();
+    }
+    match &env.flow.returns {
+        Returns::Unknown => Value::unknown(),
+        Returns::Of(returned) => returned
+            .iter()
+            .map(|expr| eval(world, env, expr))
+            .reduce(|a, b| join(world, &a, &b))
+            .unwrap_or_else(Value::data),
+    }
 }
 
 impl<'p> Lang for TypeScript<'p> {
@@ -684,7 +719,8 @@ impl<'p> Lang for TypeScript<'p> {
     const BASIS: Basis = Basis::Type;
     type Func = Func<'p>;
     type Key = Key;
-    type Ret = ();
+    /// What a context returns (TC6, `10-tc6` §2): the join of its `return`s' values, or unknown (the layer off, a body the table cannot say).
+    type Ret = Value;
     type Counts = Counts<'p>;
 
     fn describe(&self, f: Self::Func) -> DefInfo {
@@ -699,9 +735,14 @@ impl<'p> Lang for TypeScript<'p> {
         self.keys.borrow().digest(*key)
     }
 
-    fn pending(&self) {}
+    /// "Nothing yet": data, empty and closed (`09-return-values` §5 rule 1). Never unknown: an early unknown would stay.
+    fn pending(&self) -> Value {
+        Value::data()
+    }
 
-    fn widest(&self) {}
+    fn widest(&self) -> Value {
+        Value::wide()
+    }
 
     /// Add what a final summary's walk counted (`09-return-values` §5.1). The only place that writes `notes`, `handed`, `emptied`, `replaced` and `defs_walked`
     /// for a walk. In the order summaries become final, which with no `ask` is the order the walks ran.
@@ -733,7 +774,7 @@ impl<'p> Lang for TypeScript<'p> {
         &self,
         f: Self::Func,
         key: &Self::Key,
-        _ask: &dyn Ask<Self>,
+        ask: &dyn Ask<Self>,
         cancel: &Cancel,
     ) -> Summary<Self> {
         #[cfg(test)]
@@ -753,7 +794,14 @@ impl<'p> Lang for TypeScript<'p> {
             }
             Env::new(flow, def, self.keys.borrow().data(*key).clone())
         });
-        let mut summary = walk::body(self, f, env.as_ref(), cancel);
+        // the walk's own world: this language, and the handle that answers what other contexts return (`10-tc6` §4)
+        let walking = Walking::new(self, ask, f);
+        let mut summary = walk::body(&walking, f, env.as_ref(), cancel);
+        // what this context gives back. Evaluated before the counts are taken, so what evaluating it counts is this walk's. A cut summary is never reused.
+        summary.returns = match (&env, summary.cut) {
+            (Some(env), None) => returned(&walking, env),
+            _ => Value::unknown(),
+        };
         summary.counts = self
             .walking
             .borrow_mut()
@@ -1203,12 +1251,12 @@ impl fmt::Display for Breakdown {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     /// The handle of a test that walks one body alone: nothing is asked of it.
     pub(crate) struct Nothing;
 
     impl analyzer_core::solve::Ask<TypeScript<'_>> for Nothing {
-        fn returns(&self, _: Func<'_>, _: &KeyId) -> Option<()> {
+        fn returns(&self, _: Func<'_>, _: &KeyId) -> Option<Value> {
             None
         }
     }
@@ -1309,6 +1357,7 @@ mod tests {
                 | Caps::RELEVANCE
                 | Caps::OBJECTS
                 | Caps::INSTANCES
+                | Caps::RETURNS
         );
     }
 

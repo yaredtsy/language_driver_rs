@@ -20,10 +20,13 @@ main
         flush
   done [Passed]
     flush
+  useSaver.<locals>.save
+    done
+      flush
 edges:
 done | flush | call flush
 main | useSaver | call useSaver @75081fcf
 main | done | pass done
-main | save | unresolved function_typed_value
+main | save | call useSaver.<locals>.save @93e262c4
 useSaver @75081fcf | save | pass useSaver.<locals>.save @93e262c4
 useSaver.<locals>.save @93e262c4 | onDone | call done

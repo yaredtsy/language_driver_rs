@@ -6,7 +6,7 @@
 use rustc_hash::FxHashSet;
 
 use crate::eval::World;
-use crate::flow::{DefId, Expr, Flow, FlowKind, Part};
+use crate::flow::{DefId, Expr, Flow, FlowKind, Part, Returns};
 use crate::needs::{Reads, each_expr};
 
 /// For each parameter of `def` (in `Flow::params` order): whether its value can reach a call of the body, and **last**, one more flag, for the def's `this`
@@ -47,6 +47,15 @@ pub(crate) fn relevant(world: &dyn World, def: DefId) -> Box<[bool]> {
     }
     for held in &flow.handed {
         marks.atoms(&held.value);
+    }
+    // a returned expression is a sink too (TC6 step 4): the caller gets what the return holds, so a parameter that can reach one is relevant, or a callee
+    // that only returns its argument (`function ident(x) { return x; }`) would leave `x` unknown in every key
+    if reads.returns
+        && let Returns::Of(returned) = &flow.returns
+    {
+        for expr in returned.iter() {
+            marks.atoms(expr);
+        }
     }
     // a nested def named anywhere in the table is given what it needs: a variable of this def that it needs is read by the code it makes
     let mut named: FxHashSet<DefId> = FxHashSet::default();
@@ -305,6 +314,18 @@ mod tests {
             _value: &Expr,
         ) -> Option<DefId> {
             None
+        }
+
+        fn returns(&self, _def: DefId, _key: crate::key::KeyId) -> crate::value::Value {
+            crate::value::Value::unknown()
+        }
+
+        fn call_targets(
+            &self,
+            _env: &crate::env::Env,
+            _site: usize,
+        ) -> Option<Arc<[crate::eval::CallTarget]>> {
+            Some(Arc::from([crate::eval::CallTarget::Unknown]))
         }
     }
 
