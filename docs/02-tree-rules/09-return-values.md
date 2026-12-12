@@ -382,3 +382,15 @@ every language: [`10-the-cost-of-values.md`](10-the-cost-of-values.md).
   drawn contexts only.
 - Mutation (b), `pending()` unknown, is caught by the row snapshots and the walked-alone test, not by the two-entry test: the wrong answer
   is the same from both entries. The rows are the guard.
+
+**The measure of step 6** (dev profile, 32 MiB, layer on, depth 1; no abort, no `MaxNesting` cut, no group at the round cap):
+
+| | tsc `src/compiler` | vscode all `src` |
+|---|---|---|
+| wall | 193 s (5c: 93 s; returns off: 2.9 s) | **907 s** (5c: 137 s; returns off: 96 s) |
+| walks / value walks | 4.93 M / 4.91 M | 6.76 M / 6.55 M |
+| groups / largest / most rounds | 22,889 / 704 / 8 | 159,657 / **271** (5c: 6) / 4 |
+
+tsc's doubling is the cap of 256 (5c measured 4.67 M value walks at 128 and more). **vscode's ~9× over returns-off is outside what D92
+accepted (~1.4×)** and is new with step 6. Supposed, not checked: a module variable asks its file's context, that file's rows read other
+files' variables, and one request walks much of the import graph, for every entry. Step 6c isolates it before the owner decides.
