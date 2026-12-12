@@ -277,3 +277,38 @@ relevance sink, `needs` reading returns). Found while building:
 - A walk with the layer on walks a callee for its value before the BFS reaches it: `summaries reused` rises (tour `main`: 14 walks, 0
   reused → 15 walks, 2 reused, 2 value walks).
 - `Caps::RETURNS` gates the whole of it: with the bit off nothing moves (the keyed bit-off files did not change).
+
+### 11.2 Step 5 (cycles in TypeScript) and the nesting measure, 2026-12-12
+
+`ae46bdf` (5a, fixtures; committed with one test red, fixed in 5b), `de184e8` (5b, "nothing yet" is its own `Value`: rule 6 holds in
+every `eval` arm; a final "nothing yet" becomes data in one place, `Walking::returns`; keys cannot tell it from data), `a9f0fbc` (a
+`SolveReport` in core, `Solver::report()`, read by the sweep; not in `Stats`). `return-recursive`, `return-cycle` (the same from both
+entries, digests included) and `return-recursive-member` match their rows. Core and Bend green after `a9f0fbc`; Rust and Python not run
+(an added public type and method; CI runs them).
+
+The measure (dev profile, every call on a 32 MiB thread through `RUST_MIN_STACK`, layer on, every def, depth 1; nothing aborted):
+
+| | tsc `src/compiler` | vscode `vs/base` | vscode `vs/editor/common` | vscode all `src` |
+|---|---|---|---|---|
+| defs | 12,219 | 9,713 | 5,654 | 207,648 |
+| wall time, all graphs | 74.4 s | 1.65 s | 0.91 s | 85.1 s |
+| deepest value-walk stack | 64 (the cap) | 11 | 11 | 22 |
+| contexts cut `MaxNesting` | **53,722** | 0 | 0 | 0 |
+| entries with that cut | **1,125** | 0 | 0 | 0 |
+| groups | 17,548 | 177 | 68 | 15,515 |
+| largest group | **620** | 6 | 2 | 6 |
+| most rounds, one group | 8 | 32 | 2 | 32 |
+| groups at the 32-round cap | 0 | 1 | 0 | **6** |
+
+What it says, and what is not known yet:
+
+- **The compiler's checker is one deep web of return values.** Every entry the cap cut is in `checker.ts` (`createTypeChecker` and its
+  locals: `getTypeOfSymbolAtLocation`, `getPropertyOfType`, `getIndexType`, `getTypeFromTypeNode`, …). 1,125 of 12,219 entries now carry
+  a cut that TC5 did not have. The stack is not the problem (64 deep fits in 32 MiB); the depth and the size of the groups are.
+- **Not known:** the cost against TC5 on the same build (no "before" was run), what a deeper cap costs and cuts, and which reads ask
+  (a site's callee, an argument, a hand-over, a returned value, a variable). These decide between: raising the cap; asking only where a
+  call's value can reach an edge; a value walk that reads only the returns (not the sites), against §3's "one walk"; or keeping the cut.
+- **Six groups on vscode did not settle in 32 rounds.** Values are finite (at most 8, nested at most 2, `Wide` absorbs), so a group that
+  keeps changing for 32 rounds is suspect: a value or a site that differs each round without growing (a fresh object id per round, a key
+  interned anew) would do it. Not looked at yet.
+- `eval::solve` still starts a body's variable rows at data, not "nothing yet": rule 6 inside one body is not kept yet.
