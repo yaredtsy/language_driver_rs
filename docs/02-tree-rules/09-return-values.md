@@ -312,3 +312,37 @@ What it says, and what is not known yet:
   keeps changing for 32 rounds is suspect: a value or a site that differs each round without growing (a fresh object id per round, a key
   interned anew) would do it. Not looked at yet.
 - `eval::solve` still starts a body's variable rows at data, not "nothing yet": rule 6 inside one body is not kept yet.
+
+### 11.3 Step 5c: the cost of TC6, measured (2026-12-12)
+
+`a469ca2` (5c: a body's variable rows start at "nothing yet"; no snapshot moved, one unit test now ends closed), `183f3fc` (probes behind
+`__testing` and env: `SOLVE_PROBE`, `TS_PROBE_NO_RETURNS`, `TS_SWEEP_MAX_NESTING`, the asks table). Dev profile, 32 MiB thread, layer on,
+every def, depth 1.
+
+| | tsc, returns off | tsc, on (cap 64) | vscode all, off | vscode all, on |
+|---|---|---|---|---|
+| wall (2nd run) | 2.9 s | 93 s | 96 s | 137 s |
+| walks | 12,214 | 2,396,224 | 205,885 | 741,927 |
+| contexts | 47,399 | 47,492 | 593,850 | 603,151 |
+| value walks | 0 | 2,384,010 | 0 | 536,042 |
+
+Caps on tsc: the real depth is **124**; at 128, 256 and 1,024 nothing is cut, the largest group is 704, value walks about double (4.67 M),
+wall 133–146 s, no abort on 32 MiB. **The cap is not the cost.**
+
+What asks (asks that walked; "callable" = the final value holds a function, class, object or instance, a generous test):
+
+| read that asked | tsc callable | tsc data / unknown | vscode callable | vscode data / unknown |
+|---|---|---|---|---|
+| a site's callee | 3 | 6,347 | 8,435 | 24,883 |
+| an argument bound into a key | 8,455 | 154,833 | 46,921 | 43,999 |
+| a returned expression (the asker is a value walk) | 31,351 | 583,797 | 54,509 | 96,340 |
+| a variable row | 49,078 | 759,620 | 97,476 | 135,461 |
+
+- **About 92% of the compiler's asks end as data or unknown**, and variable rows and returned expressions are 85% of them. A body's
+  rows are solved all at once (`eval::solve`), so every `const t = getTypeOfSymbol(s)` asks, whether or not `t` reaches an edge.
+- The groups are the checker's: `getFlowTypeOfReference` heads 620 members, 59 of them callable; 1,142 of 17,548 groups have 100 or more.
+- **The six capped groups on vscode are one function**, `transformErrorForSerialization` (`vs/base/common/errors.ts`), which returns an
+  object holding its own call's result (`cause: cause ? transformErrorForSerialization(cause) : undefined`). From round 4 its value
+  alternates between two objects and never settles: an object cut at the depth limit is written in a bare form that is not a growth,
+  and a round's value is not joined with the last. Cause read, not confirmed.
+- Hand-overs never ask.
