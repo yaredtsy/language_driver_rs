@@ -6,14 +6,14 @@ RC4
 ├── 2. `-> impl Trait`: the half that needs no values
 ├── 3. going in: erased parameters in the key
 ├── 4. coming out: return values
-├── 5. what that asks of the solver  (the note this phase writes first)
+├── 5. what that asks of the solver  (core's half is built, D91)
 ├── 6. relevant parameters, again
 ├── 7. tests
 └── 8. steps
 ```
 
 This is where a trait object passed to a function resolves, the case people mean when they say "context-sensitive". It is also the
-first phase that cannot run on core's flat solver as it is (§5).
+first phase that asks the solver for a callee's value (§5).
 
 ## 1. What the user sees
 
@@ -26,7 +26,7 @@ first phase that cannot run on core's flat solver as it is (§5).
 | `fn make<W: Writer + Default>() -> impl Writer { W::default() }` · `make::<Json>().write()` | `Writer::write` if the engine cannot name the hidden type (**[check]**, RS4 step 5) | `<Json as Writer>::write` (§2) |
 | `fn wrap(w: Box<dyn Writer>) -> Box<dyn Writer> { w }` · `wrap(Box::new(Json)).write()` | the declaration | `Json`'s: in, through, and out |
 | a chain: `a(&Json)` → `b(w)` → `c(w)` → `w.write()` | declarations | resolved at the end of the chain |
-| a recursive function's return value | the declaration | **the declaration** until RC6 |
+| a recursive function's return value | the declaration | what its other paths return: core walks the cycle in rounds (§5) |
 
 ## 2. `-> impl Trait`: the half that needs no values
 
@@ -90,20 +90,20 @@ holds because our values have no identity ([design §4](01-design.md)): passing 
 fact as building it there.
 
 In the caller, `Expr::Call(site)` evaluates to: the join of the return values of the site's `Target::Call` contexts; `Unknown` if
-any target is external, unresolved, cut, or still being computed (recursion; RC6).
+any target is external, unresolved or cut. A target still being computed gives its value so far (§5, D91).
 
 ## 5. What that asks of the solver
 
 To evaluate `pick().write()` while walking the caller, the walk must **ask for a callee's result in the middle of a body**. Core's
-flat solver cannot: `Lang::walk` returns sites and the solver visits callees afterwards, breadth-first.
+flat solver could not when this was written: `Lang::walk` returned sites and the solver visited callees afterwards, breadth-first.
 [`02-tree-rules/03`](../../02-tree-rules/03-the-seam.md) §6 names this "the open part", and
-[`03-typescript/08`](../../03-typescript/08-later-context-sensitive.md) §4 sketches the growth. RC4 **starts by writing a design note**
-(`docs/02-tree-rules/`, the way passed edges got theirs), for your approval, before any code. Its content, as I see it today:
+[`03-typescript/08`](../../03-typescript/08-later-context-sensitive.md) §4 sketches the growth. RC4 was to start by writing a design
+note for your approval. TypeScript wrote it first. What this plan had in mind, for the reasons behind the choice:
 
 > **2026-12-11: TypeScript wrote the note first, at TC6:** [`02-tree-rules/09-return-values.md`](../../02-tree-rules/09-return-values.md).
 > It takes (b) and replaces the table's "answers `None`; RC6 turns that into the fixpoint": a context asked for while in progress answers
 > its value so far, starting as "nothing yet", and the group is worked out by rounds at once. RC4 uses that handle with its own `Ret` and
-> `Counts`; the question below about lifting pylspt's `solver.rs` is answered there (its rules, not its machine).
+> `Counts`. Whether to lift pylspt's `solver.rs` was answered there too: its rules, not its machine.
 
 | | (a) the language keeps its own table of return values | (b) the solver answers "what does this context return?" |
 |---|---|---|
@@ -122,8 +122,21 @@ One consequence to state in the note: asking for a callee on demand makes the vi
 *which* contexts a cost limit cuts can differ from today's breadth-first order **for a language that uses the handle**. It stays
 deterministic (source order), and flat languages are unaffected.
 
-The note also answers whether this is the moment to lift pylspt's `solver.rs` into core instead of growing the flat one (the rule of
-two is met: Python has it, Rust needs it). That depends on how much of that file is free of ty's types, which nobody has measured.
+**Core's half is built (D91, D92; TypeScript's TC6 steps 2 and 5), so RC4 writes no note.** What Rust has to give, read in
+`core/analyzer-core/src/solve.rs` on 2026-12-22:
+
+| `Lang` | For Rust |
+|---|---|
+| `type Ret` | the return value; `Ret` of [RC6 A](08-rc6-recursion-and-limits.md) once out values exist. `()` today |
+| `type Counts`, `count` | the notes of one walk. **First step of the phase:** `rust-analysis` adds its notes to a `RefCell` map while it walks (`calls.rs`), and from here on a body can be walked more than once (for its value, then in rounds), so each round would add again. The notes move into the summary, and core adds them once, when it is final. No number may change |
+| `pending` | "nothing yet": `Behind([])`, the empty set. At a **site** the empty set must never mean "no call": if a value is still empty when the walk is final (a function that only calls itself), the site keeps the engine's answer (rule 5) |
+| `widest` | `Unknown` |
+| `grow` | the default (`next`) holds while a set only grows. RC5's `Fields` can drop what lies below `field_depth`, so from RC5 on it joins the last value with the next, as TypeScript's does |
+| `ask.returns(g, &key)` | what `Expr::Call` asks |
+
+Before the first RC4 step, read [`02-tree-rules/09`](../../02-tree-rules/09-return-values.md) §11: what TypeScript measured. On the
+TypeScript compiler 92% of the asks ended as "data or unknown", and they are most of the cost. Rust asks only where the return type holds
+an erased type, which the signature says without a walk, so most calls never ask. **[measure]** all the same.
 
 ## 6. Relevant parameters, again
 
@@ -144,9 +157,9 @@ writers it is called with. Like RC1's, it comes after the phase works without it
 
 | Test | |
 |---|---|
-| core: the toy language with return values | the handle memoizes; a callee asked for mid-walk is walked once; asked while in progress → `None`; limits count it |
+| core: the toy language with return values | the handle memoizes; a callee asked for mid-walk is walked once; asked while in progress → its value so far; limits count it. **Built** (TC6 step 2) |
 | flat languages unchanged | every TypeScript snapshot and every Rust layer-1 snapshot identical before and after the core change |
-| `tests/fixtures/context/`: `opaque-return`, `opaque-closure`, `dyn-param`, `dyn-param-two-callers`, `fnptr-param`, `dyn-factory`, `dyn-through`, `dyn-chain`, `dyn-return-branch` (two types), `dyn-return-external` (stays), `dyn-return-recursive` (stays, counted) | snapshots flip |
+| `tests/fixtures/context/`: `opaque-return`, `opaque-closure`, `dyn-param`, `dyn-param-two-callers`, `fnptr-param`, `dyn-factory`, `dyn-through`, `dyn-chain`, `dyn-return-branch` (two types), `dyn-return-external` (stays), `dyn-return-recursive` (flips here: the rounds are in core) | snapshots flip |
 | scenarios | the `dyn` form of `interface-dispatch` matches `expected.precise.tree` |
 | the tour ([design §2](01-design.md)) | lines a–f are in their final column |
 | the design's §11 list | with no-reuse mode now also comparing return values |
@@ -156,8 +169,8 @@ writers it is called with. Like RC1's, it comes after the phase works without it
 | # | Do | Proof |
 |---|---|---|
 | 1 | `Open::Opaque`: `sem.opaque_origin`, `sem.hidden_type`, **only if RS4's `open_opaque` is above zero** (the engine resolves the plain case, §2) | `opaque-return` (generic), `opaque-closure`. No core change, releasable alone |
-| 2 | the design note for §5; your decision | approved |
-| 3 | core: `Ret`, the handle, the toy tests | core green; flat languages byte-identical |
+| ~~2~~ | ~~the design note for §5; your decision~~ | **done**: D91 |
+| 3 | ~~core: `Ret`, the handle, the toy tests~~ (**done**, TC6 step 2). For Rust: the notes move from the `RefCell` map to `Lang::Counts` (§5) | every snapshot and every counter of layer 1 byte-identical |
 | 4 | `Key.erased`; arguments into the key; parameters from the key | `dyn-param`, `dyn-param-two-callers`, `fnptr-param`, `dyn-chain` (no return values yet) |
 | 5 | `ret.rs`: return values; `Expr::Call` | `dyn-factory`, `dyn-through`, `dyn-return-branch` |
 | 6 | relevance (c)–(e); the caps | equal edges, fewer contexts; real-project numbers |

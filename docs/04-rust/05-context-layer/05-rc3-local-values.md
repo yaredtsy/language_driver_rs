@@ -5,10 +5,11 @@ RC3
 ├── 1. what the user sees
 ├── 2. the body as a list of events: sem.flow
 ├── 3. the env, and the join
+│      3.1 one value per local: what is built first            (added 2026-12-22, changes §2–3)
 ├── 4. the value of an expression
 ├── 5. answering Dyn and FnPointer sites
 ├── 6. three places a value is lost on purpose
-├── 7. what core is asked for: a site's basis
+├── 7. what core is asked for: a site's basis                  (waits)
 ├── 8. tests
 └── 9. steps
 ```
@@ -22,7 +23,7 @@ later phases need (the event list, the env, the join, `Value`) is built and prov
 |---|---|---|
 | `let w: &dyn Writer = &Json; w.write();` | `Writer::write` | `<Json as Writer>::write` |
 | `let w: Box<dyn Writer> = if fast { Box::new(Json) } else { Box::new(Csv) }; w.write();` | `Writer::write` | both impls' methods, two nodes at one site |
-| `let mut w: Box<dyn Writer> = Box::new(Json); w.write(); w = Box::new(Csv); w.write();` | the declaration, twice | `Json`'s, then `Csv`'s: a later binding wins |
+| `let mut w: Box<dyn Writer> = Box::new(Json); w.write(); w = Box::new(Csv); w.write();` | the declaration, twice | `Json`'s and `Csv`'s at both calls (§3.1); with a second `let w` instead of `w =`, each call shows its own |
 | `let f: fn() = work; f();` | `Unresolved` | `work` |
 | `let f: &dyn Fn() = &\|\| work(); f();` | `Unresolved` | no edge, `closure_call_known` (RC2 §4) |
 | `let w: Box<dyn Writer> = make(); w.write();` | the declaration | **the declaration**: a call's value is `Unknown` until RC4 |
@@ -31,6 +32,8 @@ Honestly: on its own this resolves little real code, because a `dyn` that never 
 and RC5 stand on, and it is a phase of its own so that it can be reviewed and released without them.
 
 ## 2. The body as a list of events
+
+**Read §3.1 first (2026-12-22):** what is built first is simpler than this section and §3, which follow the order of the code.
 
 Layer 1 reads a body as a flat list of sites. Values need to know what happens **between** sites. `sem` lowers the body once more, to
 an owned, engine-free list of events; `walk.rs` interprets it.
@@ -113,6 +116,38 @@ would claim *only* `Json` at `w.write()`, and rule 6 forbids a set that is not c
 A sorted `Vec` cloned at branches is enough to start: a body tracks a handful of locals. If a measurement says otherwise, a persistent
 map (what pylspt uses, `rpds`) replaces the field and nothing outside `env.rs` changes.
 
+### 3.1 One value per local (RS-M14, 2026-12-22): what is built first
+
+§2 and §3 above follow each path through the body. **They are not built first.** TypeScript's layer gives a variable one value for its
+whole scope, the join of everything assigned to it; it then counted what following the order would gain and did not build it
+([design §13](01-design.md)). Rust starts the same way, and §2–3 stay as the design for the day the count asks for order.
+
+| §2–3 | With one value per local |
+|---|---|
+| `Bind`, `Assign`: replaces what the local held | one more value joined into the local, for the whole body |
+| `Branch`, `Loop`, `Exit` | gone: a join does not depend on which path was taken |
+| `Site(i)` | the same: the site's receiver and arguments as `Expr` |
+| `Lose`: `Unknown` **from here on** | `Unknown` in the whole body. The counter is the same |
+| the env is cloned at a branch, joined after | one table per context, each local solved once when it is first read. A local assigned from itself (`w = wrap(w)`) starts from the empty set and is solved again until it stops growing; past `max_behind` it is `Unknown` |
+
+It is **sound**: the join holds everything that any path could put there, so rule 6 (complete or `Unknown`) is kept. It is less exact in
+two cases only:
+
+```rust
+let mut w: Box<dyn Writer> = Box::new(Json);
+w.write();                                     // Json and Csv; following the order: Json
+w = Box::new(Csv);
+w.write();                                     // Json and Csv; following the order: Csv
+
+let w: Box<dyn Writer> = Box::new(Json);       // a new `let` is a new local:
+let w: Box<dyn Writer> = Box::new(Csv);        // Csv alone, in both designs
+```
+
+The second case is a `&mut w` lent out late in a body: it now makes the earlier calls `Unknown` too.
+
+**What decides whether order is added:** `local_assigned_more_than_once`, counted at each open site whose receiver or callee is such a
+local. Near zero on the three projects: §2–3 are not built, and that is written in `ENGINE.md`.
+
 ## 4. The value of an expression
 
 | `Expr` | Value |
@@ -160,13 +195,16 @@ is: `SiteCalls::new(site, targets).with_basis(Basis::Path)`; `None` means `L::BA
 seam is built: at one site either `resolve_from_env` answered (all targets tracked) or the engine did (all targets its own).
 TypeScript's C1 will need exactly this.
 
+**Waits (RS-M15, 2026-12-22).** Nothing reads the basis today, and TypeScript kept one per language (D70). It is built, for every
+language at once, when something needs it.
+
 ## 8. Tests
 
 | Test | |
 |---|---|
-| `Env` and `Value::join` | unit tests on hand-built `Event` lists, with no engine and no project: every row of §3, including the loop that must reach `{Json, Csv}` |
+| `Env` and `Value::join` | unit tests on hand-built `Event` lists, with no engine and no project: every row of §3, including the loop that must reach `{Json, Csv}` (with §3.1: the join, and a local assigned from itself) |
 | flatten(`flow`) = `sites` | every function of both fixture workspaces |
-| `tests/fixtures/context/`: `dyn-local`, `dyn-branch`, `dyn-rebind`, `dyn-loop`, `fnptr-local`, `dyn-in-generic`, `dyn-upcast`, `dyn-lost-mut`, `dyn-closure-assign`, `dyn-from-call` (stays the declaration), `dyn-destructure` (stays) | snapshots; each edge that RC3 found has basis `Path` |
+| `tests/fixtures/context/`: `dyn-local`, `dyn-branch`, `dyn-rebind`, `dyn-loop`, `fnptr-local`, `dyn-in-generic`, `dyn-upcast`, `dyn-lost-mut`, `dyn-closure-assign`, `dyn-from-call` (stays the declaration), `dyn-destructure` (stays) | snapshots. With §3.1, `dyn-rebind` shows both types at both calls, and a twin that rebinds with `let` shows one |
 | a body with no erased local is byte-identical in events, time and result to RC2 | the fast path of §2 is real |
 | the design's §11 list | |
 
@@ -175,11 +213,11 @@ TypeScript's C1 will need exactly this.
 | # | Do | Proof |
 |---|---|---|
 | 1 | `value.rs`: `Value`, `Behind`, `join`; `Env.locals` | unit tests |
-| 2 | `sem.flow`: tracked locals, `Bind`, `Assign`, `Site`, `Branch`, `Exit`; births from coercions (S-RC3's table) | the flatten test; a snapshot of the event list per fixture |
-| 3 | `walk::body` interprets events when `flow` is `Some`; `resolve_from_env` for `Dyn` | `dyn-local`, `dyn-branch`, `dyn-rebind`, `dyn-in-generic` |
-| 4 | the note for a site's basis; core; `with_basis(Path)` | core's tests; every language green; the fixtures' bases |
-| 5 | `Loop`, `Lose`, closures | `dyn-loop`, `dyn-lost-mut`, `dyn-closure-assign` |
+| 2 | `sem.flow`: the tracked locals, what is assigned to each, the sites (§3.1); births from coercions (S-RC3's table) | the flatten test; a snapshot of the table per fixture |
+| 3 | the env solves a local from the table when `flow` is `Some`; `resolve_from_env` for `Dyn` | `dyn-local`, `dyn-branch`, `dyn-rebind`, `dyn-in-generic` |
+| ~~4~~ | ~~the note for a site's basis; core; `with_basis(Path)`~~ | waits (RS-M15) |
+| 5 | a local assigned from itself, `Lose`, closures | `dyn-loop`, `dyn-lost-mut`, `dyn-closure-assign` |
 | 6 | `FnPointer`, upcasts | `fnptr-local`, `dyn-upcast` |
-| 7 | `policy.md`, `ENGINE.md`, numbers | reviewed |
+| 7 | `policy.md`, `ENGINE.md`, numbers, `local_assigned_more_than_once` among them (§3.1) | reviewed |
 
 Next: [`06-rc4-values-across-calls.md`](06-rc4-values-across-calls.md)

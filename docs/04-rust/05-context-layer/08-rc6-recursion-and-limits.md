@@ -4,7 +4,7 @@
 RC6
 ├── 1. four parts, each built only if a number asks for it
 ├── A. what a callee did to a `&mut` argument
-├── B. recursion: return values around a cycle
+├── B. recursion: return values around a cycle       (mostly built in core, D91)
 ├── C. statics and consts
 ├── D. wrappers: Box / Rc / Arc, Option / Result, collections
 ├── 2. the known limits  (each one a fixture)
@@ -20,7 +20,7 @@ to most expensive and least, and **each starts from a counter that RC3–RC5 alr
 | Part | Replaces | Build it when this is large on real code |
 |---|---|---|
 | A | the blunt rule "lent as `&mut` → `Unknown`" | `value_lost_mut_borrow` |
-| B | "a recursive call returns `Unknown`" | `return_unknown_recursion` |
+| B | "a recursive call returns `Unknown`" | nothing to wait for: core has the rounds (D91), so a direct cycle flips in RC4. What is left is B2 |
 | C | "a static is `Unknown`" | `open_dyn` sites whose receiver is a static (a note counter added in RC3) |
 | D | "a wrapper is `Unknown`" | `open_dyn` sites whose receiver's value was lost in a wrapper (the same) |
 
@@ -57,13 +57,15 @@ fn build(n: u32) -> Box<dyn Writer> { if n == 0 { Box::new(Json) } else { build(
 build(3).write();                 // RC4: the recursive call is Unknown → the join is Unknown → the declaration
 ```
 
-With RC4's solver handle, asking for a context that is still being walked answers `None`. Part B makes the solver finish the job:
+**Built in core since 2026-12-12 (D91, TypeScript's TC6 steps 2 and 5)**, with the rules below: a context asked for while it is being
+walked answers "nothing yet", its group is walked in rounds, 32 at most (then the widest value and `Cut::MaxRounds`). Rust gives `pending`,
+`widest` and `grow` in RC4 ([§5 there](06-rc4-values-across-calls.md)). What is left of this part is B2 and its fixtures. As it was designed:
 
 ```
 a context that got `None` from the handle is provisional, together with the cycle it is on
 round 0:  assume every in-progress context returns the EMPTY value (nothing can be behind it yet)
 round n:  walk the cycle's contexts again, answering the handle with round n-1's values
-stop:     when no value changed → final.   After `KeyPolicy::max_rounds` → the values are Unknown, the contexts are marked (Cut::MaxRounds)
+stop:     when no value changed → final.   After 32 rounds (core's) → the values are Unknown, the contexts are marked (Cut::MaxRounds)
 ```
 
 - It ends: a `Behind` set only grows from round to round and is capped by `max_behind`, after which it is `Unknown`, which is the top
@@ -75,8 +77,7 @@ stop:     when no value changed → final.   After `KeyPolicy::max_rounds` → t
 - `Cut::MaxRounds` exists in core's `Cut` already, with exactly this meaning.
 - The sites of a provisional context can change between rounds (a target depends on a value). Only the final round's edges are kept.
 
-Where it lives follows RC4's note: in core's solver if the handle is core's (then the toy language tests it, and TypeScript's C6 gets
-it for nothing), else in `rust-analysis`.
+It lives in core's solver, where the toy languages test it.
 
 Not this part: recursion in **types** (`fn f<T>(x: T) { f(Some(x)) }`) is RC1's `max_type_depth`.
 
@@ -93,6 +94,12 @@ context** (the open key; it has no parameters), asked through the same handle as
 
 Only immutable ones. `static mut`, `Mutex<…>`, `OnceLock<…>`, `LazyLock<…>`, `thread_local!` are `Unknown`: their value is whatever ran
 before, which no summary of this function can know (rule 1).
+
+**Measure it before it is on.** TypeScript built the same idea for module variables (TC6 step 6) and had to switch it off: on vscode the
+sweep took about nine times as long as with return values off, for 0.6% of its sites, and it comes back with a cache that outlives a
+request (D93). What cost there was walking the whole **file** a variable is written in. In Rust a const or a static is a context of its
+own, with its own small body, so I expect far less; that is an expectation, not a number. Build it behind its own switch, sweep with the
+switch off and on, then decide.
 
 ## D. Wrappers
 
@@ -123,7 +130,7 @@ noticed. The same here; `tests/fixtures/context/limits/`.
 | trait objects made by external code (a library returns `Box<dyn Error>`) | its body is never entered (rule 5) |
 | values sent through channels, stored in thread-locals, captured by spawned tasks | no path in one body's events |
 | `async`: what a future's `poll` runs | not a site (RS4) |
-| closures' calls are listed where the closure is written | Q-RC1, answer A |
+| closures' calls are listed where the closure is written | until the closure phase (D54, D58) |
 | code a proc macro or a build script generates | not loaded by default (RS3); not in the text |
 | const generics, specialization, `impl` selection by a const | not in the key |
 | the entry's own parameters | nobody told us; a parameter is its declared type, and what callers pass is never searched (D60). The one exception is the entry's `self`, which starts from its type's own init run with no arguments, as Python's does ([design §12.2](01-design.md), RC5 step 7) |
@@ -144,9 +151,9 @@ Each part is its own small phase with its own commit series and its own go / no-
 | # | Do | Proof |
 |---|---|---|
 | A1 | `Ret.outs`; the caller replaces `Lose` for `&mut local` | `field-write-in-callee` flips; `value_lost_mut_borrow` falls |
-| B1 | the fixpoint, where RC4's note put the handle | toy-language tests (a cycle that needs two rounds; one that hits `max_rounds`); `dyn-return-recursive` flips |
+| ~~B1~~ | ~~the fixpoint, where RC4's note put the handle~~ | **done in core** (D91); `dyn-return-recursive` flips in RC4 |
 | B2 | mutual recursion; recursion through a `&mut` out value | fixtures |
-| C1 | `Expr::Static`; immutable statics and consts | fixtures: a registry slice, a const writer; `static mut` stays |
+| C1 | `Expr::Static`; immutable statics and consts, behind a switch | fixtures: a registry slice, a const writer; `static mut` stays; the sweep with the switch off and on, before it is on by default |
 | D1 | pointer wrappers | fixtures; `std_model.rs` exists with its first rows |
 | D2 | `Option` / `Result` | a fixture per listed method, and one for a method **not** listed (stays `Unknown`) |
 | D3 | collections, when the counter asks (D36: no comparison with listing impls) | fixtures; the counter before and after in `ENGINE.md` |

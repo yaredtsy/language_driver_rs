@@ -125,8 +125,8 @@ then measured, then cheaper, with a test that the edge sets are identical with a
 | the entry | walked under the open key. A generic entry therefore shows declarations at its own open sites, exactly as layer 1: nobody told us its types, and its callers are never searched for them (D60). Its callees get whatever closed types it passes. Open, Q-RC5 (b): whether a slot starts from a **default the type writes** (`struct Pipe<W: Writer = Json>`) instead of `None` |
 | a method as the entry, in `impl Pipe<Json>` | the impl's own slots are closed by the impl's header, not by a caller; `sem` reads them from the impl's self type, so this entry is **not** open. **[check]** how the engine exposes an impl's fixed arguments |
 | `max_type_depth` | a closed type nested deeper than this is `None`. Stops `fn f<T>(x: T) { f(Some(x)) }`. Counted `key_type_widened` |
-| contexts per function | a **cost** limit: past it, further keys of that function are cut and marked `Incomplete` (design §7). Never "fall back to the open key" |
-| the digest | zeros for the open key, else a hash of the canonical text of the slots (S-RC1). A non-generic function keeps the id it had in layer 1 |
+| contexts per function | a **cost** limit: past it, further keys of that function are cut and marked `Incomplete` (design §7): core's `Limits::max_contexts_per_function` and `Cut::MaxContextsPerFunction`, both built; Rust sets a number (TypeScript's is 64). Never "fall back to the open key" |
+| the digest | zeros for the open key, else core's `graph::digest` of the canonical text of the slots (S-RC1). A non-generic function keeps the id it had in layer 1 |
 | `Options` | gains `precision: Precision` (`Default` · `Precise(KeyPolicy)`). `Default` is layer 1, byte for byte, and stays selectable for good: it is the comparison every later measurement is made against |
 
 ## 7. Between requests
@@ -153,7 +153,7 @@ resolve to is the engine's, and a change there must still drop the summary.
 | `tests/fixtures/context/`: `generic`, `impl-trait`, `generic-struct`, `default-method`, `assoc-fn`, `chain`, `blanket`, `generic-trait`, `dyn-as-type-arg`, `polymorphic-recursion` | snapshots flip from the layer-1 column; each names its row of the policy table |
 | scenarios | `two-callers` (its Rust program uses a generic `emit`) and the generic form of `interface-dispatch` match `expected.precise.tree`; the others stay at `Default` (needs the per-scenario level) |
 | relevance | with and without §5: equal edge sets, fewer contexts |
-| a real project | contexts, walks, time, before and after; `open_type_param` should fall to about the number of open sites reachable only from generic entries |
+| a real project, with RS6-5's sweep | layer off and on: no edge lost where nothing was cut, and the sites lost to a cut counted; contexts, walks, time, peak memory; `open_type_param` should fall to about the number of open sites reachable only from generic entries |
 
 ## 9. Steps
 
@@ -164,8 +164,8 @@ resolve to is the engine's, and a change there must still drop the summary.
 | 3 | `resolve_from_env` for `TypeParam` and `ImplTrait`; `sem.impl_method` | `generic`, `impl-trait`, `generic-struct`, `chain` |
 | 4 | `SelfInTrait`, default methods, associated functions | `default-method`, `assoc-fn` |
 | 5 | blanket impls, generic traits, `max_type_depth`, the per-function cut | their fixtures; `polymorphic-recursion` ends and is marked |
-| 6 | relevance | §8's relevance test; the real-project numbers |
-| 7 | the testkit's per-scenario level (core; every language green); the two scenarios | scenarios |
+| 6 | the sweep gets the mode (`Precision`) and the comparison of the two; relevance | §8's relevance test; the real-project numbers |
+| 7 | the two scenarios, through `Levels::PreciseFor` (built in the testkit) | scenarios |
 | 8 | `policy.md`: the "precise" column for these rows; `ENGINE.md` | reviewed |
 
 Step 2 is deliberately a step with **no visible result**: it proves the key travels correctly before anything depends on it. If a
