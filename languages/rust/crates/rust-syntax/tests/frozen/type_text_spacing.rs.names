@@ -1,0 +1,19 @@
+Method <S as T<S<u8>>>::m #0 [128..137] marker=None
+Method <S as T<S<u8>>>::m #1 [172..181] marker=None
+Method <S as T<&mut [u8; 4]>>::m #0 [220..229] marker=None
+Method <S as T<Box<dyn Fn(u8) -> u8 + Send>>>::m #0 [281..290] marker=None
+Method <S as T<dyn Iterator<Item = u8>>>::m #0 [331..340] marker=None
+Method <S as T<dyn Iterator<Item: Display>>>::m #0 [386..395] marker=None
+Method <S as T<<X as Tr>::Out>>::m #0 [429..438] marker=None
+Method <S as T<fn(a: u8)>>::m #0 [466..475] marker=None
+Method <S as T<fn(a: u8, b: &str) -> bool>>::m #0 [521..530] marker=None
+Method <S as T<*const S>>::m #0 [558..567] marker=None
+Method <S as T<*mut dyn Tr>>::m #0 [598..607] marker=None
+Method <S as T<&dyn Tr>>::m #0 [634..643] marker=None
+Method <S as T<&mut dyn Tr>>::m #0 [674..683] marker=None
+Method <S as T<unsafe extern "C" fn(i32)>>::m #0 [728..737] marker=None
+Method <S as T<extern fn()>>::m #0 [768..777] marker=None
+Method <S as T<a::B>>::m #0 [803..812] marker=None
+Method <S as T<dyn Tr + ?Sized>>::m #0 [845..854] marker=None
+Method <S as T<(A, B)>>::m #0 [885..894] marker=None
+Method <S as T<Vec<u8>>>::m #0 [964..973] marker=None

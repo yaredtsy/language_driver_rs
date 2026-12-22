@@ -1,0 +1,11 @@
+Function plain #0 [137..164] marker=Some("plain")
+Function no_space #0 [166..198] marker=Some("no_space")
+Function no_space_after_colon #0 [200..256] marker=Some("no_space_after_colon")
+Function blank_before_colon #0 [258..312] marker=Some("blank_before_colon")
+Function trimmed #0 [314..369] marker=Some("trimmed text with spaces")
+Function two_spaces #0 [371..409] marker=Some("two_spaces")
+Function empty_text #0 [411..437] marker=None
+Function blank_text #0 [439..469] marker=None
+Function other_case #0 [471..508] marker=None
+Function other_label #0 [510..550] marker=None
+Function not_at_the_start #0 [552..605] marker=None

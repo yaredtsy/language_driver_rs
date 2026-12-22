@@ -1,0 +1,16 @@
+Trait Speak #0 [144..313] marker=None
+Other("const") Speak::LOUD #0 [162..179] marker=None
+Other("const") Speak::DEFAULT #0 [184..206] marker=None
+Method Speak::speak #0 [225..241] marker=None
+Method Speak::shout #0 [246..278] marker=None
+Method Speak::make #0 [283..301] marker=None
+Trait Generic #0 [314..361] marker=None
+Method Generic::m #0 [341..359] marker=None
+Trait Lifetimed #0 [362..409] marker=None
+Method Lifetimed::m #0 [384..407] marker=None
+Trait Danger #0 [410..455] marker=None
+Method Danger::run #0 [432..453] marker=None
+Trait Empty #0 [456..470] marker=None
+Module audio #0 [471..519] marker=None
+Trait audio::Mixer #0 [487..517] marker=None
+Method audio::Mixer::mix #0 [501..515] marker=None

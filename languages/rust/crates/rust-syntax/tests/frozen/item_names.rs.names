@@ -1,0 +1,6 @@
+Struct struct #0 [0..16] marker=None
+Enum enum #0 [17..31] marker=None
+Module mod #0 [32..58] marker=None
+Function mod::fn #0 [44..56] marker=None
+Other("macro") raw! #0 [59..91] marker=None
+Struct Ünï #0 [92..105] marker=None

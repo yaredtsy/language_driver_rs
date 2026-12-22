@@ -1,0 +1,12 @@
+Method <S<{N + 1}> as T>::a #0 [149..158] marker=None
+Method <S<{N + 1}> as T>::b #0 [185..194] marker=None
+Method <S<{N + 1}> as T>::c #0 [231..240] marker=None
+Method <S<3> as T>::d #0 [261..270] marker=None
+Method <S<-1> as T>::e #0 [292..301] marker=None
+Method <S<true> as T>::f #0 [325..334] marker=None
+Method <S<'x'> as T>::g #0 [357..366] marker=None
+Method <m!(a b) as T>::h #0 [393..402] marker=None
+Method <m!(a b) as T>::i #0 [426..435] marker=None
+Method <m!{a, b} as T>::j #0 [462..471] marker=None
+Method <m!(a,) as T>::k #0 [494..503] marker=None
+Method <m!('a x) as T>::l #0 [528..537] marker=None

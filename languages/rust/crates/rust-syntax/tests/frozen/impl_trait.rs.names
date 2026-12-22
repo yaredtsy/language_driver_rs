@@ -1,0 +1,10 @@
+Struct S #0 [140..149] marker=None
+Trait T #0 [150..197] marker=None
+Method T::m #0 [160..172] marker=None
+Other("const") T::C #0 [173..185] marker=None
+Other("const") <S as T>::C #0 [218..234] marker=None
+Method <S as T>::m #0 [258..272] marker=None
+Method <W<T> as Clone>::clone #0 [325..360] marker=None
+Method <P as T>::m #0 [386..400] marker=None
+Other("const") <P as T>::C #0 [401..417] marker=None
+Method <S as UnsafeT>::danger #0 [463..489] marker=None

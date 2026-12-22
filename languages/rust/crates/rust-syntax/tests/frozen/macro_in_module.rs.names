@@ -1,0 +1,6 @@
+Other("macro") top! #0 [142..172] marker=None
+Module outer #0 [173..355] marker=None
+Other("macro") outer::shallow! #0 [189..223] marker=None
+Module outer::inner #0 [228..353] marker=None
+Other("macro") outer::inner::deep! #0 [248..279] marker=None
+Other("macro") outer::inner::exported! #0 [288..347] marker=None

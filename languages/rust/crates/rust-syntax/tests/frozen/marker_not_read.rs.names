@@ -1,0 +1,12 @@
+Function doc_attribute #0 [73..119] marker=None
+Function four_slashes #0 [143..163] marker=None
+Function plain_comment #0 [186..207] marker=None
+Function plain_block #0 [231..250] marker=None
+Function three_stars #0 [278..297] marker=None
+Module outer #0 [299..376] marker=None
+Function outer::inside_has_none #0 [351..374] marker=None
+Function body #0 [378..453] marker=None
+Function body::{fn}::nested_has_none #0 [428..451] marker=None
+Method S::method_has_none #0 [493..516] marker=None
+Function next_fn #0 [520..558] marker=Some("on_the_next_fn")
+Function following_has_none #0 [559..585] marker=None

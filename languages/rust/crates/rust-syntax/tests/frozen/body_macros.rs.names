@@ -1,0 +1,9 @@
+Function outer #0 [94..198] marker=None
+Other("macro") outer::{fn}::local! #0 [111..143] marker=None
+Function outer::{fn}::inner #0 [148..196] marker=None
+Other("macro") outer::{fn}::inner::{fn}::deeper! #0 [161..194] marker=None
+Method S::method #0 [212..280] marker=None
+Other("macro") S::method::{fn}::in_block! #0 [241..276] marker=None
+Module m #0 [283..347] marker=None
+Function m::f #0 [295..345] marker=None
+Other("macro") m::f::{fn}::in_module_fn! #0 [304..343] marker=None

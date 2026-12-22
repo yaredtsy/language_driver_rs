@@ -1,0 +1,5 @@
+Function abs #0 [24..78] marker=None
+Function getpid #0 [83..107] marker=None
+Function legacy #0 [167..179] marker=None
+Module ffi #0 [182..253] marker=None
+Function ffi::inside_mod #0 [217..245] marker=None

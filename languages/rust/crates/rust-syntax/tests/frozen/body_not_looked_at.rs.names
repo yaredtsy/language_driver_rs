@@ -1,0 +1,5 @@
+Function takes #0 [143..191] marker=None
+Struct F #0 [192..236] marker=None
+Enum D #0 [237..281] marker=None
+Type T #0 [282..320] marker=None
+Other("const") U #0 [321..370] marker=None

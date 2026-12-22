@@ -1,0 +1,8 @@
+Function plain #0 [0..13] marker=None
+Function public #0 [14..64] marker=None
+Function restricted_async #0 [65..106] marker=None
+Function constant #0 [107..129] marker=None
+Function dangerous #0 [130..154] marker=None
+Function c_abi #0 [155..179] marker=None
+Function generic #0 [180..239] marker=None
+Function with_where #0 [240..279] marker=None
