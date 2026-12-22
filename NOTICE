@@ -1,7 +1,16 @@
-language_driver_rs bundles or depends on the following engines:
+language_driver_rs
+Copyright 2026 the language_driver_rs contributors
 
-- ruff / ty (MIT)
-- tsrs (Apache-2.0, derived from TypeScript)
-- rust-analyzer (MIT OR Apache-2.0)
+Licensed under the Apache License, Version 2.0 (see LICENSE).
 
-Each languages/<lang>/ENGINE.md repeats its own notice.
+It bundles, depends on or derives from the following projects:
+
+- ruff / ty (MIT), Copyright (c) 2022 Charles Marsh and the ruff contributors.
+  Vendored in languages/python/vendor/ruff, with its own licence files.
+- tsrs (Apache-2.0), Copyright 2026 Max Schwenk and the tsrs contributors.
+  A derivative work of TypeScript, Copyright (c) Microsoft Corporation (Apache-2.0).
+- rust-analyzer (MIT OR Apache-2.0).
+- Bend (Apache-2.0), Copyright 2026 HigherOrderCO.
+  languages/bend/crates/bend-parser is a Rust port of its parser.
+
+Each languages/<lang>/ENGINE.md repeats its own notice, and says what a binary that links the engine must ship.

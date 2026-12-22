@@ -1,11 +1,36 @@
 # Contributing
 
-Read `CLAUDE.md` for the rules and `docs/README.md` for the plan. This file is the practical part.
+Thank you for helping. This file is the practical part: setup, tests, and how to send a change. The rules the code follows are in
+[`CLAUDE.md`](CLAUDE.md) (they are for people too), and the design is in [`docs/`](docs/README.md).
+
+## Where to start
+
+| You want to | Do this |
+|---|---|
+| report a wrong or missing call | [open an issue](https://github.com/yaredtsy/language_driver_rs/issues) with a small program, the command you ran, the tree you got and the tree you expected |
+| report a bug in the editor or the `vnoc` command | [open it in V-NOC](https://github.com/yaredtsy/vnoc/issues) |
+| teach the TypeScript analyzer about a library | write a stub: [`stubs.md`](languages/typescript/docs/stubs.md) |
+| add a language, or change how something is named or drawn | open an issue first, so we agree on the design before you write it |
+| ask a question | join the [Discord](https://discord.gg/J5nfPHqyBr) |
+
+The language **drivers** (the JSON-RPC programs) are not here: they are in [`yaredtsy/vnoc`](https://github.com/yaredtsy/vnoc), under `drivers/`.
+
+## Sending a change
+
+1. Fork the repo and make a branch from `main`.
+2. Make the change, with a fixture or a scenario that fails without it.
+3. Run the checks in [the test loop](#the-test-loop).
+4. Open a pull request. Start its title with what it touches (`TypeScript: …`, `core: …`), and say what changed in the output.
+
+Keep a pull request to one thing. An engine bump is always one of its own. Some things are settled and hard to change later: the names of
+definitions are stored in users' files, so a rule in a `qualnames.md` does not change without a discussion.
+
+By sending a change you agree that it is licensed under [Apache-2.0](LICENSE), like the rest of the repo.
 
 ## Setup
 
-You need `rustup` and `git`. Nothing else for `core/` and the stub languages (Python's vendored ruff and the engines
-that come later may need more; each `languages/<lang>/ENGINE.md` says).
+You need `rustup` and `git`. Cargo fetches the engines, except Python's, which is in the repo. Each `languages/<lang>/ENGINE.md` says what
+its engine is and which version is pinned.
 
 `rust-toolchain.toml` at the root pins the compiler (1.99.1, with `rustfmt` and `clippy`). The first `cargo` command in
 any folder of the repo installs it. A crate **outside** the repo does not see that file and uses your default toolchain.
@@ -17,7 +42,7 @@ There is no `Cargo.toml` at the repo root, on purpose: always `cd` into `core/` 
 Python's vendored ruff is large, and a Rust contributor does not need it:
 
 ```sh
-git clone --filter=blob:none --sparse https://github.com/<owner>/language_driver_rs
+git clone --filter=blob:none --sparse https://github.com/yaredtsy/language_driver_rs
 cd language_driver_rs
 git sparse-checkout set --cone core scenarios scripts docs languages/typescript
 ```
@@ -63,7 +88,7 @@ A snapshot you did not read is not a test. Never bless to make a failing test pa
 
 ## Adding a scenario
 
-`scenarios/<name>/` holds the same program once per language (`python/`, `typescript/`, `rust/`) and the tree it must
+`scenarios/<name>/` holds the same program once per language (`python/`, `typescript/`, `rust/`, `bend/`) and the tree it must
 give: `expected.default.tree` (the engine's default resolver) and, where context sensitivity changes the answer,
 `expected.precise.tree`; or a single `expected.tree` where they agree. Write a `README.md` that names the rule it pins.
 Write the default tree **by hand**, from the rule, not from the analyzer's output.
@@ -79,7 +104,7 @@ language up with no other edit.
 
 ## Bumping an engine
 
-A change of its own: only the pin in the language's `Cargo.toml`, its `Cargo.lock`, `sem.rs` and `ENGINE.md`. Update the
+A change of its own: only the pin in the language's `Cargo.toml`, its `Cargo.lock`, the `sem` module and `ENGINE.md`. Update the
 pinned commit in `ENGINE.md`, regenerate its list of engine items we call, and move your reading clone to the same commit
 (next section) so the code you read is the code you build.
 
@@ -92,6 +117,7 @@ Check out each at the commit the repo pins (`languages/<lang>/ENGINE.md` is the 
 mkdir ../language_clone && cd ../language_clone
 git clone https://github.com/oxc-project/tsrs.git          && git -C tsrs checkout 13a31a4
 git clone https://github.com/rust-lang/rust-analyzer       && git -C rust-analyzer checkout 2a362a4
+git clone https://github.com/bendlang/bend                 && git -C bend checkout 0e2f38f
 ```
 
 Paths like `../language_clone/tsrs/...` in the docs are reading hints that only work with this arrangement.
