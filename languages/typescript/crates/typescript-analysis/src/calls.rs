@@ -125,25 +125,25 @@ pub(crate) struct TypeScript<'p> {
     pub(crate) sem: &'p Sem,
     pub(crate) style: MarkerStyle<'p>,
     /// Counters that are not the reason of an edge (`walk::INHERITED_*`), put in `Stats.language` by `call_graph`. What a **walk** counts is not written here
-    /// by the walk: it travels in its summary (`Counts`) and `Lang::count` adds it, once, when the summary is final (`09-return-values` §5.1). Written directly
+    /// by the walk: it travels in its summary (`Counts`) and `Lang::count` adds it, once, when its context is drawn (`09-return-values` §5.1). Written directly
     /// only outside any walk (`start_of`, `call_graph`).
     notes: RefCell<BTreeMap<&'static str, u64>>,
     /// The counts of the walks running now, innermost last: each `Lang::walk` pushes its own and pops it into its summary, so a nested walk (a value asked for
     /// by `ask`) never writes into its asker's. Empty outside any walk, where a note goes straight to `notes`.
     walking: RefCell<Vec<Counts<'p>>>,
-    /// The defs whose body a **final** summary has counted in this request (`TypeScript` is made per request), read and written only by `count`. With the layer
-    /// on one def is walked once for each of its keys; what the body *has* is counted by the first final summary only (`note_body`).
+    /// The defs whose body a **drawn** context has counted in this request (`TypeScript` is made per request), read and written only by `count`. With the layer
+    /// on one def is walked once for each of its keys; what the body *has* is counted by the first context drawn only (`note_body`).
     defs_walked: RefCell<FxHashSet<DefId>>,
-    /// The defs the final summaries' bodies hand over, by identity, and whether each was written inside an expression (`Sem::handed_over`). Compared with the
+    /// The defs the drawn contexts' bodies hand over, by identity, and whether each was written inside an expression (`Sem::handed_over`). Compared with the
     /// graph's edges by `call_graph`, once they are known. Written by `count`.
     handed: RefCell<HashMap<StableDef, bool>>,
     /// The ids of the defs described that have a marker another def of their file owns (D34). Described more than once, so a set; `finish` counts the ones the
     /// graph holds.
     demoted: RefCell<FxHashSet<StableDef>>,
-    /// The sites a final walk of this request left with no edge because the callee holds only `undefined` (`walk::resolve_from_env`), for the tests' "never
+    /// The sites a drawn context of this request left with no edge because the callee holds only `undefined` (`walk::resolve_from_env`), for the tests' "never
     /// fewer edges" (`08-tc4` §0, step 0b). Written by `count`.
     emptied: RefCell<Vec<(Func<'p>, Site)>>,
-    /// The sites a final walk of this request replaced the engine's answer at (`walk::replaced`, TC5 step 3): the def, the site, the engine's defs, and the
+    /// The sites a drawn context of this request replaced the engine's answer at (`walk::replaced`, TC5 step 3): the def, the site, the engine's defs, and the
     /// defs that stand for them; for the tests' "never fewer edges". Written by `count`.
     replaced: RefCell<Vec<ReplacedSite<'p>>>,
     /// Every key of this request (`key.rs`); `digest` reads it, and the walk interns into it (`intern_key`).
@@ -181,17 +181,18 @@ type Answer<'p> = (Vec<Resolved<'p>>, SiteFacts);
 type ReplacedSite<'p> = (Func<'p>, Site, Vec<Func<'p>>, Vec<Func<'p>>, bool);
 
 /// What one walk counted (`09-return-values` §5.1): built while the walk runs, returned in its summary, and added to the language once, by `Lang::count`, when
-/// the summary is final. A walk that is thrown away (an earlier round of a group, a parked walk that merged) counted nothing.
+/// the context is drawn. A walk that is thrown away (an earlier round of a group, a parked walk that merged) counted nothing, and neither did a context walked
+/// only for its value.
 ///
 /// > 🦀 Why a plain value and not a write into the language: a context can be walked several times, and only the last walk's summary is the answer. If each
 /// > walk wrote into the language's counters as it ran, the earlier walks' counts would stay. Here a walk only fills its own `Counts`; whoever keeps the
 /// > summary decides whether to add it.
 pub(crate) struct Counts<'p> {
-    /// The def the walk was of: `count` adds the body notes only for the first final summary of each def.
+    /// The def the walk was of: `count` adds the body notes only for the first context drawn of each def.
     def: Option<DefId>,
-    /// What this context did (`note_walk`): added by every final summary.
+    /// What this context did (`note_walk`): added by every context drawn.
     walk: BTreeMap<&'static str, u64>,
-    /// What the body has (`note_body`): the same in every context of the def, so added by the def's first final summary only.
+    /// What the body has (`note_body`): the same in every context of the def, so added by the def's first context drawn only.
     body: BTreeMap<&'static str, u64>,
     /// The defs the body hands over (`note_handed_over`), by identity, and whether each was written inside an expression.
     handed: Vec<(StableDef, bool)>,
@@ -553,7 +554,7 @@ impl<'p> TypeScript<'p> {
     /// `n` more of `key`, as `note_body`; nothing when `n` is 0, so the key is in `Stats.language` only when there is something to say.
     pub(crate) fn note_body_n(&self, key: &'static str, n: u64) {
         match self.walking.borrow_mut().last_mut() {
-            // kept with the walk: `count` adds it only for the def's first final summary
+            // kept with the walk: `count` adds it only for the def's first context drawn
             Some(counts) => add_to(&mut counts.body, key, n),
             // outside a walk it counts
             None => add_to(&mut self.notes.borrow_mut(), key, n),
@@ -853,14 +854,14 @@ impl<'p> Lang for TypeScript<'p> {
         }
     }
 
-    /// Add what a final summary's walk counted (`09-return-values` §5.1). The only place that writes `notes`, `handed`, `emptied`, `replaced` and `defs_walked`
-    /// for a walk. In the order summaries become final, which with no `ask` is the order the walks ran.
+    /// Add what a drawn context's walk counted (`09-return-values` §5.1). The only place that writes `notes`, `handed`, `emptied`, `replaced` and `defs_walked`
+    /// for a walk. In the order the contexts are drawn, breadth-first from the entries: a context walked only for its value is in none of these.
     fn count(&self, counts: &Counts<'p>) {
         let mut notes = self.notes.borrow_mut();
         for (&key, &n) in &counts.walk {
             add_to(&mut notes, key, n);
         }
-        // what the body has: the same in every context of the def, so the first final summary of the def counts it
+        // what the body has: the same in every context of the def, so the first context drawn of the def counts it
         let first = counts
             .def
             .is_none_or(|def| self.defs_walked.borrow_mut().insert(def));
@@ -1528,7 +1529,7 @@ pub(crate) mod tests {
         let run = sem.entry("src/main.ts", "run", 0, STYLE).unwrap();
         let lang = TypeScript::new(&sem, STYLE);
         let said = |lang: &TypeScript<'_>, key: &str| lang.notes.borrow().get(key).copied();
-        // the solver adds what a walk counted once its summary is final (`Lang::count`): this plays that part
+        // the solver adds what a walk counted where its context is drawn (`Lang::count`): this plays that part
         let walk = || {
             let summary = Lang::walk(&lang, run, &KeyId::OPEN, &Nothing, &Cancel::new());
             lang.count(&summary.counts);
@@ -1545,11 +1546,11 @@ pub(crate) mod tests {
         assert_eq!(said(&lang, "probe_walk"), Some(1));
     }
 
-    /// `09-return-values` §5.1: a walk writes nothing into the language; `count` adds what its summary carries. With two summaries of one def, the second
-    /// walked becoming final first (a group's rounds, a value walk), the def's body notes are counted once, by whichever is counted first, and every summary's own
-    /// notes are counted.
+    /// `09-return-values` §5.1: a walk writes nothing into the language; `count` adds what its summary carries. With two summaries of one def, the one walked
+    /// second counted first (the breadth-first order need not be the order of the walks), the def's body notes are counted once, by whichever is counted first,
+    /// and every summary's own notes are counted.
     #[test]
-    fn counts_are_added_when_a_summary_is_final_and_a_def_s_body_notes_only_once() {
+    fn counts_are_added_by_count_and_a_def_s_body_notes_only_once() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/two-keys");
         let sem = Sem::open(&root, Path::new("src/main.ts")).unwrap();
         let run = sem.entry("src/main.ts", "run", 0, STYLE).unwrap();
@@ -1569,7 +1570,7 @@ pub(crate) mod tests {
         assert!(lang.emptied.borrow().is_empty() && lang.defs_walked.borrow().is_empty());
         assert_eq!(first.counts.body.get("uncovered_bind"), Some(&1));
         assert_eq!(second.counts.body.get("uncovered_bind"), Some(&1));
-        // the second walk is the first to become final
+        // the second walk is the first to be drawn
         lang.count(&second.counts);
         assert_eq!(said("uncovered_bind"), Some(1));
         assert_eq!(said("probe_second"), Some(1));

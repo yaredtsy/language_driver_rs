@@ -195,7 +195,11 @@ fn a_callee_asked_mid_walk_is_walked_once() {
     assert_eq!(s.lang().walked(), ["a", "b"]);
     assert_eq!(value_of(&mut s, "a"), Val::of(&["v"]));
     assert_eq!((g.stats.walks, g.stats.value_walks), (2, 1));
-    assert_eq!(s.lang().counted.get(), 2);
+    assert_eq!(
+        s.lang().counted.get(),
+        1,
+        "`b` was walked for its value and is not drawn"
+    );
 }
 
 #[test]
@@ -267,8 +271,8 @@ fn a_walk_is_a_head_only_when_its_own_depth_was_read_else_it_is_final() {
 #[test]
 fn a_join_is_a_context_asked_only_once_a_value_has_grown() {
     let program = [
-        ("a", vec![RetOf("b"), Val("c")]),
-        ("b", vec![Each("a")]),
+        ("a", vec![RetOf("b"), Val("c"), Call("b")]),
+        ("b", vec![Each("a"), Call("c")]),
         ("c", vec![RetOf("b"), Val("z")]),
     ];
     let (mut s, g) = run(&program, "a");
@@ -283,7 +287,7 @@ fn a_join_is_a_context_asked_only_once_a_value_has_grown() {
     assert_eq!(
         s.lang().counted.get(),
         3,
-        "one count for each final summary"
+        "one count for each context drawn"
     );
     assert_eq!(g.stats.walks, 11);
 }
@@ -291,8 +295,8 @@ fn a_join_is_a_context_asked_only_once_a_value_has_grown() {
 #[test]
 fn a_merge_is_a_group_that_reads_a_context_running_below_its_head() {
     let program = [
-        ("a", vec![RetOf("b"), Val("p")]),
-        ("b", vec![Each("c"), Val("a")]),
+        ("a", vec![RetOf("b"), Val("p"), Call("b")]),
+        ("b", vec![Each("c"), Val("a"), Call("c")]),
         ("c", vec![RetOf("b")]),
     ];
     let (mut s, _) = run(&program, "a");
@@ -308,7 +312,7 @@ fn a_merge_is_a_group_that_reads_a_context_running_below_its_head() {
     assert_eq!(
         s.lang().counted.get(),
         3,
-        "a merged walk counts nothing, each final summary once"
+        "a merged walk counts nothing, each context drawn once"
     );
     for f in ["a", "b", "c"] {
         assert_eq!(value_of(&mut s, f), Val::of(&["a", "p"]), "{f}");
@@ -320,6 +324,44 @@ fn a_group_walked_in_three_rounds_counts_once_for_each_member() {
     let (s, g) = run(&ring(3), "r0");
     assert!(g.stats.walks > 6, "{}", g.stats.walks);
     assert_eq!(s.lang().counted.get(), 3);
+}
+
+/// §5.1: what is counted is what is drawn.
+#[test]
+fn a_context_is_counted_where_it_is_drawn_and_not_where_it_is_only_asked() {
+    // the value `a` asks is two calls deep: `b`, which asks `c`
+    let program = [
+        ("a", vec![Call("b"), RetOf("b")]),
+        ("b", vec![Call("c"), RetOf("c")]),
+        ("c", vec![Val("v")]),
+    ];
+    let depth_1 = Budget::new(Some(1), None);
+    let mut s = solver(&program);
+    let g = s.graph_within(&[Start::Call("a", ())], &depth_1, &Cancel::new());
+    assert_eq!((g.stats.walks, g.stats.value_walks), (3, 2));
+    assert_eq!(status_of(&g, "b"), Status::Frontier);
+    assert_eq!(s.lang().counted.get(), 1, "the entry alone is drawn");
+    // the same solver, whole: nothing is walked, and each context drawn is counted
+    let g = s.graph(&[("a", ())], &Cancel::new());
+    assert_eq!(g.stats.walks, 0);
+    assert_eq!(s.lang().counted.get(), 1 + 3);
+    // `summary` draws nothing
+    s.summary("c", &(), &Cancel::new());
+    assert_eq!(s.lang().counted.get(), 4);
+    let mut alone = solver(&program);
+    alone.summary("a", &(), &Cancel::new());
+    assert_eq!(alone.lang().walked(), ["a", "b", "c"]);
+    assert_eq!(alone.lang().counted.get(), 0);
+
+    // whole, on a new solver
+    let (s, _) = run(&program, "a");
+    assert_eq!(s.lang().counted.get(), 3);
+
+    // stopped before its walk by a limit: `b` is in the memo (walked for `a`) and is not drawn from it
+    let mut s = Solver::new(Vals::new(&program), Limits::new(u32::MAX, Some(1)));
+    let g = s.graph(&[("a", ())], &Cancel::new());
+    assert_eq!(status_of(&g, "b"), Status::Incomplete(Cut::MaxDepth));
+    assert_eq!(s.lang().counted.get(), 1);
 }
 
 #[test]

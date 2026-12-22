@@ -351,9 +351,9 @@ impl<'a, L: Lang> Engine<'a, L> {
         }
     }
 
-    /// `summary` is final: count it once, keep a cut for the rest of the call, put it in the memo.
+    /// `summary` is final: keep a cut for the rest of the call, put it in the memo. It is not counted here: the context may have been walked only for its value,
+    /// and `graph_within` counts what it draws.
     fn finalize(&self, ix: usize, summary: Summary<L>) {
-        self.lang.count(&summary.counts);
         let mut st = self.st.borrow_mut();
         debug_assert!(
             !st.parked.contains(&ix),

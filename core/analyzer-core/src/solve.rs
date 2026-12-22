@@ -73,7 +73,7 @@ pub struct Summary<L: Lang + ?Sized> {
     pub sites: Vec<SiteCalls<L>>,
     /// What this context gives back (`()` for a language without values).
     pub returns: L::Ret,
-    /// What the walk counted; the solver hands it to [`Lang::count`] once, when the summary is final.
+    /// What the walk counted; [`Solver::graph_within`] hands it to [`Lang::count`] where it draws this context.
     pub counts: L::Counts,
     /// `None`: complete. `Some(why)`: the walk was cut (a cancel, a deadline), or it read a callee that was cut. Such a summary is never reused.
     pub cut: Option<Cut>,
@@ -122,7 +122,7 @@ pub trait Lang {
     type Key: Clone + Eq + Hash;
     /// What a context gives back to whoever asks (`Ask::returns`). `()` for a language without values.
     type Ret: Clone + Eq;
-    /// What one walk counted. It travels with the summary and is added once, when the summary is final (`count`). `()` for a language that counts nothing per walk.
+    /// What one walk counted. It travels with the summary and is added where the context is drawn (`count`). `()` for a language that counts nothing per walk.
     type Counts;
 
     /// What the function or class is. Called once per definition per `graph` call.
@@ -151,7 +151,9 @@ pub trait Lang {
         ask: &dyn Ask<Self>,
         cancel: &Cancel,
     ) -> Summary<Self>;
-    /// Add what a walk counted: called once for each summary that is final.
+    /// Add what a walk counted: called by [`Solver::graph_within`] once for each context it draws from its summary, so what is counted is what the graph holds. A
+    /// context walked only for its value is not drawn and not counted, and neither is one on the frontier or stopped before its walk. A context taken from
+    /// the memo is counted again by each request that draws it, as its cuts are. [`Solver::summary`] draws nothing and never calls this.
     fn count(&self, counts: &Self::Counts);
 
     /// Not an answer: how a measure shows a context, and its value when it has one (`SOLVE_PROBE`, `docs/02-tree-rules/09-return-values.md` §11.2). Nothing by
@@ -405,7 +407,7 @@ impl<L: Lang> Solver<L> {
         self.memo.get_mut().clear();
     }
 
-    /// One body, memoized: what "expand one node" costs. A summary that was cut is walked again.
+    /// One body, memoized: what "expand one node" costs. A summary that was cut is walked again. Nothing is drawn, so nothing is counted (`Lang::count`).
     pub fn summary(&mut self, f: L::Func, key: &L::Key, cancel: &Cancel) -> &Summary<L> {
         let node = (f, key.clone());
         {
@@ -507,6 +509,8 @@ impl<L: Lang> Solver<L> {
             // The memo is borrowed while the sites are drawn and not while anything is walked: nothing below walks.
             let memo = self.memo.borrow();
             let summary = &memo[&node];
+            // Counted here, where the context is drawn, and not where it became final: a body walked only for its value is not in the graph
+            self.lang.count(&summary.counts);
             if let Some(why) = summary.cut {
                 context.status = Status::Incomplete(why);
                 stats.cut(why);
