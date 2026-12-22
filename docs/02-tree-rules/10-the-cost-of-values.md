@@ -43,7 +43,8 @@ one session (`--repeat 2`): the tables are kept, the solver is not.
 
 What it says:
 
-- **A whole tree pays little**: 24% more walks, and no time that shows beside the tables.
+- **A whole tree pays little**: 24% more walks, and no time that shows beside the tables. **Not always** (2026-12-22): `createProgram`, whole,
+  at cap 256, walks 10,885 → 22,409 bodies and takes 1.7 s → 3.2 s, and 0.46 s → 1.9 s when asked again (`languages/typescript/engine/16-tc6.md`).
 - **A small request inside a large recursive area pays for the whole area**: about 1,800 bodies walked to draw 7 to 11.
 - **Outside such an area nothing changed.**
 - The sweep is 12,219 small requests, each with a new solver. It shows only the second case, about 1,100 times: 1,142 groups of 100
@@ -170,7 +171,7 @@ So the step for "all languages" is A's shape in core and B. C is core. D and E a
 | # | Step | Proof |
 |---|---|---|
 | 0 | **The measure first**: for the sweep's entries, bodies walked per request (median, 95th, largest) and the same for a set of real requests at depth 1 to 3, in a release build. The sweep's total hides that most entries cost nothing | the numbers, in `languages/typescript/engine/` |
-| 1 | E, counts where drawn (may be done before the others, alone) | no edge moves; the depth-1 request above counts what its 10 edges say |
+| 1 | E, counts where drawn (may be done before the others, alone: **taken into TC6 as step 9b**, 2026-12-22) | no edge moves; the depth-1 request above counts what its 10 edges say |
 | 2 | A: the decision between A1 and A2, then core, then TypeScript | identical edges on the four projects; `getTypeOfSymbol` at depth 1 walks 1 body; step 0's numbers again |
 | 3 | the cap again: with A the webs shrink, so measure the deepest stack before keeping 256 | the measure; a chain as deep as the cap in `tests/stack.rs` (124 is the deepest ever run) |
 | 4 | C, D | the reference test equal; fewer walks, same graphs |

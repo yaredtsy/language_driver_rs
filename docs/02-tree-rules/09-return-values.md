@@ -159,6 +159,9 @@ With rounds a context is walked several times, and a round-0 walk sees "nothing 
 The rule: **what a walk counts travels with its summary** (`Summary::counts`) **and is added once, by the solver calling `Lang::count`, for
 a summary that becomes final** (rule 2, or the last round of rule 4). A walk whose summary is thrown away (an earlier round, a parked walk
 that merged) counted nothing. State that belongs to one walk (`first_walk`) becomes a value of that walk, not a field of the language.
+**Amended 2026-12-22 (step 9b): added when the breadth-first loop draws the context**, once per request, as `stats.cuts` is (§6), and
+never for a context walked only for its value. "When it becomes final" counted those too, so a depth-1 request reported 109 origins for 21
+edges (`languages/typescript/engine/16-tc6.md`).
 Bend already does this by hand (`lang.recording`, counts kept with `Kept` and replayed when the solver walks the context).
 
 What stays in the language, written during a walk, is only what does not depend on a value: the per-program memos (`Sem::flow`,

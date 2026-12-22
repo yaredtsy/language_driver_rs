@@ -201,6 +201,9 @@ When TypeScript (or Rust) becomes context-sensitive:
 | `…/calls.rs` | `type Key` changes; `digest` hashes it |
 | `analyzer-core::solve` | **this is the open part.** A context-sensitive solver needs callee summaries to carry return values, and recursion needs a fixpoint. The flat solver has neither. At that point the rule of two applies: Python has that machinery, TypeScript needs it, so the language-independent part of pylspt's `solver.rs` / `summary.rs` / `defer.rs` moves into `core`. See [`03-typescript/08`](../03-typescript/08-later-context-sensitive.md) |
 
+**Closed by TC6 (2026-12-12):** core's solver hands return values to a walk (`Ask::returns`) and works a cycle out by rounds
+([`09-return-values.md`](09-return-values.md)). It was written after Python's rules and is not Python's code moved; Python keeps its own solver.
+
 So the honest summary: **the upgrade is additive everywhere except the solver, and the solver's upgrade is a move of existing Python code, not
 an invention.** How much of pylspt's solver really is language-independent is unknown until someone tries; that is a direction, not a decision.
 
