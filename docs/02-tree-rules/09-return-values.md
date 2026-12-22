@@ -443,7 +443,8 @@ What each choice changes, edges by site (paired by position and the passed flag)
 
 ### 11.7 Step 6 postponed: the file's context behind its own bit (D93, 2026-12-22)
 
-Not built yet when this was written; step 6d builds it.
+**Built: step 6d, `23b33898`, accepted 2026-12-22.** One test decides, `TypeScript::asks_files` (`RETURNS` and `FILES`); `module_value`,
+`files_read_files` and `file_rows` ask it. `core/` did not change; the 6c probes are gone from the tree.
 
 - A new bit `Caps::FILES`, not in `Caps::BUILT`. With it on (and `RETURNS`), step 6 as §11.5 describes it. With it off, the path of
   step 5: a module variable is read from the env the language keeps for the request (`TypeScript::modules`), evaluated by the language
@@ -454,3 +455,15 @@ Not built yet when this was written; step 6d builds it.
   open one, so a session that keeps summaries would walk each file once and not once per entry. Two limits of that, supposed and not
   measured: a cache does nothing for the first request of a session, and a file inside a large group is still worked out with the whole
   group the first time. Those are what §4 A of that note is for (a value computed only when something reads it).
+
+As built:
+
+- The three rows' snapshots are byte for byte those before `1075adf`; no other snapshot moved. `snapshots/context/files-on.txt` (four
+  entries, `BUILT | FILES`) was blessed on step 6 as it was, before the bit existed, and keeps that code tested. The import-cycle test
+  and the walked-alone test run with the bit on too.
+- `module_reads_module` is 1 again under `BUILT` on `module-reads-module` and on both entries of `module-import-cycle`; with the bit on, never.
+- **The walks are run (c)'s exactly**: vscode all `src` 741,747 (value walks 535,862; 15,515 groups, the largest 6), tsc `src/compiler` 4,679,682
+  (4,667,468; 18,632, the largest 704); no group at the round cap, no `max_nesting` cut. Its wall times were taken on a loaded machine and say nothing.
+- `TS_PROBE_FILES=1` turns the bit on in a `__testing` build, for the measure when it comes back.
+- 727 passed, 13 ignored. Of the mutations, "always ask the file" leaves `module-call-initializer` green: with the bit off a file answers
+  unknown, which is that row's answer. The two other rows and ten other tests catch it.
