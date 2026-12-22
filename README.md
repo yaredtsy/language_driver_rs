@@ -86,7 +86,7 @@ Every language offers the same three things:
 |---|---|:-:|:-:|:-:|---|
 | Python | [ruff and ty](https://github.com/astral-sh/ruff) | ✅ | ✅ | ✅ | `python-v0.3.0` |
 | TypeScript, JavaScript | [tsrs](https://github.com/oxc-project/tsrs) | ✅ | ✅ | ✅ | `typescript-v0.6.0` |
-| Rust | [rust-analyzer](https://github.com/rust-lang/rust-analyzer) | ✅ | ✅ | planned | `rust-v0.1.0` |
+| Rust | [rust-analyzer](https://github.com/rust-lang/rust-analyzer) | ✅ | ✅ | planned | `rust-v0.2.0` |
 | Bend | our own parser, ported from [Bend](https://github.com/bendlang/bend) | ✅ | ✅ | ✅ | `bend-v0.1.0` |
 
 This is **pre-1.0** software: a minor version may change the Rust API. The crates are not on crates.io; depend on a git tag.

@@ -24,7 +24,7 @@ Not in this file, and still open for layer 1:
 
 | | Where |
 |---|---|
-| an `impl` block is a def (D74) | [RS1 §9](02-rs1-outline.md), decided, not built |
+| an `impl` block is a def (D74) | [RS1 §9](02-rs1-outline.md), built, in `rust-v0.2.0` |
 | `refresh` equals a new session; the cost of a saved file by kind of edit | [RS5 §8](06-rs5-driver-needs.md), proposed |
 | the `Cargo.toml` reader against `cargo metadata` | [RS3 §9](04-rs3-project.md), proposed |
 | the user's choice of the `cfg` set (D48) | [RS3 §3](04-rs3-project.md), later |
@@ -36,7 +36,7 @@ Not in this file, and still open for layer 1:
 | 1 | RS1 step 7 (D74) | adds a kind of def, and its names freeze at the next tag |
 | 2 | RS6-1, who owns a marker | one field; the driver needs it for its first version |
 | 3 | RS6-2, the stack | the driver must know the number before it makes its first thread |
-| | **tag `rust-v0.2.0`** (the owner's), then `drivers/rust` in `vnoc` | |
+| | **tag `rust-v0.2.0`** ✅ (`81489ed2`, 2026-12-22), then `drivers/rust` in `vnoc` | |
 | 4 | RS5 step 7, `refresh` equals a new session | one assertion in an existing helper |
 | 5 | RS6-3 and RS6-4, the counts | they change `Stats.language`, not a tree |
 | 6 | RS6-5, the sweep | RC0 and every RC phase is measured with it |
