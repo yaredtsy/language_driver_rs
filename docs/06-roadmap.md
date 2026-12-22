@@ -21,15 +21,17 @@ B0  bootstrap ── repo skeleton · analyzer-core · analyzer-testkit · CI ·
  ├── TYPESCRIPT  TS0 spikes ─ TS1 outline ─ TS2 markers ─▶ typescript-v0.1.0
  │               └─ TS3 project ─ TS4 call graph ─▶ typescript-v0.2.0 ─ TS5 driver needs ─▶ typescript-v0.3.0
  │
- └── RUST        RS0 spikes ─ RS1 outline ─ RS2 markers ─▶ rust-v0.1.0
-                 └─ RS3 project ─ RS4 call graph ─▶ rust-v0.2.0 ─ RS5 driver needs ─▶ rust-v0.3.0
+ └── RUST        RS0 spikes ─ RS1 outline ─ RS2 markers ─ RS3 project ─ RS4 call graph ─ RS5 driver needs ─▶ rust-v0.1.0 (2026-11-23)
+                 └─ RS1 step 7 (`impl` is a def) ─ RS6 after the tag ─▶ rust-v0.2.0 ─ RC0 the context layer's counts
 
 BEND (planned 2026-11-20, 08-bend/, nothing built)
                  BD0 spikes ─ BD1 parser ─ BD2 outline + markers ─▶ bend-v0.1.0
                  └─ BD3 book ─ BD4 call graph ─▶ bend-v0.2.0 ─ BD5 driver needs ─▶ bend-v0.3.0 ─ (later) BC0–BC5 the context layer
 
-later, not scheduled:   TC0–TC10 the context layer for TypeScript (03-typescript/12-context-layer, planned 2026-11-20) · RC0–RC6 the context layer for Rust
-                        (04-rust/05-context-layer, designed in detail, built only after RC0's numbers) · C / C++ · the solver moving into core
+TypeScript's context layer (03-typescript/12-context-layer): TC0–TC5 built, on by default since typescript-v0.4.0 · TC6 return values under way
+
+later, not scheduled:   RC1–RC6 the context layer for Rust (04-rust/05-context-layer, designed in detail, built only after RC0's numbers) · C / C++
+                        · Python's solver moving into core
 ```
 
 After B0 the three tracks touch each other only through `core/` and `scenarios/`. That is what the layout is for.
@@ -134,7 +136,8 @@ the new work was the fixtures and the rule, not the code, which is mostly pylspt
 | `python-v0.3.0` | class summaries with effects; the kept project, cancel and environment inputs for the driver (PY9) |
 | `typescript-v0.2.0` | TypeScript call trees, whole |
 | `typescript-v0.3.0` | call trees that open level by level, cancel, and reuse work |
-| `rust-v0.1.0` … | the same three steps for Rust |
+| `rust-v0.1.0` | all three steps for Rust at once: outline and markers, whole call trees, call trees level by level. Waits for `drivers/rust` in `vnoc` |
+| `rust-v0.2.0` | docs on an `impl` block; which def owns a marker that two carry ([RS6](04-rust/04-default-resolver/07-rs6-after-the-tag.md)) |
 
 And, because every language returns the same core types, `vnoc` can write its conversion code once
 ([`01-monorepo/06`](01-monorepo/06-versions-and-vnoc.md) §4): the second and third Rust-written drivers are mostly a `main.rs`.
@@ -143,7 +146,7 @@ And, because every language returns the same core types, `vnoc` can write its co
 
 | Not planned | Why |
 |---|---|
-| context sensitivity for TypeScript or Rust | TypeScript's is planned phase by phase ([`03-typescript/12-context-layer/`](03-typescript/12-context-layer/README.md)) and starts with counts (TC0). Rust's is designed phase by phase ([`04-rust/05-context-layer/`](04-rust/05-context-layer/01-design.md)) so that layer 1 is built to receive it; its RC0 is the measurement |
+| context sensitivity for Rust | TypeScript's is built through TC5 ([`03-typescript/12-context-layer/`](03-typescript/12-context-layer/README.md)). Rust's is designed phase by phase ([`04-rust/05-context-layer/`](04-rust/05-context-layer/01-design.md)) so that layer 1 is built to receive it; its RC0 is the measurement |
 | moving Python's solver into core | only when a second language needs it (rule of two) |
 | incoming calls ("who calls this?") | the V-NOC contract does not ask for it. Both engines have it; the graph type already supports it (edges can be read backwards) |
 | C and C++ | no engine chosen; the PA plan's direction (clangd as a child process) would not use this repo's library shape at all |
