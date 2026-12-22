@@ -31,9 +31,10 @@ Written 2026-11-12, after reading the TypeScript track as built (`languages/type
 `../language_clone/rust-analyzer` at commit `2a362a4`. Nothing had been built or run then: every `[check]` and `[measure]` is a claim to
 verify (the list is in [`03-decisions-and-questions.md`](03-decisions-and-questions.md) §4).
 
-**Where it stands (2026-12-22).** Layer 1 is built, reviewed and tagged: RS1–RS5, `rust-v0.1.0` on `cdc4f42`. What was built, and every
-number, is in `languages/rust/ENGINE.md`; what each feature draws is in `languages/rust/docs/policy.md`, which is a test. Not built: RS1
-step 7 (an `impl` is a def, D74), RS6, and all of layer 2. **Next, in order: RS1 step 7, RS6, RC0**
+**Where it stands (2026-12-22).** Layer 1 is built, reviewed and tagged: RS1–RS5, `rust-v0.1.0` on `cdc4f42`; then RS1 step 7 (an `impl`
+is a def, D74), RS6-1 and RS6-2, `rust-v0.2.0` on `81489ed2`. What was built, and every number, is in `languages/rust/ENGINE.md`; what
+each feature draws is in `languages/rust/docs/policy.md`, which is a test. Not built: the rest of RS6, and all of layer 2. **Next, in
+order: `drivers/rust` in `vnoc`, RS5 step 7, the rest of RS6, RC0**
 ([`RS6 §2`](04-default-resolver/07-rs6-after-the-tag.md) has the line). The driver (`drivers/rust` in `vnoc`) does not exist yet.
 
 This folder replaces the earlier two-file plan (`02-phases.md`, deleted). What that file decided still holds and is carried over; what is new
@@ -64,9 +65,9 @@ recursion: the order pylspt's own plan was built in.
 | **RS4** ✅ | `call_graph`, the wire, `rust-cli` | `rust-analysis`, `rust-cli` | RS3 | every scenario at `Level::Default`; a fixture per policy row; our sites ⊇ the engine's `outgoing_calls` | L |
 | **RS5** ✅ | `Session` | `rust-analysis` | RS4; core's budget and cancel (TS5 steps 1–2) | tier-3 conformance | M |
 | | **tag `rust-v0.1.0`** ✅ | | | made once, after RS5 (2026-11-23); the qualname rule froze there (rule 10) | |
-| **RS1 step 7** | an `impl` block is a def (D74) | `rust-syntax` | | no existing name, range or marker moves | S |
+| **RS1 step 7** ✅ | an `impl` block is a def (D74) | `rust-syntax` | | no existing name, range or marker moves | S |
 | **RS6** | who owns a marker, the stack, two counters, a sweep | all three | RS5 | [each step's own](04-default-resolver/07-rs6-after-the-tag.md); the first two steps come before the tag | S–M |
-| | **tag `rust-v0.2.0`** (the owner's) | | | the driver is written against it | |
+| | **tag `rust-v0.2.0`** ✅ | | | on `81489ed2` (2026-12-22); the `impl` names froze there; the driver is written against it | |
 | **RC0** | step 0 (this folder against TypeScript's layer: first pass 2026-12-22, [design §13](05-context-layer/01-design.md)), five experiments (S-RC4 and S-RC5 added 2026-11-24) and one measurement | `languages/rust/spikes/` | RS4, RS6-5 (the sweep) | answers in `ENGINE.md`; go / no-go for RC1 | S–M |
 | **RC1** | `Key` holds type arguments | `rust-analysis` | RC0 | `two-callers`, `interface-dispatch` (generic form) match `expected.precise.tree` | L |
 | **RC2** | function items and closures as type arguments | `rust-analysis` | RC1 | `callback-argument` matches the precise tree | M |
@@ -85,7 +86,7 @@ shapes it needs: [`02-architecture.md`](02-architecture.md) §7 is the list of w
 **Tags, as the owner made them (decided 2026-11-17, tagged 2026-11-23):** none before the default resolver (RS0–RS5) was finished;
 then one tag, **`rust-v0.1.0` on `cdc4f42`**, which holds all of layer 1: the three milestones below arrived together. The qualname rule
 (rule 10) froze at that tag, not at RS2. Where a phase's own file still says "tag `rust-v0.2.0`" after RS4 or
-"`rust-v0.3.0`" after RS5, it is the plan's order of work, not a tag: the next Rust tag is `rust-v0.2.0`, after RS6's first two steps.
+"`rust-v0.3.0`" after RS5, it is the plan's order of work, not a tag: the second Rust tag, `rust-v0.2.0`, came after RS6's first two steps.
 
 ```
 rust-v0.1.0   .rs files appear in the tree and on the canvas · docs attach · docs survive renames · call trees, whole or one level at a
