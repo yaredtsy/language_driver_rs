@@ -51,6 +51,8 @@ pub(crate) struct DefFound {
     pub(crate) kind: DefKind,
     pub(crate) range: Span,
     pub(crate) marker: Option<String>,
+    /// `FileDefs::owns_marker`.
+    pub(crate) owns_marker: bool,
 }
 
 /// What an engine def is, in the graph's terms.
@@ -165,12 +167,14 @@ impl<'p> Sem<'p> {
                 .defs
                 .iter()
                 .zip(&defs.occurrences)
-                .filter(|(def, _)| def.qualname == qualname)
-                .map(|(def, &occurrence)| DefFound {
+                .zip(&defs.owns_marker)
+                .filter(|((def, _), _)| def.qualname == qualname)
+                .map(|((def, &occurrence), &owns_marker)| DefFound {
                     occurrence,
                     kind: def.kind.clone(),
                     range: def.range,
                     marker: def.marker.clone(),
+                    owns_marker,
                 })
                 .collect(),
         )

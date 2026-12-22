@@ -92,6 +92,27 @@ fn a_qualname_of_several_defs_is_listed_and_none_is_picked() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
 }
 
+/// D34: a def that carries a marker another def of the file owns is not what `--id` names; the message says who owns it.
+#[test]
+fn an_id_picks_only_the_def_that_owns_the_marker() {
+    let dir = policy_copy("an_id_picks_only_the_def_that_owns_the_marker");
+    let dir = dir.to_str().unwrap();
+    let out = cli(&[
+        "calls",
+        dir,
+        "src/lib.rs",
+        "--entry",
+        "twin_b",
+        "--id",
+        "twin",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stdout).is_empty());
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("no def `twin_b` owns ID: twin"), "{stderr}");
+    assert!(stderr.contains("`twin_a` at 62:1 owns it"), "{stderr}");
+}
+
 #[test]
 fn what_cannot_start_a_graph_and_bad_usage_are_said() {
     let dir = policy_copy("what_cannot_start_a_graph_and_bad_usage_are_said");
