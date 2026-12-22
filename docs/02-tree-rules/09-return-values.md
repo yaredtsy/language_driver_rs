@@ -439,4 +439,18 @@ What each choice changes, edges by site (paired by position and the passed flag)
   not explained: (a) reads more and draws fewer).
 - Not checked: whether the 328 lost defs and the 488 new `value_type_mismatch` are right. The dumps were deleted.
 
-The owner decides what step 6 keeps (§10's way: the choices and their measure, written in the step 6c review).
+**Decided (D93, 2026-12-22): off until the cache.** See §11.7.
+
+### 11.7 Step 6 postponed: the file's context behind its own bit (D93, 2026-12-22)
+
+Not built yet when this was written; step 6d builds it.
+
+- A new bit `Caps::FILES`, not in `Caps::BUILT`. With it on (and `RETURNS`), step 6 as §11.5 describes it. With it off, the path of
+  step 5: a module variable is read from the env the language keeps for the request (`TypeScript::modules`), evaluated by the language
+  itself, whose `returns` answers unknown. So §6.1's rule holds with the bit off too: nothing kept depends on an `ask` answer.
+- What is lost until then: `const handler = make()` at the top of a file is unknown again, and one module's value does not read another's
+  (`module_reads_module` is counted again). Run (c) of §11.6 is the forecast: 741,747 walks on vscode, largest group 6.
+- **When it comes back**: with the memo that outlives a request ([`10`](10-the-cost-of-values.md) §4 B). A file's context has one key, the
+  open one, so a session that keeps summaries would walk each file once and not once per entry. Two limits of that, supposed and not
+  measured: a cache does nothing for the first request of a session, and a file inside a large group is still worked out with the whole
+  group the first time. Those are what §4 A of that note is for (a value computed only when something reads it).

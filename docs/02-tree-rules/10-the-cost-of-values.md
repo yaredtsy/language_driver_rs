@@ -174,9 +174,10 @@ So the step for "all languages" is A's shape in core and B. C is core. D and E a
 | 2 | A: the decision between A1 and A2, then core, then TypeScript | identical edges on the four projects; `getTypeOfSymbol` at depth 1 walks 1 body; step 0's numbers again |
 | 3 | the cap again: with A the webs shrink, so measure the deepest stack before keeping 256 | the measure; a chain as deep as the cap in `tests/stack.rs` (124 is the deepest ever run) |
 | 4 | C, D | the reference test equal; fewer walks, same graphs |
-| 5 | B, if step 0's numbers after 2 to 4 still ask for it: a spike for B1 against B2 first | the same request again costs what a memo lookup costs; a file change gives the graph of a cold request |
+| 5 | B, if step 0's numbers after 2 to 4 still ask for it, **or for step 6 below**: a spike for B1 against B2 first | the same request again costs what a memo lookup costs; a file change gives the graph of a cold request |
+| 6 | **Module values back on** (D93): TypeScript's `Caps::FILES` joins `Caps::BUILT` | the sweeps of [`09`](09-return-values.md) §11.6 again, and the **first** request of a session measured apart from the next ones; the three `module-*` rows flip to the answers `snapshots/context/files-on.txt` holds. The one step here that moves edges |
 
-Each step ends with the same graphs as before it: these are cost steps, and a moved edge is a stop.
+Steps 0 to 5 end with the same graphs as before them: they are cost steps, and a moved edge is a stop.
 
 ## 7. Not checked
 
