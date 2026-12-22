@@ -849,3 +849,38 @@ statements, each block ending in one jump, branch or call. rust-analyzer builds 
 
 What decides whether we use it is a number we do not have: the share of real bodies that lower (S-RC4,
 `docs/04-rust/05-context-layer/02-rc0-spikes.md`).
+
+## RS6-2: the stack (b00d1bc1, reviewed 2026-12-22)
+
+`tests/stack.rs` in `rust-syntax` and `rust-analysis`: a `+` chain of 10,000 terms and a method chain of 10,000 calls. The coder's
+measures, macOS arm64, release build, steps of 512 KiB, one process per size:
+
+| Case | `+` chain | Method chain |
+|---|---|---|
+| outline | 512 KiB (the first step) | 512 KiB (the first step) |
+| call graph, and through `Session::open` | 14 MiB (aborts at 13.5) | 11 MiB (aborts at 10.5) |
+
+At Rust's default of 2 MiB the call graph and session cases abort and the outlines pass. The engine has no depth limit up to 10,000: no
+syntax error, and every call resolves. Which engine step uses the stack (lowering, inference) was not looked at.
+
+**A driver needs two settings, because two kinds of thread recurse:**
+
+| Thread | Setting | Why |
+|---|---|---|
+| each thread the driver makes that calls an analyzer function | `thread::Builder::stack_size(64 MiB)` | `DRIVER_STACK`: four times 14 MiB, rounded up to a power of two. Address space, not memory used |
+| the engine's `ParseNodeDropper` | `RUST_MIN_STACK=67108864` in the environment the driver process is **started** with | below |
+
+`Drop for Parse<T>` (`ra_ap_syntax/src/lib.rs:210`) does not free a parse tree where it is let go: it sends it to a thread of that name,
+spawned with no stack size, and freeing a tree recurses over its depth. The thread needs 832 KiB at 10,000 levels (it aborts at 768). With
+the default 2 MiB, 20,000 levels passed and 30,000 aborted, **for an outline alone, on a calling thread of 32 MiB**. So a driver that only reads
+outlines needs this setting too. A library cannot set it. std reads the variable once, at the first thread made with no size of its own,
+and documents that a change after the program has started may be ignored: so it is set by whoever starts the process.
+
+The engine's other way out is the build flag `--cfg no_salsa_async_drops`, which frees the tree on the calling thread. Not chosen, and not
+tried: a `--cfg` is a `rustflags` of the driver's own build, it is a private switch of the engine, and it can go at any bump.
+
+Two more threads work the same way, `AstIdMapDropper` (`ra_ap_span/src/ast_id.rs:882`) and `SpanMapDropper` (`map.rs:165`). They free flat
+tables and a `Vec`, so depth does not reach them (read, not measured).
+
+**Priming runs on the thread that calls the session:** `sem/prime.rs` is a loop over `Crate::modules`, and the engine's parallel priming is
+off (`prefill_caches: false`, `sem/load.rs`). **On a bump:** run both `tests/stack.rs`, and read `Drop for Parse<T>` again.
