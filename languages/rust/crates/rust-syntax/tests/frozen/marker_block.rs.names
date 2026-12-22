@@ -1,0 +1,9 @@
+Function one_line #0 [133..169] marker=Some("one_line")
+Function no_spaces #0 [171..207] marker=Some("no_spaces")
+Function starred #0 [209..267] marker=Some("starred")
+Function deeper_indent #0 [269..325] marker=Some("deeper_indent")
+Function no_star #0 [327..363] marker=Some("no_star")
+Function closed_on_the_marker_line #0 [365..458] marker=Some("after_text_on_the_first_line")
+Function two_spaces #0 [460..505] marker=Some("two_spaces")
+Function empty_text #0 [507..536] marker=None
+Function no_marker #0 [538..573] marker=None

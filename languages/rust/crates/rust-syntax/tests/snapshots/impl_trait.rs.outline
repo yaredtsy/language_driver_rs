@@ -2,9 +2,16 @@ Struct S [140..149] name [147..148]
 Trait T [150..197] name [156..157]
   Method T::m [160..172] name [163..164] (&self)
   Other("const") T::C [173..185] name [179..180]
-Other("const") <S as T>::C [218..234] name [224..225]
-Method <S as T>::m [258..272] name [261..262] (&self)
-Method <W<T> as Clone>::clone [325..360] name [328..333] (&self)
-Method <P as T>::m [386..400] name [389..390] (&self)
-Other("const") <P as T>::C [401..417] name [407..408]
-Method <S as UnsafeT>::danger [463..489] name [473..479] (&self)
+Other("impl") impl T for S [199..274] name [210..211]
+  Other("const") <S as T>::C [218..234] name [224..225]
+  Method <S as T>::m [258..272] name [261..262] (&self)
+Other("impl") impl Clone for W<T> [275..362] name [300..304]
+  Method <W<T> as Clone>::clone [325..360] name [328..333] (&self)
+Other("impl") impl T for P [363..434] name [378..383]
+  Method <P as T>::m [386..400] name [389..390] (&self)
+  Other("const") <P as T>::C [401..417] name [407..408]
+Other("impl") impl UnsafeT for S [435..491] name [459..460]
+  Method <S as UnsafeT>::danger [463..489] name [473..479] (&self)
+Other("impl") impl Send for S [492..517] name [513..514]
+Other("impl") impl Sync for S [518..537] name [533..534]
+Other("impl") impl T for S [538..560] name [549..550]

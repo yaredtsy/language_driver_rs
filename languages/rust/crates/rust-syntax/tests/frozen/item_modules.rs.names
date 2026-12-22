@@ -1,0 +1,12 @@
+Module outer #0 [0..229] marker=None
+Function outer::f #0 [46..59] marker=None
+Struct outer::S #0 [64..77] marker=None
+Module outer::inner #0 [82..183] marker=None
+Function outer::inner::f #0 [102..115] marker=None
+Other("const") outer::inner::C #0 [124..140] marker=None
+Other("macro") outer::inner::m! #0 [149..177] marker=None
+Trait outer::T #0 [217..227] marker=None
+Module empty #0 [230..242] marker=None
+Module tests #0 [243..288] marker=None
+Function tests::helper #0 [272..286] marker=None
+Function after #0 [289..302] marker=None

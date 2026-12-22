@@ -1,0 +1,10 @@
+Method <S as T<Vec<u8>>>::m #0 [146..155] marker=None
+Method <S as T<HashMap<K, V>>>::m #0 [188..197] marker=None
+Method <S as T<(A, B)>>::m #0 [224..233] marker=None
+Method <S as T<(A,)>>::m #0 [257..266] marker=None
+Method <S as T<fn(A)>>::m #0 [292..301] marker=None
+Method <S as T<Box<dyn Fn(A, B)>>>::m #0 [339..348] marker=None
+Method <S as T<::std::vec::Vec<u8>>>::m #0 [389..398] marker=None
+Method <S as T<type>>::m #0 [424..433] marker=None
+Method type::m #0 [450..459] marker=None
+Method <struct as T>::m #0 [492..501] marker=None

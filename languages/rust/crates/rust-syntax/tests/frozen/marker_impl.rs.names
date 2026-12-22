@@ -1,0 +1,6 @@
+Method S::marked #0 [137..180] marker=Some("method-line")
+Method S::unmarked #0 [186..207] marker=None
+Method <S as Display>::fmt #0 [258..274] marker=None
+Method <S as Only>::first #0 [365..383] marker=None
+Method <S as Method>::only #0 [411..452] marker=Some("method-only")
+Method <S as Plain>::inner #0 [552..570] marker=None

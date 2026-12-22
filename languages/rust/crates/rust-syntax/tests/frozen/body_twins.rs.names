@@ -1,0 +1,6 @@
+Function outer #0 [130..225] marker=None
+Function outer::{fn}::helper #0 [149..163] marker=None
+Function outer::{fn}::helper #1 [172..186] marker=None
+Function outer::{fn}::helper #2 [206..220] marker=None
+Function other #0 [226..255] marker=None
+Function other::{fn}::helper #0 [239..253] marker=None

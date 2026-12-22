@@ -20,10 +20,9 @@ the `module` part of the stored def. Moving a file does not rename its defs. Onl
 
 A name is the identifier as written, **without `r#`** (`r#type` is `type`: `r#` is spelling).
 
-**An `impl` block** is a *naming context*: the items inside get the impl's header as a prefix (rows I1 to I9). At `rust-v0.1.0` it is not a def,
-and the `parent` of an item in an impl is the def that encloses the impl (a module, or nothing at file level). **From RS1 step 7 (D74, in
-`rust-v0.2.0`; not built yet) it is also a def** (row D16): it is the `parent` of its items and adds nothing to their names, so no name of
-`rust-v0.1.0` changes. The parent is never the type the impl is for, because that type may live in another file. The `parent` of an item in a
+**An `impl` block** is a *naming context*: the items inside get the impl's header as a prefix (rows I1 to I9). **It is also a def** (row D16; D74, RS1
+step 7, first in `rust-v0.2.0`): it is the `parent` of its items and adds nothing to their names, so no name of `rust-v0.1.0` changed
+(`tests/frozen.rs` holds them). At `rust-v0.1.0` it was not a def, and the `parent` of its items was the def around the impl. The parent is never the type the impl is for, because that type may live in another file. The `parent` of an item in a
 trait is the trait's def.
 
 **A qualname is not unique in a file** (D15): two `impl S { fn m() }` blocks, `#[cfg]` twins, and `fn f` in two functions' `use` scopes all
@@ -49,7 +48,7 @@ takes a qualname from a person lists the matches and asks; it never picks the fi
 | D13 | `const C` in a trait or an impl | `Other("const")` | `T::C`, `S::C`, `<S as T>::C` | `trait_items.rs`, `impl_inherent.rs`, `impl_trait.rs` |
 | D14 | an associated `type` in a trait or an impl | **not a def, for now** | nothing calls it, nothing is attached to it; adding it later is safe | `trait_items.rs`, `impl_trait.rs` |
 | D15 | a macro call in a trait or an impl, a derive, anything a macro produces | **not a def** | not in the text | |
-| D16 | an `impl` block itself | **not a def** at `rust-v0.1.0`; from step 7 (D74, not built yet) `Other("impl")` | `impl S`, `impl T for S`: the two type texts of the prefix, with no angle brackets added (`impl [T]`, `impl dyn Tr`); in a module `m::impl S`, in a function `outer::{fn}::impl S`. The rules are RS1 §9 | `impl_inherent.rs`; from step 7 `impl_defs.rs` |
+| D16 | an `impl` block itself | `Other("impl")` (D74; not a def at `rust-v0.1.0`) | `impl S`, `impl T for S`: the two type texts of the prefix, with no angle brackets added (`impl [T]`, `impl dyn Tr`); in a module `m::impl S`, in a function `outer::{fn}::impl S`. The rules are RS1 §9 | `impl_defs.rs` |
 | D17 | `const _: () = { … };` | **not a def**, and it adds nothing to the names inside | `_` is not a name | `item_kinds.rs` |
 | D18 | an enum variant, a struct field | **not a def, for now** | | |
 | D19 | a closure, an `async` block | **not a def** | its calls belong to the enclosing def | |
@@ -126,7 +125,10 @@ only the tokens it names, so `{ N+1 }` prints `{N + 1}` but `{ N-1 }` prints `{N
 So `impl<'a, T: Clone> From<&'a [T]> for Wrapper<'a, T>` is named `<Wrapper<T> as From<&[T]>>::from`.
 
 **What still renames a def**, on purpose: changing a written type (renaming `T`, replacing `Bytes` with `Vec<u8>`, writing `std::io::Error` where
-`io::Error` was). Each is an edit of the impl header, as renaming the trait or the struct is. **What never does:** spacing, line breaks, comments,
+`io::Error` was). Each is an edit of the impl header, as renaming the trait or the struct is. **One such edit is made by `rustfmt`:** it writes the
+ABI that `extern fn()` leaves out, so `impl T<extern fn()> for S` becomes `impl T<extern "C" fn()> for S` and the impl and its items are renamed
+(`type_text_spacing.rs`; true of the items since `rust-v0.1.0`). It happens once, to a header that holds a bare `extern fn` type, and the marker
+stays. **What never does:** spacing, line breaks, comments,
 lifetimes, the impl's own generics and bounds, the `where` clause. This holds everywhere in the header, braced const arguments and macros in types included (P8).
 
 ## Items in bodies
@@ -138,7 +140,7 @@ that is further out), and the joiner after a **function** is `{fn}`; after anyth
 | # | Syntax | Qualname | Why | Fixture |
 |---|---|---|---|---|
 | B1 | a fn, struct, enum, union, trait, type, const, static, `mod` or `extern` block inside a function body | `outer::{fn}::inner`; a `mod` in it: `outer::{fn}::m::f`; in a function in a function: `outer::{fn}::inner::{fn}::deep` | the function-body joiner (as `.<locals>.` in Python and TypeScript). `{fn}` cannot be an identifier, so it cannot collide with a real path | `body_items.rs` |
-| B2 | an `impl` or a `trait` inside a function body | a method of a local impl: `outer::{fn}::S::m`, `outer::{fn}::<S as T>::m`; of a local trait: `outer::{fn}::T::m` | B1 followed by I1 to I9 or D11. The impl is still no def | `body_items.rs` |
+| B2 | an `impl` or a `trait` inside a function body | a method of a local impl: `outer::{fn}::S::m`, `outer::{fn}::<S as T>::m`; of a local trait: `outer::{fn}::T::m` | B1 followed by I1 to I9 or D11. The impl itself is `outer::{fn}::impl S` (D16) | `body_items.rs` |
 | B3 | a `macro_rules!` in a function body | `outer::{fn}::m!` | D9 with B1 | `body_macros.rs` |
 | B4 | an item in a method, in a trait's default method, or in a trait impl's method | `S::m::{fn}::inner`, `T::m::{fn}::inner`, `<S as T>::m::{fn}::inner` | the method's qualname is a function's qualname, so B1 applies to it unchanged | `body_items.rs` |
 | B5 | an item in a **closure**, an `async` block, a `const { }` block, or any block (`if`, `loop`, `match` arm, `unsafe`, labelled) | `outer::{fn}::inner`, as if the closure or block were not there | closures and blocks are not naming frames (D21, rule 4: a new kind of container must not move existing names) | `body_frames.rs` |
@@ -170,3 +172,7 @@ def's last byte) counts from the def's first byte to its last, both included, so
 the flags. Two tests over the whole crate, not per fixture: the cut test runs on every fixture, the step 4 body fixtures included, and a test over
 the repo's own `core/analyzer-core/src/*.rs` checks that every def has a qualname whose text is where the def says it is and that
 `(qualname, occurrence)` is unique per file.
+
+**Step 7 adds** `impl_defs.rs` (D16: an impl per row of RS1 §9.1) and `marker_impl.rs` (an impl's marker is its own). `tests/frozen/` holds, for
+every fixture, the names of the outline without its impls, written from the code before step 7. It has no bless switch: a file in it changes only
+if a name does, which rule 10 forbids. **A new fixture gets its file by hand.**

@@ -1,0 +1,6 @@
+Function doc_only #0 [0..30] marker=None
+Function attr_only #0 [32..59] marker=None
+Function interleaved #0 [61..123] marker=None
+Function attr_then_doc #0 [125..184] marker=None
+Function block_doc #0 [186..220] marker=None
+Function doc_attribute #0 [222..286] marker=None

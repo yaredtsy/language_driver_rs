@@ -15,7 +15,7 @@
 //!   `cuts in the graph` line of the breakdown; `--depth 0` is the entry alone, on the frontier. Asking again for a cut def as the entry continues from there. `--max-nodes N`
 //!   (1 and up) is the renderer's limit on the tree and the `--wire` (default 100 000, and not a budget: the graph is complete); when it cut, a line after
 //!   a `cuts in the tree` line of the breakdown says so. With none of the three the output is what it was before they existed. A
-//!   qualname is not unique in a file (D15): when it matches several defs they are listed and the exit code is 2, never the first one picked. `--entry` is
+//!   qualname is not unique in a file (D15): when it matches several defs they are listed and the exit code is 2, never the first one picked. `--id` picks the def that owns the marker (D34), never another that carries the same text. `--entry` is
 //!   required: nothing runs at the top of a Rust file, so there is no file entry. The load's warnings go to stderr before the tree. `--wire` prints the
 //!   wire (D17) instead of the tree, as JSON alone on stdout, with the prefixes the caller gives for the ids of functions and classes; `--merged` joins
 //!   siblings with one target (`call_count`). `--graph` and `--wire` are two outputs, and `--merged` and the prefixes belong to `--wire`.
@@ -565,6 +565,24 @@ fn cut_by_renderer(tree: &Node, graph: &Graph) -> bool {
     false
 }
 
+/// The def of `file` that owns the marker `id`, the first in source order that carries it (D34), and where it starts: for a message only.
+/// The file is read from disk as the latest edition.
+fn owner_of(dir: &Path, file: &str, id: &str, style: MarkerStyle<'_>) -> Option<(String, String)> {
+    let text = std::fs::read_to_string(dir.join(file)).ok()?;
+    let found = outline(&text, Edition::LATEST, style);
+    let owner = found
+        .defs
+        .iter()
+        .filter(|def| def.marker.as_deref() == Some(id))
+        .min_by_key(|def| def.range.start)?;
+    let lines = LineIndex::new(&text);
+    let at = lines.position(&text, owner.range.start, Encoding::Utf16)?;
+    Some((
+        owner.qualname.clone(),
+        format!("{}:{}", at.line + 1, at.column + 1),
+    ))
+}
+
 /// The occurrence of the def `qualname` names in `file`: the one `--occurrence` or `--id` picks, or the only one. A message and the exit code when there is
 /// none, or several (D15): the first is never picked.
 fn choose_def(
@@ -593,8 +611,22 @@ fn choose_def(
                 return Err(ExitCode::from(1));
             }
         },
-        (None, Some(id), _) => match matches.iter().find(|m| m.marker.as_deref() == Some(id)) {
+        // the def that owns the marker (D34): a def that carries the same text without owning it has another id, so it is not what `--id` names
+        (None, Some(id), _) => match matches
+            .iter()
+            .find(|m| m.owns_marker && m.marker.as_deref() == Some(id))
+        {
             Some(found) => found,
+            None if matches.iter().any(|m| m.marker.as_deref() == Some(id)) => {
+                eprintln!("{file}: no def `{qualname}` owns {}: {id}", style.label);
+                match owner_of(dir, file, id, style) {
+                    Some((owner, at)) => eprintln!(
+                        "  `{owner}` at {at} owns it, and `{qualname}` is named by where it is"
+                    ),
+                    None => eprintln!("  another def of the file owns it"),
+                }
+                return Err(ExitCode::from(1));
+            }
             None => {
                 eprintln!("{file}: no def `{qualname}` carries {}: {id}", style.label);
                 return Err(ExitCode::from(1));

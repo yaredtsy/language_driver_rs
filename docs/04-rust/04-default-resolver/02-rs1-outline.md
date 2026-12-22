@@ -47,7 +47,7 @@ input; the driver reads it from `Cargo.toml` and falls back to `LATEST`. `Outlin
 | `macro_rules! m` | yes | `Other("macro")` | `m!` |
 | a function declared in an `extern "C" { }` block | yes | `Function` | `f`. It has no body: a leaf |
 | a function, struct, impl… inside a function body | yes | as above | `outer::{fn}::inner` |
-| an `impl` block itself | **yes, from step 7** (D74, §9); no until then | `Other("impl")` | `impl S`, `impl T for S`. It is the `parent` of its items and adds nothing to their names |
+| an `impl` block itself | **yes, since step 7** (D74, §9); not at `rust-v0.1.0` | `Other("impl")` | `impl S`, `impl T for S`. It is the `parent` of its items and adds nothing to their names |
 | `const _: () = { … };` | **no**, and it adds nothing to the names inside | | the Rust form of D15's "an anonymous container adds nothing" |
 | a closure, an `async` block | no | | rule 3: its calls belong to the enclosing def |
 | enum variants, struct fields | no for now | | `Enum::Variant(a)` is a construction of the enum (RS4) |
@@ -212,7 +212,7 @@ Q-RS1 is answered (D29): step 3 builds §3 and §3.1 as written. Nothing is tagg
 
 ## 9. Step 7: an `impl` block is a def (D74)
 
-Decided by the owner on 2026-12-01, after `rust-v0.1.0`. Not built. The tag after it is `rust-v0.2.0`, and the names of §9.1 freeze there.
+Decided by the owner on 2026-12-01, after `rust-v0.1.0`. **Built 2026-12-22** (`f82fa622`, `a07b1304`, `52777a3b`; §9.5). The tag after it is `rust-v0.2.0`, and the names of §9.1 freeze there.
 
 **Why.** An impl was a naming context only, so the `parent` of a method was the module, and an editor's tree listed every method flat under
 the file: in 26 of 150 files read (V-NOC), methods of the same bare name (`new`, `fmt`) stood side by side with nothing to tell whose
@@ -272,7 +272,23 @@ orders.rs
 | **names do not move** | over every fixture and this repo's own sources: the outline without impl defs equals the frozen one in (qualname, occurrence, kind, range, marker). The frozen side is written from the code **before** the change |
 | fixture `impl_defs.rs` | one impl per row of §9.1: inherent, trait, generic self, generic trait, module prefix, non-path self (`[T]`, `dyn Tr`, `&S`), blanket, empty, `unsafe`, `where`, in a module, in a function, in a method, twins, an impl **above** its struct (the struct keeps occurrence 0) |
 | fixture `marker_impl.rs` | a marker on an impl is read; the impl's marker is not its methods', and a method's is not the impl's |
-| `marker_round_trip`, the rustfmt test, the cut test | they run over every def of every fixture, so they cover impls with no change |
+| `marker_round_trip`, the rustfmt test, the cut test | they run over every def of every fixture, so they cover impls. The rustfmt test needed one exception (§9.5) |
 | `rust-analysis` | the whole suite green with no snapshot of a tree, graph or wire changed; one test that an impl asked as an entry gives `None` |
+
+### 9.5 As built (reviewed 2026-12-22)
+
+262 passed, 14 ignored (the coder's run; 257 before). Checked in the review, without building: `tests/frozen/` was committed before any
+source changed, and only the two new fixtures were added to it since; the 22 changed snapshots, with their 147 impl rows taken out, are the
+old ones but for the indent; no tree, graph or wire snapshot changed; nothing in `rust-analysis` reads `Def::parent`.
+
+What this plan did not say:
+
+- **`rustfmt` can rename an impl.** It writes `extern fn()` as `extern "C" fn()`, and a type is named as it is written. The impl's items had
+  this at `rust-v0.1.0`; no fixture had a marker on one, so no test met it. The name stays as it is (rule 10): it is in `qualnames.md`, "what
+  still renames a def", and the rustfmt test allows that one rewrite.
+- **An impl can own a marker that a later def also carries** (D34), because its doc comments are read now. The later def is then named by
+  where it is.
+- `Def::name_range` of an impl is its self type, so it does not spell the def's name as every other def's does. A tool that puts a cursor
+  or a rename there must know it.
 
 Next: [`03-rs2-markers.md`](03-rs2-markers.md)

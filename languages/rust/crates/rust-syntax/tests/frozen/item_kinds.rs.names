@@ -1,0 +1,12 @@
+Struct Plain #0 [0..31] marker=None
+Struct Tuple #0 [32..53] marker=None
+Struct Record #0 [54..77] marker=None
+Union Bits #0 [78..105] marker=None
+Enum Choice #0 [106..143] marker=None
+Trait Speak #0 [144..180] marker=None
+Method Speak::speak #0 [162..178] marker=None
+Type Alias #0 [181..202] marker=None
+Other("const") LIMIT #0 [203..226] marker=None
+Other("static") GREETING #0 [227..256] marker=None
+Other("macro") shout! #0 [257..289] marker=None
+Other("macro") exported! #0 [290..341] marker=None

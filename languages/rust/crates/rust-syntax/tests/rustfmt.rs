@@ -83,6 +83,9 @@ fn rustfmt(text: &str, extra: &[&str]) -> Result<String, String> {
 }
 
 /// The def (qualname, occurrence) each marker of `fmt-N` is on.
+///
+/// `rustfmt` writes the ABI that `extern fn` leaves out (`extern "C" fn`). A type is named as it is written, so an impl with such a type
+/// in its header (`type_text_spacing.rs`), and what is in it, is renamed by that rewrite: the def is the same, and only it is allowed for.
 fn homes(text: &str) -> Vec<(String, String)> {
     let o = outline(text, Edition::E2024, STYLE);
     let occurrences = rust_syntax::occurrences(&o);
@@ -92,8 +95,10 @@ fn homes(text: &str) -> Vec<(String, String)> {
         .zip(occurrences)
         .filter_map(|(d, n)| {
             let m = d.marker.as_ref()?;
-            m.starts_with("fmt-")
-                .then(|| (m.clone(), format!("{}#{n}", d.qualname)))
+            m.starts_with("fmt-").then(|| {
+                let qualname = d.qualname.replace("extern fn", "extern \"C\" fn");
+                (m.clone(), format!("{qualname}#{n}"))
+            })
         })
         .collect();
     homes.sort();

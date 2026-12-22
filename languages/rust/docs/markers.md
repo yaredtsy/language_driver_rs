@@ -48,8 +48,9 @@ Not read (`marker_not_read.rs`):
 - `#[doc = "ID: x"]`. A doc attribute counts as a doc fragment when **placing** a marker, but it is never read;
 - `////`, `//`, `/* */`, `/*** */`: in Rust these are plain comments, not doc comments;
 - an inner doc comment (`//!` inside a module or a body): it belongs to the item around it;
-- the doc line of an `impl` block gives a marker to none of its methods. At `rust-v0.1.0` it is not read at all; from RS1 step 7 (D74, not built
-  yet) the impl is a def and the line is the impl's own marker.
+- the doc line of an `impl` block gives a marker to none of its methods. The impl is a def (D74) and the line is the
+  impl's own marker (`marker_impl.rs`). At `rust-v0.1.0` it was not read at all. So where an impl and a def after it carry one marker, the
+  impl now owns it (D34).
 
 **Accepted cost of "any blanks"** (`marker_code_examples.rs`): an `ID: x` line inside a fenced code example, or an indented Markdown code line
 (`///     ID: x`), is read as the marker, and before a real one further down. The other choice is worse: a marker that goes unread makes

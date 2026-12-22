@@ -48,7 +48,9 @@ pub fn outline(text: &str, edition: Edition, style: MarkerStyle<'_>) -> Outline 
 ///
 /// let text = "impl S { fn m() {} }\nimpl S { fn m() {} }\n";
 /// let o = outline(text, Edition::LATEST, MarkerStyle::docstring("ID"));
-/// assert_eq!(occurrences(&o), [0, 1]);
+/// let names: Vec<&str> = o.defs.iter().map(|d| d.qualname.as_str()).collect();
+/// assert_eq!(names, ["impl S", "S::m", "impl S", "S::m"]);
+/// assert_eq!(occurrences(&o), [0, 0, 1, 1]);
 /// ```
 pub fn occurrences(outline: &Outline) -> Vec<u16> {
     outline::occurrences(outline)

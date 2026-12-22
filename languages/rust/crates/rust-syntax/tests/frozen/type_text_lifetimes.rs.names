@@ -1,0 +1,19 @@
+Method <S as T<Cow<str>>>::m #0 [147..156] marker=None
+Method <S as T<Pair<X>>>::m #0 [191..200] marker=None
+Method <S as T<P>>::m #0 [229..238] marker=None
+Method <S as T<P>>::m #1 [263..272] marker=None
+Method <S as T<Q>>::m #0 [309..318] marker=None
+Method <S as T<&mut X>>::m #0 [351..360] marker=None
+Method <S as T<&str>>::m #0 [392..401] marker=None
+Method <S as T<Box<dyn Tr>>>::m #0 [442..451] marker=None
+Method <S as T<Box<dyn Tr + Send>>>::m #0 [498..507] marker=None
+Method <S as T<fn(&str) -> &str>>::m #0 [557..566] marker=None
+Method <S as T<Box<dyn Fn(&u8)>>>::m #0 [613..622] marker=None
+Method <S as T<dyn Iterator<Item = &u8>>>::m #0 [673..682] marker=None
+Method <&S as T>::m #0 [708..717] marker=None
+Method <dyn Tr as T>::m #0 [750..759] marker=None
+Method <S as T<E>>::m #0 [782..791] marker=None
+Method <S as T<()>>::m #0 [813..822] marker=None
+Method <S as T<fn()>>::m #0 [846..855] marker=None
+Method <S as T<Box<dyn Fn()>>>::m #0 [888..897] marker=None
+Method <S as T<(Box<dyn FnMut()>, ())>>::m #0 [939..948] marker=None

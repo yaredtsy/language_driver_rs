@@ -1,0 +1,5 @@
+Function only_line #0 [115..146] marker=Some("first")
+Function last_line #0 [148..203] marker=Some("last")
+Function middle_line #0 [205..279] marker=Some("middle")
+Function no_marker #0 [281..319] marker=None
+Function no_docs #0 [321..336] marker=None

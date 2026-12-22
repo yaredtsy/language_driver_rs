@@ -1,0 +1,14 @@
+Function outer #0 [123..658] marker=None
+Function outer::{fn}::in_closure #0 [159..177] marker=None
+Struct outer::{fn}::DeepClosure #0 [220..239] marker=None
+Function outer::{fn}::in_async #0 [266..282] marker=None
+Enum outer::{fn}::InAsyncMove #0 [311..333] marker=None
+Function outer::{fn}::in_if #0 [351..364] marker=None
+Function outer::{fn}::in_else #0 [374..389] marker=None
+Function outer::{fn}::in_loop #0 [403..418] marker=None
+Function outer::{fn}::in_for #0 [448..462] marker=None
+Function outer::{fn}::in_arm #0 [486..500] marker=None
+Function outer::{fn}::in_unsafe #0 [518..535] marker=None
+Function outer::{fn}::in_labelled #0 [552..571] marker=None
+Function outer::{fn}::in_const_block #0 [594..616] marker=None
+Function outer::{fn}::in_plain_block #0 [630..652] marker=None

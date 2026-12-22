@@ -7,6 +7,7 @@ Module outer [299..376] name [303..308]
   Function outer::inside_has_none [351..374] name [354..369]
 Function body [378..453] name [381..385]
   Function body::{fn}::nested_has_none [428..451] name [431..446]
-Method S::method_has_none [493..516] name [496..511]
+Other("impl") impl S [455..518] name [485..486] marker="on_the_impl_only"
+  Method S::method_has_none [493..516] name [496..511]
 Function next_fn [520..558] name [546..553] marker="on_the_next_fn"
 Function following_has_none [559..585] name [562..580]

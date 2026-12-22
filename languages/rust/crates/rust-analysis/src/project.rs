@@ -41,6 +41,9 @@ pub struct DefMatch {
     /// The whole def, in bytes of the file.
     pub range: Span,
     pub marker: Option<String>,
+    /// The def has a marker and no def before it in the file has the same one (D34): the marker is its id. `false` for a def with no
+    /// marker, and for one whose marker another def owns, which is named by where it is.
+    pub owns_marker: bool,
 }
 
 /// What a load may do beyond reading the workspace (RS3 §3). Both are off by default: each runs the project's own code (a `build.rs`, a proc
@@ -147,6 +150,7 @@ impl Project {
                     kind: def.kind,
                     range: def.range,
                     marker: def.marker,
+                    owns_marker: def.owns_marker,
                 })
                 .collect()
         })

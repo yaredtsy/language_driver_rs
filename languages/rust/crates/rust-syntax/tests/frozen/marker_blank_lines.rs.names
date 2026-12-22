@@ -1,0 +1,7 @@
+Function after_blank #0 [143..196] marker=Some("after_a_blank_line")
+Function before_blank #0 [198..247] marker=Some("before_a_blank_line")
+Function past_plain #0 [249..329] marker=Some("past_a_plain_comment_and_a_blank_line")
+Function before_attribute #0 [331..400] marker=Some("before_the_attribute")
+Function after_attribute #0 [402..469] marker=Some("after_the_attribute")
+Function below_plain #0 [494..543] marker=Some("below_a_plain_comment")
+Function above_plain #0 [545..603] marker=Some("above_a_plain_comment")

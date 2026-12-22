@@ -40,11 +40,16 @@ fn twins_print_their_occurrence_and_the_first_of_a_name_prints_none() {
     assert!(out.status.success());
     assert_eq!(
         stdout(&out),
-        "Method S::m  2:10-2:19
-Method S::m #1  3:10-3:19
-Method S::m #2  5:10-5:19
-Method S<u8>::m  6:14-6:23
-Method S<u16>::m  7:15-7:24
+        "Other(\"impl\") impl S  2:1-2:21
+  Method S::m  2:10-2:19
+Other(\"impl\") impl S #1  3:1-3:21
+  Method S::m #1  3:10-3:19
+Other(\"impl\") impl S #2  4:1-5:21
+  Method S::m #2  5:10-5:19
+Other(\"impl\") impl S<u8>  6:1-6:25
+  Method S<u8>::m  6:14-6:23
+Other(\"impl\") impl S<u16>  7:1-7:26
+  Method S<u16>::m  7:15-7:24
 "
     );
 }

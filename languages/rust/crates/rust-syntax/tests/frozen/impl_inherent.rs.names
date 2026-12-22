@@ -1,0 +1,12 @@
+Struct S #0 [104..113] marker=None
+Struct G #0 [114..129] marker=None
+Struct P #0 [130..152] marker=None
+Struct W #0 [153..176] marker=None
+Other("const") S::LIMIT #0 [239..259] marker=None
+Method S::new #0 [264..287] marker=None
+Method S::get #0 [292..353] marker=None
+Method G<T>::m #0 [376..390] marker=None
+Method G<u8>::m #0 [410..424] marker=None
+Method G<u16>::m #0 [445..459] marker=None
+Method P::m #0 [484..498] marker=None
+Method W<T>::m #0 [528..542] marker=None

@@ -1,0 +1,9 @@
+Function by_value #0 [111..131] marker=None
+Function by_mut_value #0 [132..160] marker=None
+Function by_ref #0 [161..180] marker=None
+Function by_mut_ref #0 [181..208] marker=None
+Function by_ref_lifetime #0 [209..251] marker=None
+Function by_mut_ref_lifetime #0 [252..295] marker=None
+Function typed #0 [296..324] marker=None
+Function typed_mut #0 [325..367] marker=None
+Function typed_ref #0 [368..396] marker=None

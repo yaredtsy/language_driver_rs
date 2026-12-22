@@ -26,14 +26,18 @@ pub(crate) fn outline_with_items(
     let parsed = sem::parse(text, edition);
     for item in &parsed.items {
         // `sem` lists a parent before its children, so the parent's def is already there
-        let parent = item.parent.map(|p| &outline.defs[p]);
+        let parent = naming_parent(&parsed.items, item.parent).map(|p| &outline.defs[p]);
         let name = defined_name(item);
         // what stands in a function's body is named after the function, then `{fn}` (B1); `{fn}` cannot be an identifier
         let in_body = parent.is_some_and(|p| matches!(p.kind, DefKind::Function | DefKind::Method));
         let qualname = [
             parent.map(|p| p.qualname.clone()),
             in_body.then(|| "{fn}".to_owned()),
-            item.impl_head.as_ref().map(impl_prefix),
+            // the prefix is for what is in an impl; the impl itself is named by its own name
+            item.impl_head
+                .as_ref()
+                .filter(|_| item.kind != ItemKind::Impl)
+                .map(impl_prefix),
             Some(name.clone()),
         ]
         .into_iter()
@@ -60,6 +64,16 @@ pub(crate) fn outline_with_items(
         .map(|(range, message)| SyntaxError::new(range, message))
         .collect();
     (outline, parsed.items)
+}
+
+/// The **naming parent** of an item whose parent is `parent`: the nearest enclosing def that is not an `impl`. An impl is the
+/// `Def::parent` of its items and adds nothing to their names (RS1 §9.2), so a qualname is built from this one, and the `{fn}` test
+/// asks it.
+fn naming_parent(items: &[Item], mut parent: Option<usize>) -> Option<usize> {
+    while let Some(at) = parent.filter(|&at| items[at].kind == ItemKind::Impl) {
+        parent = items[at].parent;
+    }
+    parent
 }
 
 /// For each def of `outline`, how many defs before it have the same qualname: 0 for the first, 1 for the next (D18). A qualname is not
@@ -103,10 +117,21 @@ fn impl_prefix(head: &ImplHead) -> String {
     }
 }
 
-/// The name as it is called: a macro ends in `!`, and `m!` is its whole name (RS1 §3).
+/// An impl's own name (`docs/qualnames.md`, D16): `impl S`, `impl T for S`, from the two texts its items' prefix is made of, with no
+/// angle brackets added. The word and the space keep it from being another def's name: an impl above `struct S` must not take the
+/// struct's occurrence 0.
+fn impl_name(head: &ImplHead) -> String {
+    match &head.trait_ {
+        Some(t) => format!("impl {} for {}", t.text, head.self_ty.text),
+        None => format!("impl {}", head.self_ty.text),
+    }
+}
+
+/// The name as it is called: a macro ends in `!`, and `m!` is its whole name (RS1 §3). An impl's is made from its header.
 fn defined_name(item: &Item) -> String {
-    match item.kind {
-        ItemKind::Macro => format!("{}!", item.name),
+    match (item.kind, &item.impl_head) {
+        (ItemKind::Impl, Some(head)) => impl_name(head),
+        (ItemKind::Macro, _) => format!("{}!", item.name),
         _ => item.name.clone(),
     }
 }
@@ -124,6 +149,7 @@ fn kind(item: &Item) -> DefKind {
         ItemKind::Const => DefKind::Other("const".to_owned()),
         ItemKind::Static => DefKind::Other("static".to_owned()),
         ItemKind::Macro => DefKind::Other("macro".to_owned()),
+        ItemKind::Impl => DefKind::Other("impl".to_owned()),
     }
 }
 

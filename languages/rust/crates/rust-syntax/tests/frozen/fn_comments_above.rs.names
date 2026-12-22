@@ -1,0 +1,6 @@
+Function plain_above #0 [32..51] marker=None
+Function plain_then_blank #0 [90..114] marker=None
+Function trailing_before #0 [116..139] marker=None
+Function after_trailing #0 [181..203] marker=None
+Function four_slashes #0 [243..263] marker=None
+Function block_comment_above #0 [285..312] marker=None

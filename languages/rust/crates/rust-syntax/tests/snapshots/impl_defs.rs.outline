@@ -1,0 +1,42 @@
+Other("impl") impl Order [217..339] name [222..227]
+  Other("const") Order::LIMIT [234..293] name [240..245]
+    Function Order::LIMIT::helper [262..276] name [265..271]
+  Method Order::new [298..337] name [301..304]
+Struct Order [341..354] name [348..353]
+Other("impl") impl Display for Order [418..470] name [440..445]
+  Method <Order as Display>::fmt [452..468] name [455..458] (&self)
+Other("impl") impl Stack<T> [495..550] name [503..511]
+  Method Stack<T>::push [518..548] name [521..525] (&mut self, item)
+Other("impl") impl From<io::Error> for Cause<b::Item> [619..727] name [644..661]
+  Method <Cause<b::Item> as From<io::Error>>::from [668..725] name [671..675] (error)
+Other("impl") impl Deep [765..809] name [770..780]
+  Method Deep::at_path [787..807] name [790..797] (&self)
+Other("impl") impl [T] [896..938] name [904..907]
+  Method <[T]>::first_one [914..936] name [917..926] (&self)
+Other("impl") impl dyn Tr [940..979] name [945..951]
+  Method <dyn Tr>::on_dyn [958..977] name [961..967] (&self)
+Other("impl") impl Tr for &Order [981..1027] name [993..999]
+  Method <&Order as Tr>::on_ref [1006..1025] name [1009..1015] (&self)
+Other("impl") impl Tr for T [1047..1101] name [1071..1072]
+  Method <T as Tr>::blanket [1079..1099] name [1082..1089] (&self)
+Other("impl") impl Child for A [1139..1158] name [1154..1155]
+Other("impl") impl Send for Wrapper<T> [1245..1304] name [1273..1287]
+Other("impl") impl Unpin for Order [1306..1330] name [1322..1327]
+Module m [1332..1391] name [1336..1337]
+  Other("impl") m::impl S [1344..1389] name [1349..1350]
+    Method m::S::in_module [1361..1383] name [1364..1373] (&self)
+Function function [1393..1462] name [1396..1404]
+  Other("impl") function::{fn}::impl S [1413..1460] name [1418..1419]
+    Method function::{fn}::S::in_function [1430..1454] name [1433..1444] (&self)
+Other("impl") impl Outer [1464..1810] name [1469..1474]
+  Method Outer::method [1481..1588] name [1484..1490] (&self)
+    Other("impl") Outer::method::{fn}::impl Local [1508..1560] name [1513..1518]
+      Method Outer::method::{fn}::Local::deep [1533..1550] name [1536..1540] (&self)
+    Function Outer::method::{fn}::inner [1569..1582] name [1572..1577]
+  Function hidden [1733..1747] name [1736..1742]
+  Other("impl") impl Hidden [1756..1801] name [1761..1767]
+    Method Hidden::m [1782..1791] name [1785..1786]
+Other("impl") impl Twin [1854..1881] name [1859..1863]
+  Method Twin::m [1870..1879] name [1873..1874]
+Other("impl") impl Twin [1883..1910] name [1888..1892]
+  Method Twin::m [1899..1908] name [1902..1903]

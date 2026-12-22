@@ -1,0 +1,11 @@
+Other("impl") impl S [106..209] name [129..130] marker="impl-line"
+  Method S::marked [137..180] name [164..170] (&self) marker="method-line"
+  Method S::unmarked [186..207] name [189..197] (&self)
+Other("impl") impl Display for S [211..276] name [250..251] marker="impl-block"
+  Method <S as Display>::fmt [258..274] name [261..264] (&self)
+Other("impl") impl Only for S [278..385] name [357..358] marker="impl-only"
+  Method <S as Only>::first [365..383] name [368..373] (&self)
+Other("impl") impl Method for S [387..454] name [403..404]
+  Method <S as Method>::only [411..452] name [438..442] (&self) marker="method-only"
+Other("impl") impl Plain for S [492..572] name [507..508]
+  Method <S as Plain>::inner [552..570] name [555..560] (&self)

@@ -1,3 +1,6 @@
-Method <T as Tr>::m [95..109] name [98..99] (&self)
-Method <&T as Tr>::m [132..146] name [135..136] (&self)
-Method <Box<T> as Tr>::m [181..195] name [184..185] (&self)
+Other("impl") impl Tr for T [67..111] name [91..92]
+  Method <T as Tr>::m [95..109] name [98..99] (&self)
+Other("impl") impl Tr for &T [112..148] name [127..129]
+  Method <&T as Tr>::m [132..146] name [135..136] (&self)
+Other("impl") impl Tr for Box<T> [149..197] name [172..178]
+  Method <Box<T> as Tr>::m [181..195] name [184..185] (&self)

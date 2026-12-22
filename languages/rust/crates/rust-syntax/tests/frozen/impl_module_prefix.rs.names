@@ -1,0 +1,13 @@
+Method S::m #0 [143..152] marker=None
+Method S<b::T>::m #0 [173..182] marker=None
+Method <S as Display>::fmt #0 [217..228] marker=None
+Method <S<b::T> as From<io::Error>>::from #0 [269..281] marker=None
+Method <S as Debug>::fmt #0 [320..331] marker=None
+Method <S as Tr>::m #0 [363..372] marker=None
+Method S::m #1 [386..395] marker=None
+Module a #0 [399..565] marker=None
+Module a::b #0 [411..538] marker=None
+Method a::b::S::m #0 [436..445] marker=None
+Method a::b::<S as T>::m #0 [471..480] marker=None
+Method a::b::<S<T> as From<T>>::from #0 [518..530] marker=None
+Method a::S::n #0 [552..561] marker=None
