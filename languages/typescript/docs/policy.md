@@ -327,8 +327,8 @@ lines only (`git diff --numstat` shows 0 deleted); a deleted or changed line the
 
 ## Reasons and counters that have no row of their own
 
-**The context layer's counters** (`Stats.language`, `Precision::Precise` only; each counted per walk of a context unless it says otherwise,
-so a sum over a graph grows with its contexts; the review before TC3, §2.1, plans to keep them per context before TC6):
+**The context layer's counters** (`Stats.language`, `Precision::Precise` only; each counted once per context **drawn** unless it says otherwise,
+so a sum over a graph grows with its contexts, and a body read only for the value it returns counts nothing, TC6 step 9b):
 `value_widened_set` (a join passed `MAX_SET`; row `callback-wide`), `value_type_mismatch` / `value_type_unchecked` (the tripwire, D61;
 rows `callback-mismatch*`, `callback-generic`), `callee_undefined` (row `callback-not-passed`), `variable_write_unmodelled` (a body note,
 once per def; row `local-write-unmodelled`), `variable_added_to_engine` (D59; rows `local-either`, `callback-named-by-type`,

@@ -69,7 +69,7 @@ pin, function by function. What changed, and in which file, is the last section 
 | **TC3** | locals, variables a nested def captures, module constants | + captured variables | a nested handler that calls its component's callback resolves | none | M, **done** (2026-11-26: steps 1–8b; `engine/10-tc3.md`; step 2b not built, D67) |
 | **TC4** | object literals, JSX attributes, destructuring, spread | + objects, by member | `<Panel onClose={f} />` and `open({ onDone: f })` resolve inside the callee; a component passed as a prop | none | L |
 | **TC5** | instances: `new C()`, the static class of an argument, `this` | + instances | `emit(new JsonWriter())` shows `JsonWriter.write`; plain JavaScript method calls | none | M |
-| **TC6** | what a call returns, **cycles included** | — | factories, custom hooks, `make()()`, a higher-order component, a recursive factory | **the solver hands a return value to the caller, and works a cycle out by rounds** (one note, shared with Rust's RC4; Python's rule) | L |
+| **TC6** | what a call returns, **cycles included** | — | factories, custom hooks, `make()()`, a higher-order component, a recursive factory | **the solver hands a return value to the caller, and works a cycle out by rounds** (one note, shared with Rust's RC4; Python's rule) | L, **done** (2026-12-22; `02-tree-rules/09` §11, `engine/16-tc6.md`; a module constant made by a call waits for the cache, D93) |
 | TC7 | an anonymous function shown under the function that calls it (D54) | + what a closure captured | `each(() => work())` shows `work` under `each` | a tree rule, if recursion by function hides calls ([03](03-design.md) §9) | M, **not scheduled** (D58); it needs the two answers of 03 §9 first |
 | TC8 | fields set by a constructor | + fields of an instance | `this.writer.write()` resolves | none | L |
 | TC9 | arrays and maps of functions; a value per place in a body | — | completeness | none | L |
@@ -84,7 +84,7 @@ after TCL   a call of a function a library made (`setOpen`) has a name: about ha
 after TC2   a callback passed by name resolves in the function that calls it (measured at TC2 step 9: no site of V-NOC's samples changes)
 after TC4   React props resolve: the tree under a parent shows what its children do with the handlers it gave them
 after TC5   a call through an interface shows the class that was passed (the scenario two-callers, precise)
-after TC6   factories and custom hooks
+after TC6   factories and custom hooks (`Dashboard` whole: 9 more resolved calls)
 ```
 
 A tag is the owner's. TC2 is the first phase that changes a graph, and it has **no tag** (D64): the first tag that carries the layer is

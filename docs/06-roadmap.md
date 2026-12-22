@@ -28,7 +28,7 @@ BEND (planned 2026-11-20, 08-bend/, nothing built)
                  BD0 spikes ─ BD1 parser ─ BD2 outline + markers ─▶ bend-v0.1.0
                  └─ BD3 book ─ BD4 call graph ─▶ bend-v0.2.0 ─ BD5 driver needs ─▶ bend-v0.3.0 ─ (later) BC0–BC5 the context layer
 
-TypeScript's context layer (03-typescript/12-context-layer): TC0–TC5 built, on by default since typescript-v0.4.0 · TC6 return values under way
+TypeScript's context layer (03-typescript/12-context-layer): TC0–TC5 built, on by default since typescript-v0.4.0 · TC6 return values built, not tagged
 
 later, not scheduled:   RC1–RC6 the context layer for Rust (04-rust/05-context-layer, designed in detail, built only after RC0's numbers) · C / C++
                         · Python's solver moving into core

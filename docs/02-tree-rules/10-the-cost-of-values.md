@@ -147,7 +147,7 @@ For a row that is alone in its component, every row its site reads is settled wh
 `solve` is the final one: keep it. TypeScript only, small. `[check]` that the reads of a row include the reads of its site's callee and
 arguments (`reads_of_row`), or the claim is false.
 
-### E. Counts where drawn (I6)
+### E. Counts where drawn (I6): built, `9a85a314`
 
 The solver calls `Lang::count` when the breadth-first loop **draws** a context, not when a summary becomes final. Cuts are already
 counted that way (`09` §6). A request with a budget then reports only what its graph holds. It changes numbers in `Stats.language` for
@@ -171,7 +171,7 @@ So the step for "all languages" is A's shape in core and B. C is core. D and E a
 | # | Step | Proof |
 |---|---|---|
 | 0 | **The measure first**: for the sweep's entries, bodies walked per request (median, 95th, largest) and the same for a set of real requests at depth 1 to 3, in a release build. The sweep's total hides that most entries cost nothing | the numbers, in `languages/typescript/engine/` |
-| 1 | E, counts where drawn (may be done before the others, alone: **taken into TC6 as step 9b**, 2026-12-22) | no edge moves; the depth-1 request above counts what its 10 edges say |
+| 1 | E, counts where drawn (may be done before the others, alone: **done** as TC6 step 9b, `9a85a314`, 2026-12-22) | no edge moves; the depth-1 request above counts what its 10 edges say |
 | 2 | A: the decision between A1 and A2, then core, then TypeScript | identical edges on the four projects; `getTypeOfSymbol` at depth 1 walks 1 body; step 0's numbers again |
 | 3 | the cap again: with A the webs shrink, so measure the deepest stack before keeping 256 | the measure; a chain as deep as the cap in `tests/stack.rs` (124 is the deepest ever run) |
 | 4 | C, D | the reference test equal; fewer walks, same graphs |

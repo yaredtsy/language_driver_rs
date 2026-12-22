@@ -205,7 +205,14 @@ file's own code, where the decorators of a top-level class are.
 | 7 | relevance rule (c) | equal edges, fewer contexts (**not needed**, 2026-12-12: a `return` and an arrow's expression body are hand-over positions, and hand-overs are sinks already; step 4b added a return sink, 4c removed it when no case needed it, `tests/returns.rs`. `needs` reads returns the same way) |
 | 8 | §6's rows, if counted | **closed 2026-12-22, none built**: counted, and a returned value would name no new function (§6) |
 | 9 | the four projects (**done** 2026-12-22, [`engine/16-tc6.md`](../../../languages/typescript/engine/16-tc6.md); the forecast is dropped, D82 took TC10's place) | `ENGINE.md`; the forecast of TC10 from `external_call_result`; **the time of one "expand this node" request** on the sample entries, which is the number that says whether a memo must outlive a request ([03](03-design.md) §15.1) |
-| 9b | a context is counted when it is **drawn**, not when its summary is final (09 §5.1, amended): since TC6 a request with a budget counts bodies its graph does not hold | the four `function_typed_value_from_*` add up to `function_typed_value` at any depth; no edge moves |
-| 10 | (mine) `policy.md`, `ENGINE.md`, [`02-tree-rules/03-the-seam.md`](../../02-tree-rules/03-the-seam.md) §6: "the open part" is closed | reviewed |
+| 9b | (**done** `9a85a314`, 09 §11.8) a context is counted when it is **drawn**, not when its summary is final (09 §5.1, amended): since TC6 a request with a budget counts bodies its graph does not hold | the four `function_typed_value_from_*` add up to `function_typed_value` at any depth; no edge moves |
+| 10 | (mine) `policy.md`, `ENGINE.md`, [`02-tree-rules/03-the-seam.md`](../../02-tree-rules/03-the-seam.md) §6: "the open part" is closed | reviewed (**done** 2026-12-22: **TC6 is closed**) |
+
+**What TC6 leaves open**, each written where it belongs:
+
+- Module values made by a call are off until the cache (D93, 09 §11.7).
+- The cost: a value walk does the whole body ([`10-the-cost-of-values`](../../02-tree-rules/10-the-cost-of-values.md), I1–I5, I7).
+- The new `value_type_mismatch` marks of the four projects were not examined (`engine/16-tc6.md`).
+- Whether V-NOC's driver reads a graph cut by `max_nesting` as it reads other cuts is not checked: its code is in another repo.
 
 Next: [`11-later.md`](11-later.md)

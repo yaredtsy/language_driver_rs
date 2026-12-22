@@ -74,7 +74,7 @@ pub trait Lang {
     /// The value of every member of a group past the round cap (§5 rule 5): the language's widest.
     fn widest(&self) -> Self::Ret;
     fn walk(&self, f: Self::Func, key: &Self::Key, ask: &dyn Ask<Self>, cancel: &Cancel) -> Summary<Self>;
-    /// Add what a walk counted: called once for each summary that is final (§5.1).
+    /// Add what a walk counted: called once for each context drawn (§5.1, amended).
     fn count(&self, counts: &Self::Counts);
 }
 
@@ -261,7 +261,7 @@ Readings the coder made, accepted as rules:
 |---|---|
 | the toy's join line | "call what `g` returns" cannot make a join (it asks `g`, not the functions in its value): the toy has `Each(g)`, ask `g` then each function in its value. The reference uses it too |
 | a cut stops the rounds | a group stops its rounds at the first cut a round reads and settles cut (Python runs on to its fixpoint). Every member is cut either way (§6), so the values a further round would give are never read |
-| a cut in this call | the context keeps its cut summary in the memo for the call; the next call walks it again. A cut summary is final once in a call and counts once; walked again in a later call, it counts again, as before |
+| a cut in this call | the context keeps its cut summary in the memo for the call; the next call walks it again. A cut summary counts once in a call, where its context is drawn (§5.1, since step 9b); drawn again in a later call, it counts again |
 | rounds | 32 rounds after the first walk: a group that never settles is walked 33 times |
 | nesting in rounds | a round's walks run at the head's depth + 1, which the head passed, so `max_nesting` is not looked at again for them; `max_contexts` and the cancel are, before every round walk |
 
@@ -470,3 +470,19 @@ As built:
 - `TS_PROBE_FILES=1` turns the bit on in a `__testing` build, for the measure when it comes back.
 - 727 passed, 13 ignored. Of the mutations, "always ask the file" leaves `module-call-initializer` green: with the bit off a file answers
   unknown, which is that row's answer. The two other rows and ten other tests catch it.
+
+### 11.8 Step 9b: a context is counted where it is drawn (2026-12-22)
+
+**Built: `9a85a314`, accepted 2026-12-22.** `graph_within` calls `Lang::count` beside `stats.cut`, once per context it draws; `finalize` counts nothing.
+No snapshot moved.
+
+- `Solver::summary` draws nothing, so it counts nothing. Only tests call it, and none reads a count after it.
+- A second `graph_within` on one solver counts a context again when it draws it from the memo, as it does its cuts. TypeScript makes a solver per
+  request, so this does not show there.
+- The whole request was wrong too, by less: `createProgram` reported 7,408 origins for 7,312 edges, now 7,312.
+- Two core programs (the join and the merge) gained `Call` lines, so that every member is drawn and the count of 3 still says "once per member".
+- Tests: `a_context_is_counted_where_it_is_drawn_and_not_where_it_is_only_asked` (core),
+  `the_origins_add_up_to_the_total_on_every_entry_at_every_depth` (every context row at depth 1, 2 and whole) and
+  `a_body_walked_only_for_its_value_counts_no_origin` with the fixture `counted-when-drawn`. The last one exists because no row of the context
+  table has an unresolved call in a body read only for its value: with `count` back in `finalize`, the test over the table stays green.
+- 729 passed, 13 ignored (TypeScript); core 205, Bend 209, Rust 257. Python: CI.
