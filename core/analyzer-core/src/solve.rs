@@ -322,7 +322,7 @@ pub enum Start<L: Lang> {
     },
 }
 
-/// What the solver's stack and groups did, over every call it has made: a measure for a sweep, not an answer (it is not in [`Stats`](crate::graph::Stats), so no
+/// What the solver's stack and groups did, over every call it has made: a measure for a sweep, not an answer (it is not in [`Stats`], so no
 /// graph or serialized output moves). `docs/02-tree-rules/09-return-values.md` §6 `[measure]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]

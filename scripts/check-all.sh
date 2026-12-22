@@ -109,7 +109,8 @@ done < <(find docs languages scenarios -name '*.md' -not -path '*/target/*' -not
 if [ "$fail" != 0 ]; then echo "check-all: static checks FAILED" >&2; exit 1; fi
 [ "${1:-}" = "--static" ] && { echo "static checks passed"; exit 0; }
 
-(cd core && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked)
+(cd core && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked &&
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps)
 
 langs=${1:-$(scripts/list-languages.sh)}
 for l in $langs; do
