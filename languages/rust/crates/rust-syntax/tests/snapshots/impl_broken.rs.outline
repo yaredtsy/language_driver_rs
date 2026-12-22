@@ -1,5 +1,6 @@
 Function before [105..119] name [108..114]
-Method S::kept [218..230] name [221..225]
+Other("impl") impl S [209..232] name [214..215]
+  Method S::kept [218..230] name [221..225]
 Function after [233..246] name [236..241]
 syntax error [128..128]: expected `<`
 syntax error [159..159]: expected type, found `{`

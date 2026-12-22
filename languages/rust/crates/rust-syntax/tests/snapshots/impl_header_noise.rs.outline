@@ -1,2 +1,4 @@
-Method <Wrapper<T> as From<&[T]>>::from [215..227] name [218..222]
-Method <Wrapper<T> as From<&[T]>>::from [340..352] name [343..347]
+Other("impl") impl From<&[T]> for Wrapper<T> [147..229] name [184..198]
+  Method <Wrapper<T> as From<&[T]>>::from [215..227] name [218..222]
+Other("impl") impl From<&[T]> for Wrapper<T> [231..354] name [296..318]
+  Method <Wrapper<T> as From<&[T]>>::from [340..352] name [343..347]

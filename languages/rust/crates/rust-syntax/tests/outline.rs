@@ -8,7 +8,8 @@ use analyzer_testkit::syntax::{
     Subject, cut_every_50_bytes, marker_round_trip, snapshot_every_fixture,
 };
 use rust_syntax::{
-    Def, Edition, MarkerStyle, Outline, Placement, marker, occurrences, outline, plan_marker,
+    Def, DefKind, Edition, MarkerStyle, Outline, Placement, marker, occurrences, outline,
+    plan_marker,
 };
 
 const STYLE: MarkerStyle<'static> = MarkerStyle {
@@ -113,7 +114,7 @@ fn a_byte_order_mark_is_no_error_and_moves_every_offset_by_its_length() {
     let (with_outline, without_outline) = (outline_2024(&with), outline_2024(without));
     assert!(with_outline.syntax_errors.is_empty());
     assert!(with_outline.defs.iter().all(|d| !d.syntax_error));
-    assert_eq!(with_outline.defs.len(), 3);
+    assert_eq!(with_outline.defs.len(), 4);
     assert_eq!(with_outline.defs.len(), without_outline.defs.len());
     for (a, b) in with_outline.defs.iter().zip(&without_outline.defs) {
         assert_eq!(a.qualname, b.qualname);
@@ -230,11 +231,19 @@ fn every_def_of_the_cores_own_source_is_named() {
                 "{at}: the name is not the end of the qualname"
             );
             let written = &text[def.name_range.start as usize..def.name_range.end as usize];
-            assert_eq!(
-                written.trim_start_matches("r#"),
-                def.name.trim_end_matches('!'),
-                "{at}"
-            );
+            if def.kind == DefKind::Other("impl".to_owned()) {
+                // an impl's name is made from its header, and its name range is the self type as written
+                assert!(def.name.starts_with("impl "), "{at}");
+                let head = written.split('<').next().unwrap();
+                let last = head.rsplit("::").next().unwrap();
+                assert!(def.name.contains(last), "{at}: written {written}");
+            } else {
+                assert_eq!(
+                    written.trim_start_matches("r#"),
+                    def.name.trim_end_matches('!'),
+                    "{at}"
+                );
+            }
             assert!(
                 !def.syntax_error,
                 "{at}: flagged, but the file has no error"

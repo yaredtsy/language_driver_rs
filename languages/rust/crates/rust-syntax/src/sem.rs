@@ -31,6 +31,8 @@ pub(crate) enum ItemKind {
     Static,
     /// `macro_rules! m`
     Macro,
+    /// An `impl` block whose header can be read (RS1 §9)
+    Impl,
 }
 
 /// One item of the file, as plain data.
@@ -39,12 +41,13 @@ pub(crate) struct Item {
     pub(crate) kind: ItemKind,
     /// Index of the enclosing item in the same list. A parent always comes before its children.
     pub(crate) parent: Option<usize>,
+    /// For an impl this is the self type's text: its name as a def is made from `impl_head`, by `outline.rs`.
     pub(crate) name: String,
     pub(crate) range: Span,
     pub(crate) name_range: Span,
     pub(crate) params: Vec<String>,
-    /// For an item of an `impl`: the header that names it. An `impl` is not a def, so it is not in the list; its items are, and this
-    /// is what their qualname is built from (`docs/qualnames.md`, I1 to I12).
+    /// For an `impl` and for each of its items: the header. It names the impl (`docs/qualnames.md`, D16) and is what the items'
+    /// qualnames are built from (I1 to I12).
     pub(crate) impl_head: Option<ImplHead>,
     /// The item's own outer doc comments, in source order. An inner one (`//!`) belongs to the item around it, and `#[doc = "…"]` is an
     /// attribute: neither is here (RS2 §3).
@@ -220,10 +223,21 @@ fn collect(
                     collect_assoc(t.assoc_item_list(), this, None, errors, out);
                 }
             }
-            // an impl is no def: it names its items, and an impl whose header cannot be read has nothing to name them from (I10)
+            // an impl is a def and the parent of its items, so it goes into the list before them. One whose header cannot be read has
+            // nothing to be named from, and neither have its items (I10)
             ast::Item::Impl(i) => {
-                if let Some(head) = impl_head(&i, errors) {
-                    collect_assoc(i.assoc_item_list(), parent, Some(head), errors, out);
+                if let Some((self_ty, head)) = i.self_ty().zip(impl_head(&i, errors)) {
+                    let mut def = item_of(
+                        &i,
+                        ItemKind::Impl,
+                        parent,
+                        head.self_ty.text.clone(),
+                        self_ty.syntax().text_range(),
+                    );
+                    def.impl_head = Some(head.clone());
+                    out.push(def);
+                    let this = Some(out.len() - 1);
+                    collect_assoc(i.assoc_item_list(), this, Some(head), errors, out);
                 }
             }
             ast::Item::TypeAlias(t) => out.extend(named(&t, ItemKind::Type, parent)),
@@ -403,12 +417,30 @@ fn named<N: AstNode + HasName + HasAttrs>(
     parent: Option<usize>,
 ) -> Option<Item> {
     let name = node.name()?;
-    Some(Item {
+    Some(item_of(
+        node,
         kind,
         parent,
-        name: plain_name(name.text()),
+        plain_name(name.text()),
+        name.syntax().text_range(),
+    ))
+}
+
+/// What every def is read from its node: its range, its doc comments and `#[doc = …]` attributes. The name is the caller's: an `impl`
+/// has none of its own.
+fn item_of<N: AstNode + HasAttrs>(
+    node: &N,
+    kind: ItemKind,
+    parent: Option<usize>,
+    name: String,
+    name_range: TextRange,
+) -> Item {
+    Item {
+        kind,
+        parent,
+        name,
         range: span(item_range(node.syntax())),
-        name_range: span(name.syntax().text_range()),
+        name_range: span(name_range),
         params: Vec::new(),
         impl_head: None,
         doc_attrs: node
@@ -428,7 +460,7 @@ fn named<N: AstNode + HasName + HasAttrs>(
                 range: span(doc.syntax().text_range()),
             })
             .collect(),
-    })
+    }
 }
 
 fn function(f: &ast::Fn, kind: ItemKind, parent: Option<usize>) -> Option<Item> {
@@ -718,10 +750,12 @@ mod tests {
         assert_eq!(names, ["outer", "bottom"]);
     }
 
+    /// The header of each `impl` block of `text`.
     fn heads(text: &str) -> Vec<ImplHead> {
         parse(text, Edition::E2024)
             .items
             .into_iter()
+            .filter(|i| i.kind == ItemKind::Impl)
             .filter_map(|i| i.impl_head)
             .collect()
     }

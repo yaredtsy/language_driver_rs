@@ -1,7 +1,14 @@
-Method <S as From<A>>::from [114..138] name [117..121] (a)
-Method <S as From<B>>::from [162..186] name [165..169] (b)
-Method <S<b::T> as From<io::Error>>::from [227..268] name [230..234] (e)
-Method <S<T> as From<T>>::from [298..331] name [301..305] (t)
-Method <Wrapper<T> as From<&[T]>>::from [388..427] name [391..395] (s)
-Method <S as Add<Self>>::add [453..489] name [456..459] (self, other)
-Method <S as Tr<[T; N], 3>>::m [538..547] name [541..542]
+Other("impl") impl From<A> for S [93..140] name [110..111]
+  Method <S as From<A>>::from [114..138] name [117..121] (a)
+Other("impl") impl From<B> for S [141..188] name [158..159]
+  Method <S as From<B>>::from [162..186] name [165..169] (b)
+Other("impl") impl From<io::Error> for S<b::T> [189..270] name [214..224]
+  Method <S<b::T> as From<io::Error>>::from [227..268] name [230..234] (e)
+Other("impl") impl From<T> for S<T> [271..333] name [291..295]
+  Method <S<T> as From<T>>::from [298..331] name [301..305] (t)
+Other("impl") impl From<&[T]> for Wrapper<T> [334..429] name [371..385]
+  Method <Wrapper<T> as From<&[T]>>::from [388..427] name [391..395] (s)
+Other("impl") impl Add<Self> for S [430..491] name [449..450]
+  Method <S as Add<Self>>::add [453..489] name [456..459] (self, other)
+Other("impl") impl Tr<[T; N], 3> for S [492..549] name [534..535]
+  Method <S as Tr<[T; N], 3>>::m [538..547] name [541..542]
