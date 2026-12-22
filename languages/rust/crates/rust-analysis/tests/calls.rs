@@ -181,6 +181,26 @@ fn defs_named_lists_the_matches_and_picks_none() {
     assert_eq!(project.defs_named("src/stray.rs", "stray", style), None);
 }
 
+/// D74: an `impl` block is a def, so `defs_named` offers it, and it is no entry: nothing calls it and it has no body of its own.
+#[test]
+fn an_impl_asked_as_an_entry_is_none() {
+    let project = policy();
+    let found = project
+        .defs_named("src/shapes.rs", "impl Rec", MarkerStyle::docstring("ID"))
+        .unwrap();
+    let kind = DefKind::Other("impl".to_owned());
+    assert_eq!(
+        found
+            .iter()
+            .map(|d| (d.occurrence, d.kind.clone()))
+            .collect::<Vec<_>>(),
+        [(0, kind.clone()), (1, kind)]
+    );
+    for occurrence in [0, 1] {
+        assert!(graph(&project, "src/shapes.rs", "impl Rec", occurrence).is_none());
+    }
+}
+
 /// The load's warnings and what it skipped are in the graph's `Stats.language`, as counts, and the breakdown says them first.
 #[test]
 fn a_graph_of_a_warned_load_carries_its_warning() {

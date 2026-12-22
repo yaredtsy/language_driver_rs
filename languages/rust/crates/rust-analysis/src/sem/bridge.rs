@@ -608,7 +608,7 @@ mod tests {
             [("src/lib.rs".to_owned(), "disabled".to_owned())],
             "the one #[cfg(any())] def is the listed exception, and no other"
         );
-        // the traits, the modules, the type alias and the macro of the fixture
+        // the traits, the impls, the module, the type aliases and the macros of the fixture
         let names: Vec<_> = not_entries
             .iter()
             .map(|(file, qualname)| format!("{file}:{qualname}"))
@@ -617,11 +617,16 @@ mod tests {
             names,
             [
                 "src/aliases.rs:A",
+                "src/bom.rs:impl Bommed",
+                "src/calls.rs:impl Wrapper",
+                "src/calls.rs:nested_items::{fn}::impl Local",
                 "src/calls.rs:Declared",
                 "src/constructions.rs:make_tuple!",
                 "src/dispatch.rs:Step",
                 "src/lib.rs:Writer",
                 "src/lib.rs:Make",
+                "src/lib.rs:impl Writer for Json",
+                "src/lib.rs:impl Make for Json",
                 "src/lib.rs:tests",
                 "src/lib.rs:make_fn!",
                 "src/macros.rs:log!",
@@ -633,12 +638,17 @@ mod tests {
                 "src/macros.rs:nest_wrap!",
                 "src/macros.rs:make_function!",
                 "src/macros.rs:lost_inside!",
+                "src/nested/deep.rs:impl Deep",
                 "src/passed.rs:Build",
+                "src/passed.rs:impl Parser",
+                "src/passed.rs:impl Wrapper",
                 "src/passed.rs:make_function!",
+                "src/shapes.rs:impl Rec",
+                "src/shapes.rs:impl Rec",
                 "src/shapes.rs:Alias",
                 "src/shared.rs:from_elsewhere!",
             ],
-            "the five traits, the inline module, the thirteen macros, the two type aliases"
+            "the five traits, the ten impls, the inline module, the thirteen macros, the two type aliases"
         );
         // every other def: 18 in lib.rs, 8 in constructions.rs, 16 in shapes.rs, 34 in calls.rs, 32 in dispatch.rs, 21 in macros.rs, 11 in cfg_off.rs, 19 in passed.rs, 2 in external.rs, 3 in aliases.rs, 2 in foreign_union.rs, 1 in shared.rs, 1 in nested/mod.rs, 3 in deep.rs, 3 after a
         // byte-order mark
