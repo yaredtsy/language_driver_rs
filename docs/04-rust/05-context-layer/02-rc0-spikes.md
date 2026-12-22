@@ -20,6 +20,10 @@ plan made choices this one has not been read against: one value per variable ins
 numbers, return values through a worklist. Reading this folder against it, and against Python (the reference), is RC0's step 0. S-RC4
 below depends on its answer.
 
+**First pass done, by reading, 2026-12-22:** [design §13](01-design.md). One value per local is taken (RS-M14), return values and their
+rounds are in core (D91). So S-RC4 no longer asks about control flow, only about births, the `&mut` test and fields. What is still owed is
+listed in §13.3. The measurement below is run with the sweep of [RS6-5](../04-default-resolver/07-rs6-after-the-tag.md), not by hand.
+
 **S-RC4 and S-RC5 were added on 2026-11-24**, after reading another tool built on rust-analyzer,
 [blaze](https://github.com/indexable-inc/blaze). What was read, and what each idea would change, is in
 [the design, §12](01-design.md). S-RC4 is a spike with a number that decides. S-RC5 measures the owner's rule for a value nobody
@@ -174,7 +178,7 @@ declaration. That is the rule working as the owner wants it, not a hole to fill:
 | the decision | §1's table, in `ENGINE.md`, with the date and the projects. **Go for RC1** needs: the first row is worth it, S-RC1 has an answer for `Ty`, S-RC2's first four cases work |
 | RC1 | what `Ty` is; the digest text; the substitution order; whether blanket impls give their arguments |
 | RC2 | closure naming |
-| RC3 | the table of births, and its holes; **which form `sem.flow` reads the body from** (S-RC4), after step 0's alignment with TypeScript's plan |
+| RC3 | the table of births, and its holes; how many locals at open sites are assigned more than once (RS-M14); **which form `sem.flow` reads the body from** (S-RC4), after step 0's alignment with TypeScript's plan |
 | RC5, and Q-RC5 | S-RC5's two numbers, with §1's second table: they are what the owner needs to answer Q-RC5 (which function is a Rust type's init) |
 | this plan | every `[check]` of [`../01`](../01-what-rust-analyzer-gives.md) §7 answered there; any phase file that assumed otherwise fixed in the same commit |
 

@@ -1,0 +1,30 @@
+== main
+-- off
+main
+  make
+    make.<locals>.get [Passed]
+  done [Passed]
+    flush
+edges:
+done | flush | call flush
+main | make | call make
+main | make(done) | unresolved no_declaration
+main | make(done)() | unresolved no_declaration
+main | done | pass done
+make | get | pass make.<locals>.get
+-- on
+main
+  make
+    make.<locals>.get [Passed]
+  make.<locals>.get
+  done
+    flush
+  done [Passed]
+    flush
+edges:
+done | flush | call flush
+main | make | call make @75081fcf
+main | make(done) | call make.<locals>.get @b28470f8
+main | make(done)() | call done
+main | done | pass done
+make @75081fcf | get | pass make.<locals>.get @b28470f8

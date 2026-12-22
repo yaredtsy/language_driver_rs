@@ -8,6 +8,7 @@ mod flow;
 mod key;
 mod needs;
 mod nested;
+mod probe;
 mod relevance;
 #[cfg(test)]
 mod scratch;

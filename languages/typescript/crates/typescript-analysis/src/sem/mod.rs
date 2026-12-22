@@ -978,6 +978,11 @@ impl Sem {
         })
     }
 
+    /// Whether a handle is out now: the walk asks it before it asks the solver for a value (`walk::Walking::returns`), which may walk another body.
+    pub(crate) fn checker_is_held(&self) -> bool {
+        self.checker_held.get()
+    }
+
     /// How many handles were refused so far (`try_checker`): a request reads it at its start and at its end.
     pub(crate) fn checker_busy(&self) -> u64 {
         self.checker_busy.get()

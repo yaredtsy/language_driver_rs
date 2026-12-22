@@ -1,7 +1,7 @@
 //! What is known on the path to a call (`docs/03-typescript/12-context-layer/03-design.md` §5): built by `Lang::walk` for one body when the context
 //! layer is on, and absent when it is off. In TC1 it held the body's table and nothing else; TC2 adds the def and the key the body is walked under.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::sync::Arc;
 
 use crate::flow::{DefId, Flow};
@@ -42,9 +42,20 @@ pub(crate) struct Env {
     /// 🦀 A `OnceCell` is a slot that is empty until the first `get_or_init`, which fills it and gives a shared reference; later calls give the same one.
     /// It is what lets `eval`, which only has `&Env`, compute this once without `&mut`.
     pub(crate) vars: OnceCell<Box<[Value]>>,
+    /// Whether `eval::solve` is running on this env now (TC6 step 4): a read of a variable made from inside it (a call's targets are resolved in the middle of a
+    /// round, and resolving reads the callee's variables) answers `partial`, since `vars` is still being filled and a second `get_or_init` on it would panic.
+    pub(crate) solving: Cell<bool>,
+    /// The values of the rows while `solve` runs: `solve` writes each row's value here as it settles it, and a read made from inside it sees the round it is in.
+    /// Empty when not solving.
+    pub(crate) partial: RefCell<Vec<Value>>,
 }
 
 impl Env {
+    /// `value` is now row `row`'s value in the solve that is running (`partial`).
+    pub(crate) fn publish(&self, row: usize, value: &Value) {
+        self.partial.borrow_mut()[row] = value.clone();
+    }
+
     /// An env whose variables are not solved yet.
     pub(crate) fn new(flow: Arc<Flow>, def: DefId, key: KeyData) -> Env {
         Env {
@@ -52,6 +63,8 @@ impl Env {
             def,
             key,
             vars: OnceCell::new(),
+            solving: Cell::new(false),
+            partial: RefCell::new(Vec::new()),
         }
     }
 }

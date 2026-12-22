@@ -51,6 +51,13 @@ returns(g, key) = join(eval(e) for e in flow(g).returns), in the env of (g, key)
 
 ## 3. What that asks of the solver
 
+> **The note is written (2026-12-11): [`02-tree-rules/09-return-values.md`](../../02-tree-rules/09-return-values.md), waiting for the
+> owner's decision.** It answers this section from the code as it is after TC5 and W2, and changes three things here: the borrow is
+> answered by `walk(&self, …, ask: &dyn Ask<Self>, …)` (every language already keeps its walk state in `RefCell`s), not a reborrow; groups are
+> found as Python finds them (a chain of heads, ~30 lines), not with `petgraph` or `ena` (neither is in core's lockfile); and Bend's
+> worklist (`bend-analysis/src/eval.rs`, built after this file was written) is shape (a), with its value walks outside the limits and the
+> cancel, which is the cost (a) was predicted to have. The rest of this section stands as the plan's reasoning.
+
 Core's flat solver calls `walk(f, key)` and gets sites back. `walk` cannot ask anything about a callee. To evaluate `pick().write()`
 in `main`, the walk of `main` needs `returns(pick, key)` **during** its own walk.
 
@@ -154,6 +161,21 @@ Small, each behind a counter that exists, done last and only if N8 or the sweep 
   `Unresolved(decorator_result)`.
 - **a tagged template whose tag is a call** (``make()`x` ``).
 
+**Closed 2026-12-22: none is built.** Counted at step 6d, each site once, with the files' own code (vscode all `src` 1,826,662 sites, tsc
+`src/compiler` 55,794):
+
+| Row | vscode | tsc | What evaluating it would give |
+|---|---|---|---|
+| a getter's result | 2,429 (0.13%) | 0 | **an anonymous function at best.** By a text search of vscode's `src`, 550 getters are typed `Event<…>` or as a function; 337 of them (61%) return `this._onX.event` or the like, a member of a field. A field's value is TC8's, and `Emitter.event` returns an arrow kept in a field (`this._event ??= (callback) => …`), which is no def |
+| a decorator factory | 113 | 0 | the same. 81 of the 134 factory decorators a text search finds are `extHostNamedCustomer`, which returns an anonymous `function`; `debounce` and `throttle` return what `createDecorator(…)` returns |
+| a tagged template with a call as its tag | 0 of 462 | 0 of 2 | nothing |
+
+What stays: the getter is an edge and the call of its result is counted (`uncovered_getter_result_calls`); a factory's result is
+`Unresolved(decorator_result)`. The sites themselves were not read one by one: the last column is from the getters' and the factories' source,
+not from the 2,429 calls. Look again when TC8 gives fields a value, or if a project shows getters that return a named function. The
+sweep's own counters are no measure of sites: they add up per request, and a sweep without `TS_SWEEP_FILE_CODE=1` does not walk a
+file's own code, where the decorators of a top-level class are.
+
 ## 7. Fixtures and tests
 
 `return-instance` · `return-argument` · `return-either` (two `return`s) · `return-object` · `return-hook` · `return-nested-def` ·
@@ -174,15 +196,23 @@ Small, each behind a counter that exists, done last and only if N8 or the sweep 
 
 | # | Do | Proof |
 |---|---|---|
-| 1 | the note; your decision | approved |
-| 2 | core: `Ret`, `Summary::returns`, the handle, the toy tests | core green; flat languages byte-identical |
-| 3 | `sem/flow.rs`: `returns`, `Expr::Call`, `await` | table snapshots |
-| 4 | `returns(g, key)`; `eval(Call)` | `return-instance`, `return-argument`, `return-object`, `return-hook`, `return-chain` |
-| 5 | cycles: the value so far, the rounds, nothing kept before a group is final; cuts; the nesting cap | `return-recursive`, `return-cycle` from both entries; the cut test |
-| 6 | module constants | `return-module-const` |
-| 7 | relevance rule (c) | equal edges, fewer contexts |
-| 8 | §6's rows, if counted | their fixtures |
-| 9 | the four projects | `ENGINE.md`; the forecast of TC10 from `external_call_result`; **the time of one "expand this node" request** on the sample entries, which is the number that says whether a memo must outlive a request ([03](03-design.md) §15.1) |
-| 10 | (mine) `policy.md`, `ENGINE.md`, [`02-tree-rules/03-the-seam.md`](../../02-tree-rules/03-the-seam.md) §6: "the open part" is closed | reviewed |
+| 1 | the note; your decision | approved: D91, [`09-return-values`](../../02-tree-rules/09-return-values.md) (**done** 2026-12-11) |
+| 2 | core: `Ret`, `Summary::returns`, the handle, the toy tests | core green; flat languages byte-identical (**done** `ae84351`, `350a436`; 09 §11) |
+| 3 | `sem/flow.rs`: `returns`, `Expr::Call`, `await` | table snapshots (**done** 3a `03eeb07`; 3b `d0329e2`: TypeScript's `Counts`, 09 §5.1) |
+| 4 | `returns(g, key)`; `eval(Call)` | `return-instance`, `return-argument`, `return-object`, `return-hook`, `return-chain` (**done** 4a `b5c14c9`, 4b `2f6cfa5`, 4c `458e83c`; `return-captured` added; 09 §11.1) |
+| 5 | cycles: the value so far, the rounds, nothing kept before a group is final; cuts; the nesting cap | `return-recursive`, `return-cycle` from both entries; the cut test (**done** `ae46bdf`…`2f7dd04`: "nothing yet" its own value, `Lang::grow`, cap 256 by D92, row `return-self-object`; 09 §11.2–11.4) |
+| 6 | module constants | `return-module-const` (**built** 6a `999c8e6`, 6b `1075adf`: the file's context answers its variables; rows `module-call-initializer`, `module-reads-module`, `module-import-cycle`; 09 §11.5; **postponed** by D93 after its measure, 09 §11.6: step 6d `23b33898` put it behind `Caps::FILES`, off, until the cache; 09 §11.7) |
+| 7 | relevance rule (c) | equal edges, fewer contexts (**not needed**, 2026-12-12: a `return` and an arrow's expression body are hand-over positions, and hand-overs are sinks already; step 4b added a return sink, 4c removed it when no case needed it, `tests/returns.rs`. `needs` reads returns the same way) |
+| 8 | §6's rows, if counted | **closed 2026-12-22, none built**: counted, and a returned value would name no new function (§6) |
+| 9 | the four projects (**done** 2026-12-22, [`engine/16-tc6.md`](../../../languages/typescript/engine/16-tc6.md); the forecast is dropped, D82 took TC10's place) | `ENGINE.md`; the forecast of TC10 from `external_call_result`; **the time of one "expand this node" request** on the sample entries, which is the number that says whether a memo must outlive a request ([03](03-design.md) §15.1) |
+| 9b | (**done** `9a85a314`, 09 §11.8) a context is counted when it is **drawn**, not when its summary is final (09 §5.1, amended): since TC6 a request with a budget counts bodies its graph does not hold | the four `function_typed_value_from_*` add up to `function_typed_value` at any depth; no edge moves |
+| 10 | (mine) `policy.md`, `ENGINE.md`, [`02-tree-rules/03-the-seam.md`](../../02-tree-rules/03-the-seam.md) §6: "the open part" is closed | reviewed (**done** 2026-12-22: **TC6 is closed**) |
+
+**What TC6 leaves open**, each written where it belongs:
+
+- Module values made by a call are off until the cache (D93, 09 §11.7).
+- The cost: a value walk does the whole body ([`10-the-cost-of-values`](../../02-tree-rules/10-the-cost-of-values.md), I1–I5, I7).
+- The new `value_type_mismatch` marks of the four projects were not examined (`engine/16-tc6.md`).
+- Whether V-NOC's driver reads a graph cut by `max_nesting` as it reads other cuts is not checked: its code is in another repo.
 
 Next: [`11-later.md`](11-later.md)

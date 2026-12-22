@@ -5,7 +5,7 @@ RC2
 ├── 1. what the user sees
 ├── 2. why this is RC1 again, not a new mechanism
 ├── 3. function items
-├── 4. closures  (under Q-RC1's answer A)
+├── 4. closures  (they stay with their writer until D54's phase)
 ├── 5. what stays open after RC2
 ├── 6. tests
 └── 7. steps
@@ -57,7 +57,7 @@ Relevance (RC1 §5, clause a) now includes "a slot whose type is called".
 
 ## 4. Closures
 
-With answer A ([design §8](01-design.md)):
+With answer A, which holds until the closure phase is built (D54, D58; [design §8](01-design.md)):
 
 - A site that calls a value whose closed type is a closure draws **no edge** and is counted as the note `closure_call_known`. It is not
   an `Unresolved` edge any more, because nothing about it is unknown: the calls it stands for are the closure's sites, which belong to
@@ -68,7 +68,7 @@ With answer A ([design §8](01-design.md)):
   writes. Nothing to build.
 - A closure is named, in a key's canonical text, by its enclosing def and its number in source order (RS4's `RawSite.closure`).
 
-What answer B would add later is one function: "the sites of closure `n` of def `d`, under context `(d, key)`", which `sem.sites` can
+What the closure phase (answer B) adds later is one function: "the sites of closure `n` of def `d`, under context `(d, key)`", which `sem.sites` can
 already answer by filtering on the tag. Nothing in RC2 closes that door.
 
 ## 5. What stays open after RC2
@@ -85,7 +85,7 @@ already answer by filtering on the tag. Nothing in RC2 closes that door.
 | Test | |
 |---|---|
 | `tests/fixtures/context/`: `callback-fn`, `callback-method`, `callback-in-struct`, `callback-closure`, `closure-local`, `callback-external`, `callback-constructor` | snapshots flip; `Stats.unresolved` falls by exactly the `FnParam` and `Closure` sites that closed |
-| the scenario `callback-argument` | matches `expected.precise.tree` **if** that tree is the one answer A draws. Python's precise tree puts the callback's calls under the function that calls it (answer B). So under A, Rust keeps this scenario at `Default` and says why in the scenario's README; this is the visible price of A, and part of what Q-RC1 decides |
+| the scenario `callback-argument` | matches `expected.precise.tree` **if** that tree is the one answer A draws. Python's precise tree puts the callback's calls under the function that calls it (answer B). So under A, Rust keeps this scenario at `Default` and says why in the scenario's README; this is the visible price of A, until D54's phase |
 | passed and called | `each(encode)`: one `[Passed]` node under the caller and one called node under `each`; the merged wire keeps them apart (D22: `passed` is in the merge key) |
 | the design's §11 list | |
 
@@ -99,7 +99,7 @@ already answer by filtering on the tag. Nothing in RC2 closes that door.
 | 4 | relevance clause (a) for callables | RC1's relevance test still passes with these fixtures added |
 | 5 | `policy.md`, `ENGINE.md`; the real-project numbers | reviewed |
 
-RC2 is small **because** RC1 was built on types. If Q-RC1 is answered B, RC2 keeps these steps and a new phase follows it; it is
-designed in `02-tree-rules/` first, for TypeScript and Rust together.
+RC2 is small **because** RC1 was built on types. Q-RC1 was answered B (D54): RC2 keeps these steps and a new phase follows it. That phase is
+designed in `02-tree-rules/` first, for TypeScript and Rust together, after D54 has had its second look (D58).
 
 Next: [`05-rc3-local-values.md`](05-rc3-local-values.md)

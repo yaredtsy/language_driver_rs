@@ -21,7 +21,7 @@ use crate::needs::{Reads, each_expr};
 /// reason for a context; with a cast the parameter is not in the key, the row is data, and the site keeps the engine's answer: sound). A hand-over is still a
 /// sink, whatever it initializes (D22): `const n: number = cb.length` hands `cb.length` over, so `cb` stays relevant. A marked parameter marks the atoms of its
 /// default and its own row (the body may assign it). A
-/// condition is not in the table, so a parameter read only in one is not marked; a return is not there either until TC6, which adds it to the sinks.
+/// condition is not in the table, so a parameter read only in one is not marked; a returned expression is not a sink of its own: a `return` is a hand-over (TC6 step 4c: `ident(x)`, `c ? x : other` and `x ?? other` stay relevant through it).
 ///
 /// `this` is marked from the atom `Expr::This(d)` with `d == def`, when the layer reads `instances`, wherever `Expr::Param(i)` would mark `i`: a sink, what a
 /// marked row is assigned, a default.
@@ -141,7 +141,8 @@ impl Marks<'_> {
             | Expr::Def(_)
             | Expr::Anon(_)
             | Expr::Class(_)
-            | Expr::Var(_) => {}
+            | Expr::Var(_)
+            | Expr::Call(_) => {}
             Expr::New(callee) => {
                 if self.reads.instances {
                     self.atoms(callee);
@@ -305,6 +306,18 @@ mod tests {
         ) -> Option<DefId> {
             None
         }
+
+        fn returns(&self, _def: DefId, _key: crate::key::KeyId) -> crate::value::Value {
+            crate::value::Value::unknown()
+        }
+
+        fn call_targets(
+            &self,
+            _env: &crate::env::Env,
+            _site: usize,
+        ) -> Option<Arc<[crate::eval::CallTarget]>> {
+            Some(Arc::from([crate::eval::CallTarget::Unknown]))
+        }
     }
 
     fn d(index: u32) -> DefId {
@@ -382,6 +395,7 @@ mod tests {
             around,
             this_uses: None,
             arrow: false,
+            returns: crate::flow::Returns::Unknown,
         })
     }
 

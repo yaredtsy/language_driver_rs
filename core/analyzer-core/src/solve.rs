@@ -3,13 +3,21 @@
 //!
 //! A language plugs in through [`Lang`]. It does not recurse into callees and does not check limits: `walk` reads
 //! **one** body, and the solver does the rest. Python does not use this: its context-sensitive solver is its own.
+//!
+//! A walk may also *ask* what another context returns ([`Ask`]); the rules for the answer are in `engine`.
 
+mod engine;
+#[cfg(test)]
+mod value_tests;
+
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
+use self::engine::Engine;
 use crate::graph::{
     Basis, Context, ContextId, Cut, DefInfo, Edge, EdgeTo, External, Graph, Reason, Root, Site,
     Stats, Status,
@@ -63,24 +71,44 @@ impl<L: Lang + ?Sized> SiteCalls<L> {
 pub struct Summary<L: Lang + ?Sized> {
     /// In source order.
     pub sites: Vec<SiteCalls<L>>,
-    /// `false`: the walk was cut (cancelled, deadline). Such a summary is never reused.
-    pub complete: bool,
+    /// What this context gives back (`()` for a language without values).
+    pub returns: L::Ret,
+    /// What the walk counted; [`Solver::graph_within`] hands it to [`Lang::count`] where it draws this context.
+    pub counts: L::Counts,
+    /// `None`: complete. `Some(why)`: the walk was cut (a cancel, a deadline), or it read a callee that was cut. Such a summary is never reused.
+    pub cut: Option<Cut>,
 }
 
 impl<L: Lang + ?Sized> Summary<L> {
-    pub fn complete(sites: Vec<SiteCalls<L>>) -> Self {
+    /// A complete summary.
+    pub fn new(sites: Vec<SiteCalls<L>>, returns: L::Ret, counts: L::Counts) -> Self {
         Summary {
             sites,
-            complete: true,
+            returns,
+            counts,
+            cut: None,
         }
     }
 
-    /// A prefix of the real sites: the walk stopped early.
-    pub fn cut(sites: Vec<SiteCalls<L>>) -> Self {
-        Summary {
-            sites,
-            complete: false,
-        }
+    /// The same summary, marked as cut for `why`: its sites are a prefix of the real ones.
+    pub fn with_cut(mut self, why: Cut) -> Self {
+        self.cut = Some(why);
+        self
+    }
+}
+
+/// For a language whose walks give back no value and count nothing per walk: the two constructors of before.
+///
+/// > 🦀 This `impl` block is *bounded*: `L: Lang<Ret = (), Counts = ()>` means the functions below exist only for a language that says so.
+/// > A language with a real `Ret` simply does not have `Summary::complete`, and the compiler says so if it calls it.
+impl<L: Lang<Ret = (), Counts = ()> + ?Sized> Summary<L> {
+    pub fn complete(sites: Vec<SiteCalls<L>>) -> Self {
+        Summary::new(sites, (), ())
+    }
+
+    /// A prefix of the real sites: the walk stopped early, for `why`.
+    pub fn cut(sites: Vec<SiteCalls<L>>, why: Cut) -> Self {
+        Summary::new(sites, (), ()).with_cut(why)
     }
 }
 
@@ -92,13 +120,59 @@ pub trait Lang {
     type Func: Copy + Eq + Hash;
     /// What a context holds besides the function. `()` for a default resolver.
     type Key: Clone + Eq + Hash;
+    /// What a context gives back to whoever asks (`Ask::returns`). `()` for a language without values.
+    type Ret: Clone + Eq;
+    /// What one walk counted. It travels with the summary and is added where the context is drawn (`count`). `()` for a language that counts nothing per walk.
+    type Counts;
 
     /// What the function or class is. Called once per definition per `graph` call.
     fn describe(&self, f: Self::Func) -> DefInfo;
     /// The 16 bytes of `ContextId::digest`. Zeros for `()`.
     fn digest(&self, key: &Self::Key) -> [u8; 16];
-    /// Walk ONE body under ONE key. No recursion into callees: the solver does that.
-    fn walk(&mut self, f: Self::Func, key: &Self::Key, cancel: &Cancel) -> Summary<Self>;
+    /// "Nothing yet": the value of a context asked for while it is being walked. `()` for a flat language.
+    fn pending(&self) -> Self::Ret;
+    /// The value of every member of a group that did not settle in its round limit: the language's widest. `()` for a flat language.
+    fn widest(&self) -> Self::Ret;
+    /// What a member of a group returns after a round, given what it returned in the last one (`next` is the walk's own). A group settles when no value changes,
+    /// so a language whose walk can write a value that is not a growth of the last (a depth cut that drops what a deeper form held) joins them here: a value
+    /// then only grows round to round. The engine owns the last value and `walk` never sees it, so only here can the language do it. The default is `next`: a
+    /// language whose walks already only grow, or that has no values, is unchanged.
+    fn grow(&self, _last: &Self::Ret, next: Self::Ret) -> Self::Ret {
+        next
+    }
+    /// Walk ONE body under ONE key. No recursion into callees: the solver does that. `ask` answers what other contexts return.
+    ///
+    /// > 🦀 `&self`, not `&mut self`: the handle `ask` can walk another body while this walk is still running, so the language is borrowed by both
+    /// > at once. What a walk changes lives in a `RefCell` or `Cell` of the language.
+    fn walk(
+        &self,
+        f: Self::Func,
+        key: &Self::Key,
+        ask: &dyn Ask<Self>,
+        cancel: &Cancel,
+    ) -> Summary<Self>;
+    /// Add what a walk counted: called by [`Solver::graph_within`] once for each context it draws from its summary, so what is counted is what the graph holds. A
+    /// context walked only for its value is not drawn and not counted, and neither is one on the frontier or stopped before its walk. A context taken from
+    /// the memo is counted again by each request that draws it, as its cuts are. [`Solver::summary`] draws nothing and never calls this.
+    fn count(&self, counts: &Self::Counts);
+
+    /// Not an answer: how a measure shows a context, and its value when it has one (`SOLVE_PROBE`, `docs/02-tree-rules/09-return-values.md` §11.2). Nothing by
+    /// default.
+    fn probe_show(&self, _f: Self::Func, _key: &Self::Key, _ret: Option<&Self::Ret>) -> String {
+        String::new()
+    }
+
+    /// Not an answer: whether a value holds something that can run or hold members (a measure of a group). `false` by default.
+    fn probe_callable(&self, _ret: &Self::Ret) -> bool {
+        false
+    }
+}
+
+/// What a walk may ask the solver.
+pub trait Ask<L: Lang + ?Sized> {
+    /// What `(g, key)` returns: final, or, inside a cycle, the value so far. `None` when the walk of `g` was cut: the asker is marked as having read a cut
+    /// (by the solver) and treats the value as unknown.
+    fn returns(&self, g: L::Func, key: &L::Key) -> Option<L::Ret>;
 }
 
 /// A request to stop, and an optional deadline. Cheap to clone; every clone sees the same flag.
@@ -185,7 +259,12 @@ pub struct Limits {
     /// cuts the same context). The next context of that function is listed and not walked: `Cut::MaxContextsPerFunction`. A context on the
     /// frontier or cut by another limit is not counted. `None`: no limit; a language with one context per function needs none.
     pub max_contexts_per_function: Option<u32>,
+    /// Walks made for a value that may be running one inside the other: past it the walk is cut, `Cut::MaxNesting`. The default is 256: the
+    /// compiler's own deepest real nesting is 124 (measured on the TypeScript checker, D92), so the cap is twice that, not a guess at 64.
+    pub max_nesting: u32,
 }
+
+const DEFAULT_MAX_NESTING: u32 = 256;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -193,6 +272,7 @@ impl Default for Limits {
             max_contexts: 100_000,
             max_depth: Some(1_000),
             max_contexts_per_function: None,
+            max_nesting: DEFAULT_MAX_NESTING,
         }
     }
 }
@@ -203,6 +283,7 @@ impl Limits {
             max_contexts,
             max_depth,
             max_contexts_per_function: None,
+            max_nesting: DEFAULT_MAX_NESTING,
         }
     }
 }
@@ -241,25 +322,80 @@ pub enum Start<L: Lang> {
     },
 }
 
+/// What the solver's stack and groups did, over every call it has made: a measure for a sweep, not an answer (it is not in [`Stats`], so no
+/// graph or serialized output moves). `docs/02-tree-rules/09-return-values.md` §6 `[measure]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SolveReport {
+    /// The deepest stack of walks met: 1 is the breadth-first loop's own walk alone.
+    pub deepest_stack: u32,
+    /// Groups (a head that ran rounds), counting one that was merged into a larger cycle by rule 4b.
+    pub groups: u64,
+    /// The most members one group had when it ended.
+    pub largest_group: u32,
+    /// The most rounds one group took.
+    pub most_rounds: u32,
+    /// Groups that reached the round cap (rule 5), so their members were given the language's widest value.
+    pub groups_capped: u64,
+    /// Contexts asked for a value that were cut by `Limits::max_nesting` (each counted when it is first cut in a call).
+    pub max_nesting_cuts: u64,
+}
+
+impl SolveReport {
+    pub(crate) fn note_group(&mut self, members: usize, rounds: u32, capped: bool) {
+        self.groups += 1;
+        self.largest_group = self.largest_group.max(members as u32);
+        self.most_rounds = self.most_rounds.max(rounds);
+        self.groups_capped += u64::from(capped);
+    }
+
+    /// Fold `other` (another call's) into this.
+    pub(crate) fn merge(&mut self, other: &SolveReport) {
+        self.deepest_stack = self.deepest_stack.max(other.deepest_stack);
+        self.groups += other.groups;
+        self.largest_group = self.largest_group.max(other.largest_group);
+        self.most_rounds = self.most_rounds.max(other.most_rounds);
+        self.groups_capped += other.groups_capped;
+        self.max_nesting_cuts += other.max_nesting_cuts;
+    }
+}
+
 pub struct Solver<L: Lang> {
     lang: L,
-    memo: HashMap<(L::Func, L::Key), Summary<L>>,
+    /// What the groups and the stack did, over every call (`report`).
+    report: RefCell<SolveReport>,
+    /// Behind a `RefCell` because a walk that asks inserts into it while the walk that asked is still running. Borrowed for a lookup or an insert,
+    /// never across a walk.
+    memo: RefCell<Memo<L>>,
     limits: Limits,
+    /// What happened in the last call, in order (tests: nothing of a group is in the memo before it is final).
+    #[cfg(test)]
+    trace: RefCell<Vec<engine::Event>>,
 }
 
 type Node<L> = (<L as Lang>::Func, <L as Lang>::Key);
+/// What the solver remembers: one summary for each context.
+type Memo<L> = HashMap<Node<L>, Summary<L>>;
 
 impl<L: Lang> Solver<L> {
     pub fn new(lang: L, limits: Limits) -> Self {
         Solver {
             lang,
-            memo: HashMap::new(),
+            report: RefCell::new(SolveReport::default()),
+            memo: RefCell::new(HashMap::new()),
             limits,
+            #[cfg(test)]
+            trace: RefCell::new(Vec::new()),
         }
     }
 
     pub fn lang(&self) -> &L {
         &self.lang
+    }
+
+    /// What the stack and the groups did in every call this solver has made.
+    pub fn report(&self) -> SolveReport {
+        self.report.borrow().clone()
     }
 
     pub fn lang_mut(&mut self) -> &mut L {
@@ -268,24 +404,20 @@ impl<L: Lang> Solver<L> {
 
     /// Forget every summary (a file changed, and the language cannot say which ones).
     pub fn clear(&mut self) {
-        self.memo.clear();
+        self.memo.get_mut().clear();
     }
 
-    /// One body, memoized: what "expand one node" costs. A summary that was cut is walked again.
+    /// One body, memoized: what "expand one node" costs. A summary that was cut is walked again. Nothing is drawn, so nothing is counted (`Lang::count`).
     pub fn summary(&mut self, f: L::Func, key: &L::Key, cancel: &Cancel) -> &Summary<L> {
         let node = (f, key.clone());
-        self.ensure(&node, cancel);
-        &self.memo[&node]
-    }
-
-    /// `true` when the summary was already known.
-    fn ensure(&mut self, node: &Node<L>, cancel: &Cancel) -> bool {
-        if self.memo.get(node).is_some_and(|s| s.complete) {
-            return true;
+        {
+            let engine = Engine::new(&self.lang, &self.memo, &self.limits, cancel);
+            engine.root(&node);
+            self.report.borrow_mut().merge(&engine.report());
+            #[cfg(test)]
+            self.trace.replace(engine.trace());
         }
-        let summary = self.lang.walk(node.0, &node.1, cancel);
-        self.memo.insert(node.clone(), summary);
-        false
+        &self.memo.get_mut()[&node]
     }
 
     /// Everything reachable from `entries`, until a limit. [`graph_within`](Self::graph_within) with no budget and a function at each start.
@@ -301,11 +433,11 @@ impl<L: Lang> Solver<L> {
     /// at does not depend on the order the engine lists things in, and a context at tree depth `d` stands for one at graph distance `<= d`; the
     /// result is sorted by [`Graph::new`].
     pub fn graph_within(&mut self, starts: &[Start<L>], budget: &Budget, cancel: &Cancel) -> Graph {
+        let engine = Engine::new(&self.lang, &self.memo, &self.limits, cancel);
         let mut run = Run::<L> {
             seen: HashSet::new(),
             queue: VecDeque::new(),
             infos: HashMap::new(),
-            per_function: HashMap::new(),
         };
         let mut defs = Vec::new();
         let mut contexts = Vec::new();
@@ -353,15 +485,11 @@ impl<L: Lang> Solver<L> {
                 continue;
             }
 
-            let stop = if stats.walks >= u64::from(self.limits.max_contexts) {
+            let stop = if engine.walks() >= u64::from(self.limits.max_contexts) {
                 Some(Cut::MaxContexts)
             } else if self.limits.max_depth.is_some_and(|d| depth >= d) {
                 Some(Cut::MaxDepth)
-            } else if self
-                .limits
-                .max_contexts_per_function
-                .is_some_and(|m| run.per_function.get(&node.0).is_some_and(|n| *n >= m))
-            {
+            } else if engine.function_full(&node) {
                 Some(Cut::MaxContextsPerFunction)
             } else {
                 cancel.reason()
@@ -373,16 +501,17 @@ impl<L: Lang> Solver<L> {
                 continue;
             }
             read += 1;
-            *run.per_function.entry(node.0).or_insert(0) += 1;
+            engine.note_read(&node);
 
-            let hit = self.ensure(&node, cancel);
-            stats.walks += u64::from(!hit);
+            let hit = engine.root(&node);
             stats.reuse_hits += u64::from(hit);
 
-            // `memo` and `lang` are separate fields, so the summary can stay borrowed while we call `describe`.
-            let summary = &self.memo[&node];
-            if !summary.complete {
-                let why = cancel.reason().unwrap_or(Cut::Cancelled);
+            // The memo is borrowed while the sites are drawn and not while anything is walked: nothing below walks.
+            let memo = self.memo.borrow();
+            let summary = &memo[&node];
+            // Counted here, where the context is drawn, and not where it became final: a body walked only for its value is not in the graph
+            self.lang.count(&summary.counts);
+            if let Some(why) = summary.cut {
                 context.status = Status::Incomplete(why);
                 stats.cut(why);
             }
@@ -431,6 +560,11 @@ impl<L: Lang> Solver<L> {
             }
             contexts.push(context);
         }
+        stats.walks = engine.walks();
+        stats.value_walks = engine.value_walks();
+        self.report.borrow_mut().merge(&engine.report());
+        #[cfg(test)]
+        self.trace.replace(engine.trace());
         Graph::new(roots, defs, contexts, edges, stats)
     }
 
@@ -445,8 +579,6 @@ struct Run<L: Lang> {
     queue: VecDeque<(Node<L>, u32)>,
     /// `describe` can be expensive in an engine; ask once per function per call.
     infos: HashMap<L::Func, DefInfo>,
-    /// Contexts of each function read in this call (`Limits::max_contexts_per_function`). Only counted into, never iterated (rule 9).
-    per_function: HashMap<L::Func, u32>,
 }
 
 impl<L: Lang> Run<L> {
@@ -475,6 +607,8 @@ fn id_of<L: Lang>(lang: &L, infos: &mut HashMap<L::Func, DefInfo>, node: &Node<L
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::cell::RefCell;
+
     use super::*;
     use crate::graph::StableDef;
     use crate::outline::DefKind;
@@ -484,15 +618,20 @@ pub(crate) mod tests {
     /// A name that is not a key is external; `"?"` is unresolved.
     pub struct Toy {
         pub program: HashMap<&'static str, Vec<&'static str>>,
-        pub walks: Vec<&'static str>,
+        pub walks: RefCell<Vec<&'static str>>,
     }
 
     impl Toy {
         pub fn new(program: &[(&'static str, &[&'static str])]) -> Self {
             Toy {
                 program: program.iter().map(|(k, v)| (*k, v.to_vec())).collect(),
-                walks: Vec::new(),
+                walks: RefCell::new(Vec::new()),
             }
+        }
+
+        /// The functions walked so far, in order.
+        pub fn walked(&self) -> Vec<&'static str> {
+            self.walks.borrow().clone()
         }
     }
 
@@ -513,6 +652,8 @@ pub(crate) mod tests {
         const BASIS: Basis = Basis::Type;
         type Func = &'static str;
         type Key = ();
+        type Ret = ();
+        type Counts = ();
 
         fn describe(&self, f: &'static str) -> DefInfo {
             toy_info(f)
@@ -522,8 +663,11 @@ pub(crate) mod tests {
             [0; 16]
         }
 
-        fn walk(&mut self, f: &'static str, _: &(), _: &Cancel) -> Summary<Self> {
-            self.walks.push(f);
+        fn pending(&self) {}
+        fn widest(&self) {}
+        fn count(&self, _: &()) {}
+        fn walk(&self, f: &'static str, _: &(), _: &dyn Ask<Self>, _: &Cancel) -> Summary<Self> {
+            self.walks.borrow_mut().push(f);
             let sites = self
                 .program
                 .get(f)
@@ -700,7 +844,7 @@ pub(crate) mod tests {
         );
         assert_eq!(g.stats.cuts.get(&Cut::MaxContexts), Some(&1));
         assert!(g.edges_from(&g.contexts[2].id).is_empty());
-        assert_eq!(solver.lang().walks, ["a", "b"]);
+        assert_eq!(solver.lang().walked(), ["a", "b"]);
     }
 
     /// A language with several contexts of one function: `main` calls `f` under keys 1, 2 and 3 (one site each); `f` calls `g`; `g` calls nothing.
@@ -710,6 +854,8 @@ pub(crate) mod tests {
         const BASIS: Basis = Basis::Type;
         type Func = &'static str;
         type Key = u8;
+        type Ret = ();
+        type Counts = ();
 
         fn describe(&self, f: &'static str) -> DefInfo {
             toy_info(f)
@@ -719,7 +865,10 @@ pub(crate) mod tests {
             [*k; 16]
         }
 
-        fn walk(&mut self, f: &'static str, _: &u8, _: &Cancel) -> Summary<Self> {
+        fn pending(&self) {}
+        fn widest(&self) {}
+        fn count(&self, _: &()) {}
+        fn walk(&self, f: &'static str, _: &u8, _: &dyn Ask<Self>, _: &Cancel) -> Summary<Self> {
             let sites = match f {
                 "main" => (1..=3u8)
                     .map(|k| SiteCalls::new(Site::at(u32::from(k)), vec![Target::Call("f", k)]))
@@ -833,7 +982,7 @@ pub(crate) mod tests {
         let g = solver.graph(&[("a", ())], &cancel);
         assert_eq!(names(&g), ["a"]);
         assert_eq!(g.contexts[0].status, Status::Incomplete(Cut::Cancelled));
-        assert!(solver.lang().walks.is_empty());
+        assert!(solver.lang().walked().is_empty());
     }
 
     // `Cancel::after_checks`: a cancel that fires on its n-th check.
@@ -907,7 +1056,7 @@ pub(crate) mod tests {
         assert_eq!(names(&g), ["a"]);
         assert_eq!(g.contexts[0].status, Status::Incomplete(Cut::Cancelled));
         assert_eq!(g.stats.cuts.get(&Cut::Cancelled), Some(&1));
-        assert!(solver.lang().walks.is_empty());
+        assert!(solver.lang().walked().is_empty());
     }
 
     #[test]
@@ -920,7 +1069,7 @@ pub(crate) mod tests {
             let mut solver = Solver::new(Toy::new(program), Limits::default());
             let g = solver.graph(&[("a", ())], &Cancel::after_checks(n));
             let before = n as usize - 1;
-            assert_eq!(solver.lang().walks, all[..before], "n = {n}");
+            assert_eq!(solver.lang().walked(), all[..before], "n = {n}");
             let cut: Vec<_> = statuses(&g)
                 .into_iter()
                 .filter(|(_, s)| *s == Status::Incomplete(Cut::Cancelled))
@@ -932,7 +1081,7 @@ pub(crate) mod tests {
         let mut solver = Solver::new(Toy::new(program), Limits::default());
         let g = solver.graph(&[("a", ())], &Cancel::after_checks(5));
         assert_eq!(
-            solver.lang().walks,
+            solver.lang().walked(),
             all,
             "a countdown longer than the request"
         );
@@ -950,7 +1099,7 @@ pub(crate) mod tests {
             &Budget::new(Some(2), None),
             &cancel,
         );
-        assert_eq!(solver.lang().walks, ["a", "b"]);
+        assert_eq!(solver.lang().walked(), ["a", "b"]);
         assert_eq!(g.stats.frontier, 1);
         assert!(g.stats.cuts.is_empty());
         assert_eq!(
@@ -974,37 +1123,43 @@ pub(crate) mod tests {
         solver.graph(&[("a", ())], &Cancel::new());
         let g = solver.graph(&[("a", ())], &Cancel::new());
         assert_eq!(
-            solver.lang().walks,
+            solver.lang().walked(),
             ["a", "b"],
             "the second call walked nothing"
         );
         assert_eq!((g.stats.walks, g.stats.reuse_hits), (0, 2));
 
         // `summary` of a cut walk is replaced the next time it is asked for
-        struct Flaky(u32);
+        struct Flaky(std::cell::Cell<u32>);
         impl Lang for Flaky {
             const BASIS: Basis = Basis::Type;
             type Func = u8;
             type Key = ();
+            type Ret = ();
+            type Counts = ();
             fn describe(&self, _: u8) -> DefInfo {
                 toy_info("f")
             }
             fn digest(&self, _: &()) -> [u8; 16] {
                 [0; 16]
             }
-            fn walk(&mut self, _: u8, _: &(), _: &Cancel) -> Summary<Self> {
-                self.0 += 1;
-                Summary {
-                    sites: vec![],
-                    complete: self.0 > 1,
+            fn pending(&self) {}
+            fn widest(&self) {}
+            fn count(&self, _: &()) {}
+            fn walk(&self, _: u8, _: &(), _: &dyn Ask<Self>, _: &Cancel) -> Summary<Self> {
+                self.0.set(self.0.get() + 1);
+                if self.0.get() > 1 {
+                    Summary::complete(vec![])
+                } else {
+                    Summary::cut(vec![], Cut::Cancelled)
                 }
             }
         }
-        let mut solver = Solver::new(Flaky(0), Limits::default());
-        assert!(!solver.summary(0, &(), &Cancel::new()).complete);
-        assert!(solver.summary(0, &(), &Cancel::new()).complete);
-        assert!(solver.summary(0, &(), &Cancel::new()).complete);
-        assert_eq!(solver.lang().0, 2);
+        let mut solver = Solver::new(Flaky(Default::default()), Limits::default());
+        assert!(solver.summary(0, &(), &Cancel::new()).cut.is_some());
+        assert!(solver.summary(0, &(), &Cancel::new()).cut.is_none());
+        assert!(solver.summary(0, &(), &Cancel::new()).cut.is_none());
+        assert_eq!(solver.lang().0.get(), 2);
     }
 
     #[test]
@@ -1014,15 +1169,20 @@ pub(crate) mod tests {
             const BASIS: Basis = Basis::Type;
             type Func = u8;
             type Key = ();
+            type Ret = ();
+            type Counts = ();
             fn describe(&self, _: u8) -> DefInfo {
                 toy_info("f")
             }
             fn digest(&self, _: &()) -> [u8; 16] {
                 [0; 16]
             }
-            fn walk(&mut self, _: u8, _: &(), cancel: &Cancel) -> Summary<Self> {
+            fn pending(&self) {}
+            fn widest(&self) {}
+            fn count(&self, _: &()) {}
+            fn walk(&self, _: u8, _: &(), _: &dyn Ask<Self>, cancel: &Cancel) -> Summary<Self> {
                 cancel.cancel();
-                Summary::cut(vec![])
+                Summary::cut(vec![], Cut::Cancelled)
             }
         }
         let g = Solver::new(Cuts, Limits::default()).graph(&[(0, ())], &Cancel::new());
@@ -1037,13 +1197,18 @@ pub(crate) mod tests {
         const BASIS: Basis = Basis::Type;
         type Func = &'static str;
         type Key = u8;
+        type Ret = ();
+        type Counts = ();
         fn describe(&self, f: &'static str) -> DefInfo {
             toy_info(f)
         }
         fn digest(&self, key: &u8) -> [u8; 16] {
             [*key; 16]
         }
-        fn walk(&mut self, f: &'static str, key: &u8, _: &Cancel) -> Summary<Self> {
+        fn pending(&self) {}
+        fn widest(&self) {}
+        fn count(&self, _: &()) {}
+        fn walk(&self, f: &'static str, key: &u8, _: &dyn Ask<Self>, _: &Cancel) -> Summary<Self> {
             let targets = if *key < 3 {
                 vec![Target::Call(f, key + 1)]
             } else {
@@ -1088,6 +1253,8 @@ pub(crate) mod tests {
             const BASIS: Basis = Basis::Type;
             type Func = &'static str;
             type Key = ();
+            type Ret = ();
+            type Counts = ();
             fn describe(&self, f: &'static str) -> DefInfo {
                 let mut info = toy_info(f);
                 if f == "Foo" {
@@ -1098,7 +1265,16 @@ pub(crate) mod tests {
             fn digest(&self, _: &()) -> [u8; 16] {
                 [0; 16]
             }
-            fn walk(&mut self, f: &'static str, _: &(), _: &Cancel) -> Summary<Self> {
+            fn pending(&self) {}
+            fn widest(&self) {}
+            fn count(&self, _: &()) {}
+            fn walk(
+                &self,
+                f: &'static str,
+                _: &(),
+                _: &dyn Ask<Self>,
+                _: &Cancel,
+            ) -> Summary<Self> {
                 let sites = match f {
                     "main" => vec![SiteCalls::new(
                         Site::at(0),
@@ -1173,7 +1349,7 @@ pub(crate) mod tests {
     ) -> (Graph, Vec<&'static str>) {
         let mut solver = Solver::new(Toy::new(program), Limits::default());
         let g = solver.graph_within(&[Start::Call(entry, ())], budget, &Cancel::new());
-        (g, solver.lang().walks.clone())
+        (g, solver.lang().walked())
     }
 
     fn statuses(g: &Graph) -> Vec<(String, Status)> {
@@ -1253,7 +1429,7 @@ pub(crate) mod tests {
         let budget = Budget::new(None, Some(2));
         let mut solver = Solver::new(Toy::new(program), Limits::default());
         let cold = solver.graph_within(&[Start::Call("a", ())], &budget, &Cancel::new());
-        assert_eq!(solver.lang().walks, ["a", "b"]);
+        assert_eq!(solver.lang().walked(), ["a", "b"]);
         assert_eq!(
             statuses(&cold),
             [
@@ -1265,7 +1441,11 @@ pub(crate) mod tests {
         );
         // the memo now holds `a` and `b`: the same request must not read more bodies because they are free (rule 9)
         let warm = solver.graph_within(&[Start::Call("a", ())], &budget, &Cancel::new());
-        assert_eq!(solver.lang().walks, ["a", "b"], "nothing was walked again");
+        assert_eq!(
+            solver.lang().walked(),
+            ["a", "b"],
+            "nothing was walked again"
+        );
         assert_eq!((warm.stats.walks, warm.stats.reuse_hits), (0, 2));
         assert_eq!(
             (&warm.contexts, &warm.edges, warm.stats.frontier),
@@ -1364,7 +1544,7 @@ pub(crate) mod tests {
             "and no context"
         );
         assert_eq!(g.stats.contexts, 3);
-        assert_eq!(solver.lang().walks, ["Foo.init", "helper", "deep"]);
+        assert_eq!(solver.lang().walked(), ["Foo.init", "helper", "deep"]);
         no_dangling(&g);
     }
 
@@ -1382,7 +1562,7 @@ pub(crate) mod tests {
         assert_eq!(construct_root(&g), (StableDef::Marked("Foo".into()), None));
         assert!(g.contexts.is_empty() && g.edges.is_empty());
         assert_eq!(g.defs.len(), 1);
-        assert!(solver.lang().walks.is_empty());
+        assert!(solver.lang().walked().is_empty());
         no_dangling(&g);
     }
 
@@ -1397,7 +1577,7 @@ pub(crate) mod tests {
             &Budget::new(Some(1), None),
             &Cancel::new(),
         );
-        assert_eq!(solver.lang().walks, ["Foo.init"]);
+        assert_eq!(solver.lang().walked(), ["Foo.init"]);
         assert_eq!(
             statuses(&g),
             [

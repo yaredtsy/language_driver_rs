@@ -10,7 +10,7 @@ use std::path::Path;
 use analyzer_core::edit::MarkerStyle;
 use analyzer_core::graph::{Basis, ContextId, DefInfo, EdgeTo, Entry, Graph, StableDef};
 use analyzer_core::outline::DefKind;
-use analyzer_core::solve::{Budget, Cancel, Lang, Limits, Solver, Start, Summary};
+use analyzer_core::solve::{Ask, Budget, Cancel, Lang, Limits, Solver, Start, Summary};
 use analyzer_core::text::Span;
 
 use crate::book::{Book, DeclId};
@@ -319,6 +319,8 @@ impl Lang for Bend<'_> {
     const BASIS: Basis = Basis::Name;
     type Func = DeclId;
     type Key = Key;
+    type Ret = ();
+    type Counts = ();
 
     fn describe(&self, f: DeclId) -> DefInfo {
         let (Some(file), Some(def)) = (self.book.file(f.file()), self.book.def(f)) else {
@@ -354,7 +356,13 @@ impl Lang for Bend<'_> {
         digest
     }
 
-    fn walk(&mut self, f: DeclId, key: &Key, cancel: &Cancel) -> Summary<Self> {
+    fn pending(&self) {}
+
+    fn widest(&self) {}
+
+    fn count(&self, _: &()) {}
+
+    fn walk(&self, f: DeclId, key: &Key, _ask: &dyn Ask<Self>, cancel: &Cancel) -> Summary<Self> {
         probe::site_walk(f, key);
         let _time = probe::section(Section::Sites);
         walk::body(self, f, &Env::new(key), cancel)

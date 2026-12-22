@@ -9,7 +9,7 @@ use std::path::Path;
 use analyzer_core::edit::{Edit, MarkerStyle, comment_marker};
 use analyzer_core::graph::{Basis, DefInfo, External, Graph, Reason, Site, StableDef};
 use analyzer_core::outline::{Def, DefKind, Outline};
-use analyzer_core::solve::{Cancel, Lang, Limits, SiteCalls, Solver, Summary, Target};
+use analyzer_core::solve::{Ask, Cancel, Lang, Limits, SiteCalls, Solver, Summary, Target};
 use analyzer_core::text::Span;
 
 use crate::syntax::Subject;
@@ -83,6 +83,8 @@ impl Lang for Program {
     const BASIS: Basis = Basis::Type;
     type Func = usize;
     type Key = ();
+    type Ret = ();
+    type Counts = ();
 
     fn describe(&self, f: usize) -> DefInfo {
         DefInfo::new(
@@ -100,7 +102,13 @@ impl Lang for Program {
         [0; 16]
     }
 
-    fn walk(&mut self, f: usize, _: &(), _: &Cancel) -> Summary<Self> {
+    fn pending(&self) {}
+
+    fn widest(&self) {}
+
+    fn count(&self, _: &()) {}
+
+    fn walk(&self, f: usize, _: &(), _: &dyn Ask<Self>, _: &Cancel) -> Summary<Self> {
         let sites = self.calls[f]
             .iter()
             .enumerate()

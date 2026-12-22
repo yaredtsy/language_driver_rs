@@ -1,0 +1,27 @@
+== main
+-- off
+main
+  build
+    build [Recursive]
+    leaf [Passed]
+      log
+edges:
+build | build | call build
+build | leaf | pass leaf
+leaf | log | call log
+main | build | call build
+main | build(3) | unresolved no_declaration
+-- on
+main
+  build
+    build [Recursive]
+    leaf [Passed]
+      log
+  leaf
+    log
+edges:
+build | build | call build
+build | leaf | pass leaf
+leaf | log | call log
+main | build | call build
+main | build(3) | call leaf

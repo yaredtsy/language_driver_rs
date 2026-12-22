@@ -15,7 +15,8 @@ use common::{
 };
 use typescript_analysis::testing::Walked;
 use typescript_analysis::{
-    Cancel, Cut, EdgeTo, Entry, Graph, Limits, Options, Precision, Project, Site, StableDef, Status,
+    Budget, Cancel, Cut, EdgeTo, Entry, Graph, Limits, Options, Precision, Project, Session, Site,
+    StableDef, Status,
 };
 
 const TABLE: &str = include_str!("../../../docs/policy.md");
@@ -31,7 +32,7 @@ fn snapshot_path(id: &str) -> PathBuf {
 }
 
 /// What is wrong with a table, one sentence for each: a row with no fixture, a fixture that is not there, no snapshot, a fixture no row names, a snapshot
-/// no row builds. `tour.flow.txt` is not a row's snapshot (`src/sem/flow/tests.rs` writes it), nor are `locals-off.txt`, `captures-off.txt`, `modules-off.txt`, `relevance-off.txt`, `objects-off.txt` and `instances-off.txt` (`calls/keyed.rs` writes them: every entry with `LOCALS`, `CAPTURES`, `MODULES`, `RELEVANCE`, `OBJECTS`, then `INSTANCES`, off).
+/// no row builds. `tour.flow.txt` is not a row's snapshot (`src/sem/flow/tests.rs` writes it), nor are `locals-off.txt`, `captures-off.txt`, `modules-off.txt`, `relevance-off.txt`, `objects-off.txt` and `instances-off.txt` (`calls/keyed.rs` writes them: every entry with `LOCALS`, `CAPTURES`, `MODULES`, `RELEVANCE`, `OBJECTS`, then `INSTANCES`, off), nor is `files-on.txt` (the same file: step 6's entries with `FILES` on).
 fn problems(table: &str, tests: &Path) -> Vec<String> {
     let rows = rows(table);
     let mut found = Vec::new();
@@ -103,6 +104,7 @@ fn problems(table: &str, tests: &Path) -> Vec<String> {
                     && name != "relevance-off.txt"
                     && name != "objects-off.txt"
                     && name != "instances-off.txt"
+                    && name != "files-on.txt"
             })
             .collect();
         names.sort();
@@ -178,6 +180,62 @@ fn context_rows() -> Vec<Row> {
 /// How many entries the table gives (the words of a row after its folder and file): what a test that goes through every entry compares its count with.
 fn table_entries() -> usize {
     context_rows().iter().map(|row| row.words.len() - 2).sum()
+}
+
+/// `function_typed_value` and the four `function_typed_value_from_*` that split it (`function_typed_origins.rs`) say one thing in two ways: the total is the
+/// edges drawn, the four are what the walks counted. A walk counts where its context is drawn (`09-return-values` §5.1), so they agree on every request, also on
+/// one with a budget, where contexts are walked for their value and not drawn.
+#[test]
+fn the_origins_add_up_to_the_total_on_every_entry_at_every_depth() {
+    const ORIGINS: [&str; 4] = [
+        "function_typed_value_from_parameter",
+        "function_typed_value_from_call_result",
+        "function_typed_value_from_this",
+        "function_typed_value_from_other",
+    ];
+    let mut wrong = Vec::new();
+    let mut entries = 0;
+    let mut with_some = 0;
+    for row in context_rows() {
+        let root = tests_dir().join(&row.words[0]);
+        let file = &row.words[1];
+        let session = Session::open_with(
+            &root,
+            Path::new(file),
+            precise(),
+            common::fixture_stubs(&root),
+        )
+        .unwrap_or_else(|error| panic!("row `{}`: {error:?}", row.id));
+        for entry in &row.words[2..] {
+            entries += 1;
+            for depth in [Some(1), Some(2), None] {
+                let graph = session
+                    .graph(
+                        file,
+                        &Entry::Def {
+                            qualname: entry,
+                            occurrence: 0,
+                        },
+                        &Budget::new(depth, None),
+                        &Cancel::new(),
+                    )
+                    .unwrap_or_else(|| panic!("row `{}`: no def `{entry}` in {file}", row.id));
+                let language = |key: &str| graph.stats.language.get(key).copied().unwrap_or(0);
+                let total = language("function_typed_value");
+                let split = ORIGINS.map(language);
+                with_some += usize::from(total > 0);
+                if split.iter().sum::<u64>() != total {
+                    wrong.push(format!(
+                        "row `{}`, `{entry}`, depth {depth:?}: {split:?} of {total}",
+                        row.id
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(entries, table_entries());
+    assert!(with_some > 5, "only {with_some} requests have one");
 }
 
 #[test]

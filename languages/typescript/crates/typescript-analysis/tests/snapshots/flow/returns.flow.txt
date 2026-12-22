@@ -1,0 +1,96 @@
+== Csv
+returns: unknown
+== Csv.write
+returns: none
+== one
+returns: none
+== two
+returns: none
+== helper
+returns: def one
+== makeWriter
+returns: new class Csv
+  new class Csv ()
+== log
+returns: none
+== a
+returns: anon#0
+== Pick
+returns: unknown
+== Pick.m
+returns: unknown
+== pick
+returns: unknown
+== signature
+returns: unknown
+== overloaded
+returns: def log
+== Shape
+returns: unknown
+== Shape.area
+returns: unknown
+== Shape.draw
+returns: def log
+== returnInstance
+returns: new class Csv
+  new class Csv ()
+== returnArgument
+returns: param#0
+== returnEither
+returns: def one; def two; def log
+== returnObject
+returns: {save: def returnObject.<locals>.save, count: data}
+== returnObject.<locals>.save
+returns: none
+== returnNestedDef
+returns: def returnNestedDef.<locals>.inner
+== returnNestedDef.<locals>.inner
+returns: def log
+== returnHoc
+returns: def returnHoc.<locals>.Guard
+== returnHoc.<locals>.Guard
+returns: var returnHoc:C@24
+== returnArrow
+returns: call#0
+  call def helper (param#0)
+== returnArrowBlock
+returns: call#0
+  call def helper (param#0)
+== returnAwait
+returns: call#2
+  call def makeWriter ()
+  call oneof(def Csv.write | member(var w@27, write)) on var w@27 [class Csv] ()
+  call def makeWriter ()
+== returnChain
+returns: call#1
+  call def a ()
+  call call#0 ()
+== returnMember
+returns: member(call#1, n)
+  call ? ()
+  call member(call#0, m) on call#0 ()
+== returnMemberCall
+returns: call#1
+  call member(param#0, m) on param#0 ()
+  call member(call#0, n) on call#0 ()
+== returnOptional
+returns: call#0
+  call param#0 ()
+== returnBare
+returns: undefined
+== returnNone
+returns: none
+  call def log ()
+== returnGenerator
+returns: unknown
+== Holder
+returns: unknown
+== Holder.make
+returns: new class Csv
+  new class Csv ()
+== Holder.g
+returns: def log
+== returnNotACall
+returns: ?
+== FILE
+returns: unknown

@@ -6,7 +6,7 @@
 //! body's table (`Lang::walk`) and asks `eval` about each callee that the engine could only call "a function-typed value"; where the key says which functions
 //! that is, the site draws a call to each (`walk::resolve_from_env`), and every other edge is the engine's.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::rc::Rc;
@@ -15,14 +15,14 @@ use std::sync::Arc;
 use analyzer_core::edit::MarkerStyle;
 use analyzer_core::graph::{Basis, DefInfo, EdgeTo, Entry, Graph, Site, StableDef};
 use analyzer_core::outline::DefKind;
-use analyzer_core::solve::{Budget, Cancel, Lang, Limits, Solver, Start, Summary};
+use analyzer_core::solve::{Ask, Budget, Cancel, Lang, Limits, Solver, Start, Summary};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::Project;
 use crate::caps::Caps;
 use crate::env::{Env, VARIABLE_WRITE_UNMODELLED};
-use crate::eval::{World, anon_kinds, eval, for_key};
-use crate::flow::{DefId, Expr, FieldFunctions, Flow, MemberOf, Slot, VarId};
+use crate::eval::{CallTarget, World, anon_kinds, eval, for_key, join};
+use crate::flow::{DefId, Expr, FieldFunctions, Flow, MemberOf, Returns, Slot, VarId};
 use crate::key::{CanonVar, Key, KeyData, KeyId, Keys};
 use crate::needs::{Reads, needs_of_component};
 use crate::nested::{CaptureList, Nested, ObjectData};
@@ -36,7 +36,7 @@ use crate::testing::Replaced;
 use crate::trust::{Trust, trust_of_component};
 use crate::value::VALUE_WIDENED_SET;
 use crate::value::{Captures, ObjectId, One, Value};
-use crate::walk;
+use crate::walk::{self, Walking};
 
 /// The key of the counter in `Stats.language` for a key that named a def or a variable the program does not know: it is the open key then (`intern_key`). It
 /// should never be counted; a number above 0 is a bug to look for.
@@ -74,9 +74,28 @@ impl Precision {
     pub(crate) fn layer(self) -> Option<Caps> {
         match self {
             Precision::Default => None,
-            Precision::Precise => Some(Caps::BUILT),
+            Precision::Precise => {
+                let caps = Caps::BUILT;
+                #[cfg(feature = "__testing")]
+                let caps = probed(caps);
+                Some(caps)
+            }
         }
     }
+}
+
+/// The probes of the measures, only in a build with `__testing`: `TS_PROBE_FILES=1` adds `Caps::FILES` (step 6, off by default, D93), and
+/// `TS_PROBE_NO_RETURNS=1` takes `Caps::RETURNS` away (TC5's layer). With both set the layer is TC5's: `FILES` does nothing without `RETURNS`
+/// (`TypeScript::asks_files`).
+#[cfg(feature = "__testing")]
+fn probed(mut caps: Caps) -> Caps {
+    if std::env::var_os("TS_PROBE_FILES").is_some() {
+        caps |= Caps::FILES;
+    }
+    if std::env::var_os("TS_PROBE_NO_RETURNS").is_some() {
+        caps -= Caps::RETURNS;
+    }
+    caps
 }
 
 /// The cap on contexts per function (`docs/03-typescript/12-context-layer/03-design.md` §12): Python's `contexts_per_func`.
@@ -105,32 +124,35 @@ impl Options {
 pub(crate) struct TypeScript<'p> {
     pub(crate) sem: &'p Sem,
     pub(crate) style: MarkerStyle<'p>,
-    /// Counters that are not the reason of an edge (`walk::INHERITED_*`), filled as bodies are walked, once each, and put in `Stats.language` by
-    /// `call_graph`.
+    /// Counters that are not the reason of an edge (`walk::INHERITED_*`), put in `Stats.language` by `call_graph`. What a **walk** counts is not written here
+    /// by the walk: it travels in its summary (`Counts`) and `Lang::count` adds it, once, when its context is drawn (`09-return-values` §5.1). Written directly
+    /// only outside any walk (`start_of`, `call_graph`).
     notes: RefCell<BTreeMap<&'static str, u64>>,
-    /// The defs whose body `Lang::walk` has started in this request (`TypeScript` is made per request). With the layer on one def is walked once for each of
-    /// its keys; what the body *has* is counted by the first walk only (`note_body`).
+    /// The counts of the walks running now, innermost last: each `Lang::walk` pushes its own and pops it into its summary, so a nested walk (a value asked for
+    /// by `ask`) never writes into its asker's. Empty outside any walk, where a note goes straight to `notes`.
+    walking: RefCell<Vec<Counts<'p>>>,
+    /// The defs whose body a **drawn** context has counted in this request (`TypeScript` is made per request), read and written only by `count`. With the layer
+    /// on one def is walked once for each of its keys; what the body *has* is counted by the first context drawn only (`note_body`).
     defs_walked: RefCell<FxHashSet<DefId>>,
-    /// Whether the walk running now is its def's first. True outside any walk, so what a request meets outside one (`start_of`, `call_graph`) counts.
-    first_walk: Cell<bool>,
-    /// The defs the walked bodies hand over, by identity, and whether each was written inside an expression (`Sem::handed_over`). Compared with the
-    /// graph's edges by `call_graph`, once they are known.
+    /// The defs the drawn contexts' bodies hand over, by identity, and whether each was written inside an expression (`Sem::handed_over`). Compared with the
+    /// graph's edges by `call_graph`, once they are known. Written by `count`.
     handed: RefCell<HashMap<StableDef, bool>>,
     /// The ids of the defs described that have a marker another def of their file owns (D34). Described more than once, so a set; `finish` counts the ones the
     /// graph holds.
     demoted: RefCell<FxHashSet<StableDef>>,
-    /// The sites a walk of this request left with no edge because the callee holds only `undefined` (`walk::resolve_from_env`), for the tests' "never
-    /// fewer edges" (`08-tc4` §0, step 0b).
+    /// The sites a drawn context of this request left with no edge because the callee holds only `undefined` (`walk::resolve_from_env`), for the tests' "never
+    /// fewer edges" (`08-tc4` §0, step 0b). Written by `count`.
     emptied: RefCell<Vec<(Func<'p>, Site)>>,
-    /// The sites a walk of this request replaced the engine's answer at (`walk::replaced`, TC5 step 3): the def, the site, the engine's defs, and the defs
-    /// that stand for them; for the tests' "never fewer edges".
+    /// The sites a drawn context of this request replaced the engine's answer at (`walk::replaced`, TC5 step 3): the def, the site, the engine's defs, and the
+    /// defs that stand for them; for the tests' "never fewer edges". Written by `count`.
     replaced: RefCell<Vec<ReplacedSite<'p>>>,
     /// Every key of this request (`key.rs`); `digest` reads it, and the walk interns into it (`intern_key`).
     keys: RefCell<Keys>,
     /// Every list of captured variables of this request (`nested.rs`): a `One::Closure` is a number into it.
     nested: RefCell<Nested>,
     /// The env of each file's own code that a variable of it was asked of (`World::module_value`): made once per request, under the open key, and solved once.
-    /// Looked up, never iterated (rule 9). An `Rc`, so the map's borrow is released before the env is evaluated.
+    /// Used unless files are asked (`asks_files`, off by default, D93). Looked up, never iterated (rule 9). An `Rc`, so the map's borrow is released before the
+    /// env is evaluated.
     modules: RefCell<FxHashMap<DefId, Rc<Env>>>,
     /// What the engine said of each site of each def (`TypeScript::callee_with_facts`), kept for the request when the layer runs: a fact of the program, asked
     /// again at every context of the same def. Looked up, never iterated (rule 9).
@@ -145,7 +167,7 @@ pub(crate) struct TypeScript<'p> {
     checker_busy_at_start: u64,
     /// Every `(func, key)` `Lang::walk` was asked for, in order: `calls/keyed.rs` walks each again alone.
     #[cfg(test)]
-    walked: Vec<(Func<'p>, KeyId)>,
+    walked: RefCell<Vec<(Func<'p>, KeyId)>>,
     /// What `measure_contexts` (`calls/keyed.rs`) asks of a solve: whether `key_of` masks the parameters a callee never reads, and every key data it made.
     #[cfg(test)]
     measure: RefCell<keyed::Measure>,
@@ -158,14 +180,57 @@ type Answer<'p> = (Vec<Resolved<'p>>, SiteFacts);
 /// field's initializer, or a method a field stands over (`TypeScript::note_replaced`).
 type ReplacedSite<'p> = (Func<'p>, Site, Vec<Func<'p>>, Vec<Func<'p>>, bool);
 
+/// What one walk counted (`09-return-values` §5.1): built while the walk runs, returned in its summary, and added to the language once, by `Lang::count`, when
+/// the context is drawn. A walk that is thrown away (an earlier round of a group, a parked walk that merged) counted nothing, and neither did a context walked
+/// only for its value.
+///
+/// > 🦀 Why a plain value and not a write into the language: a context can be walked several times, and only the last walk's summary is the answer. If each
+/// > walk wrote into the language's counters as it ran, the earlier walks' counts would stay. Here a walk only fills its own `Counts`; whoever keeps the
+/// > summary decides whether to add it.
+pub(crate) struct Counts<'p> {
+    /// The def the walk was of: `count` adds the body notes only for the first context drawn of each def.
+    def: Option<DefId>,
+    /// What this context did (`note_walk`): added by every context drawn.
+    walk: BTreeMap<&'static str, u64>,
+    /// What the body has (`note_body`): the same in every context of the def, so added by the def's first context drawn only.
+    body: BTreeMap<&'static str, u64>,
+    /// The defs the body hands over (`note_handed_over`), by identity, and whether each was written inside an expression.
+    handed: Vec<(StableDef, bool)>,
+    /// `note_emptied`, in the order the walk met them.
+    emptied: Vec<(Func<'p>, Site)>,
+    /// `note_replaced`, in the order the walk met them.
+    replaced: Vec<ReplacedSite<'p>>,
+}
+
+impl Counts<'_> {
+    /// Nothing counted, of no def: what `walk::body` puts in a summary before `Lang::walk` replaces it with the walk's own.
+    pub(crate) fn none() -> Self {
+        Counts {
+            def: None,
+            walk: BTreeMap::new(),
+            body: BTreeMap::new(),
+            handed: Vec::new(),
+            emptied: Vec::new(),
+            replaced: Vec::new(),
+        }
+    }
+}
+
+/// `n` more of `key`; nothing when `n` is 0, so a key is in a map only when there is something to say.
+fn add_to(map: &mut BTreeMap<&'static str, u64>, key: &'static str, n: u64) {
+    if n > 0 {
+        *map.entry(key).or_default() += n;
+    }
+}
+
 impl<'p> TypeScript<'p> {
     pub(crate) fn new(sem: &'p Sem, style: MarkerStyle<'p>) -> Self {
         TypeScript {
             sem,
             style,
             notes: RefCell::new(BTreeMap::new()),
+            walking: RefCell::new(Vec::new()),
             defs_walked: RefCell::default(),
-            first_walk: Cell::new(true),
             handed: RefCell::new(HashMap::new()),
             demoted: RefCell::default(),
             emptied: RefCell::new(Vec::new()),
@@ -179,7 +244,7 @@ impl<'p> TypeScript<'p> {
             layer: None,
             checker_busy_at_start: sem.checker_busy(),
             #[cfg(test)]
-            walked: Vec::new(),
+            walked: RefCell::new(Vec::new()),
             #[cfg(test)]
             measure: RefCell::default(),
         }
@@ -234,6 +299,12 @@ impl<'p> TypeScript<'p> {
     /// Whether the context layer runs with all of `caps`.
     pub(crate) fn knows(&self, caps: Caps) -> bool {
         self.layer.is_some_and(|layer| layer.contains(caps))
+    }
+
+    /// Whether a file's context is asked for the values of its variables (TC6 step 6): the layer knows `RETURNS` and `FILES`. `FILES` is off by default (D93),
+    /// and then a variable of a file is read from the env this language keeps for the request (`modules`). Everything that depends on it asks here.
+    pub(crate) fn asks_files(&self) -> bool {
+        self.knows(Caps::RETURNS | Caps::FILES)
     }
 
     /// The number of the key that holds `data`, interned in this request's `Keys`. A def in it is named by the id the graph gives it. A key that names a def
@@ -381,16 +452,28 @@ impl<'p> TypeScript<'p> {
     /// written. A name has an edge (D22), so a def named is reached and is not counted: what is left is the def written inside an expression, until it has
     /// an edge too.
     pub(crate) fn note_handed_over(&self, handed: &[Handed<'p>]) {
-        let mut known = self.handed.borrow_mut();
-        for held in handed {
-            let id = self.sem.describe(held.func, self.style).id;
-            *known.entry(id).or_insert(false) |= held.written;
+        let made: Vec<(StableDef, bool)> = handed
+            .iter()
+            .map(|held| (self.sem.describe(held.func, self.style).id, held.written))
+            .collect();
+        match self.walking.borrow_mut().last_mut() {
+            Some(counts) => counts.handed.extend(made),
+            None => Self::merge_handed(&mut self.handed.borrow_mut(), made),
+        }
+    }
+
+    fn merge_handed(known: &mut HashMap<StableDef, bool>, made: Vec<(StableDef, bool)>) {
+        for (id, written) in made {
+            *known.entry(id).or_insert(false) |= written;
         }
     }
 
     /// Remember that the walk of `f` left `site` with no edge because its callee holds only `undefined` (`walk::resolve_from_env`).
     pub(crate) fn note_emptied(&self, f: Func<'p>, site: Site) {
-        self.emptied.borrow_mut().push((f, site));
+        match self.walking.borrow_mut().last_mut() {
+            Some(counts) => counts.emptied.push((f, site)),
+            None => self.emptied.borrow_mut().push((f, site)),
+        }
     }
 
     /// Remember that the walk of `f` replaced the engine's defs `engine` at `site` by `by` (`walk::replaced`, `walk::field_replaced`); `field` when a class field's
@@ -403,9 +486,17 @@ impl<'p> TypeScript<'p> {
         by: &[Func<'p>],
         field: bool,
     ) {
-        self.replaced
-            .borrow_mut()
-            .push((f, site, engine.to_vec(), by.to_vec(), field));
+        let made = (f, site, engine.to_vec(), by.to_vec(), field);
+        match self.walking.borrow_mut().last_mut() {
+            Some(counts) => counts.replaced.push(made),
+            None => self.replaced.borrow_mut().push(made),
+        }
+    }
+
+    /// Every `(func, key)` `Lang::walk` was asked for so far, in order.
+    #[cfg(test)]
+    pub(crate) fn walked(&self) -> Vec<(Func<'p>, KeyId)> {
+        self.walked.borrow().clone()
     }
 
     /// The sites `note_emptied` was told, each def as the id the graph's edges carry, sorted and without repeats (one def walked in two contexts can empty
@@ -462,8 +553,11 @@ impl<'p> TypeScript<'p> {
 
     /// `n` more of `key`, as `note_body`; nothing when `n` is 0, so the key is in `Stats.language` only when there is something to say.
     pub(crate) fn note_body_n(&self, key: &'static str, n: u64) {
-        if self.first_walk.get() {
-            self.note_walk_n(key, n);
+        match self.walking.borrow_mut().last_mut() {
+            // kept with the walk: `count` adds it only for the def's first context drawn
+            Some(counts) => add_to(&mut counts.body, key, n),
+            // outside a walk it counts
+            None => add_to(&mut self.notes.borrow_mut(), key, n),
         }
     }
 
@@ -473,10 +567,26 @@ impl<'p> TypeScript<'p> {
         self.note_walk_n(key, 1);
     }
 
+    /// Counts go into a throwaway `Counts` from here to `walking_pop_scratch`: a resolution made in the middle of `eval::solve` is not the final one, and
+    /// what it counts is not the walk's to say.
+    /// How many walks' counts are on the stack: 1 inside the breadth-first loop's own walk, more inside a walk made for a value (`walk::Walking::top`).
+    pub(crate) fn walking_depth(&self) -> usize {
+        self.walking.borrow().len()
+    }
+
+    pub(crate) fn walking_push_scratch(&self) {
+        self.walking.borrow_mut().push(Counts::none());
+    }
+
+    pub(crate) fn walking_pop_scratch(&self) {
+        self.walking.borrow_mut().pop();
+    }
+
     /// `n` more of `key`, as `note_walk`; nothing when `n` is 0.
     pub(crate) fn note_walk_n(&self, key: &'static str, n: u64) {
-        if n > 0 {
-            *self.notes.borrow_mut().entry(key).or_default() += n;
+        match self.walking.borrow_mut().last_mut() {
+            Some(counts) => add_to(&mut counts.walk, key, n),
+            None => add_to(&mut self.notes.borrow_mut(), key, n),
         }
     }
 }
@@ -609,6 +719,89 @@ impl World for TypeScript<'_> {
         self.sem
             .static_class_at(def, site_index, slot, value, self.style)
     }
+
+    /// A language with no walk to ask through (a fact of the code, the file's own variables): unknown. A walk evaluates in a `Walking`, which asks the solver.
+    fn returns(&self, _def: DefId, _key: KeyId) -> Value {
+        Value::unknown()
+    }
+
+    fn call_targets(&self, _env: &Env, _site: usize) -> Option<Arc<[CallTarget]>> {
+        Some(Arc::from([CallTarget::Unknown]))
+    }
+}
+
+/// What the context `env` is the walk of returns: the join of what each of its `return`s is, evaluated in the walk's env (`10-tc6` §2). Data for a body with
+/// no `return` (the join of nothing is "nothing yet", and it is the value of a function that gives nothing back); unknown when the table cannot say.
+fn returned(world: &Walking<'_, '_>, env: &Env) -> Value {
+    let _origin = crate::probe::scope("returned");
+    if !world.knows(Caps::RETURNS) {
+        return Value::unknown();
+    }
+    match &env.flow.returns {
+        Returns::Unknown => Value::unknown(),
+        Returns::Of(returned) => returned
+            .iter()
+            .map(|expr| eval(world, env, expr))
+            .reduce(|a, b| join(world, &a, &b))
+            .unwrap_or_else(Value::data),
+    }
+}
+
+/// What the context of a file's own code gives back: the value of each row of its table (`Flow::vars`), solved in its walk's env. Behind `Caps::FILES` (step 6,
+/// off by default, D93): when files are not asked (`TypeScript::asks_files`) it is unknown and the rows are not solved (nothing reads it then:
+/// `World::module_value` takes the other way).
+fn file_rows(world: &Walking<'_, '_>, env: &Env) -> Ret {
+    if !world.asks_files() {
+        return Ret::Func(Value::unknown());
+    }
+    Ret::File(crate::eval::variables(world, env))
+}
+
+/// What a context gives back (`09-return-values` §6.1, `10-tc6` §5): a function's value, or, for a file's own code, the value of each of its variables.
+///
+/// The second is step 6's and is behind `Caps::FILES`, off by default (D93): then no file's walk answers `File`.
+///
+/// Why one type for both: the solver's `Lang::Ret` is one type per language, and a file's code is a context like a function's (`Entry::File` is a `Func` with no
+/// outline index). A variable of a file is asked **through the handle**, like a return value, so a value read inside a cycle is the value so far and nothing
+/// is kept past the walk that read it.
+///
+/// "Nothing yet" and "widest" need no variant of their own: `pending()` is `Func(nothing)` and `widest()` is `Func(wide)`, and a `Func` read as a file means "this
+/// value in every row" (`Ret::row`). With `FILES` on, a file's walk that is not cut answers `File`.
+///
+/// > 🦀 `Arc<[Value]>` is a shared slice: cloning a `Ret` (the solver keeps one per context and hands copies to askers) copies a pointer, not the rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Ret {
+    /// What a function returns.
+    Func(Value),
+    /// The value of each row of a file's table (`Flow::vars`), by row index.
+    File(Arc<[Value]>),
+}
+
+impl Ret {
+    /// A function's value; unknown for a file's variables (nothing asks a file for its return value).
+    pub(crate) fn value(&self) -> Value {
+        match self {
+            Ret::Func(value) => value.clone(),
+            Ret::File(_) => Value::unknown(),
+        }
+    }
+
+    /// Row `row` of a file's variables. A `Func` is that value in every row: "nothing yet", "widest", and unknown (a context that was cut). A row the file does
+    /// not have is unknown.
+    pub(crate) fn row(&self, row: usize) -> Value {
+        match self {
+            Ret::Func(value) => value.clone(),
+            Ret::File(rows) => rows.get(row).cloned().unwrap_or_else(Value::unknown),
+        }
+    }
+
+    /// Every value it holds: for the probes.
+    pub(crate) fn values(&self) -> &[Value] {
+        match self {
+            Ret::Func(value) => std::slice::from_ref(value),
+            Ret::File(rows) => rows,
+        }
+    }
 }
 
 impl<'p> Lang for TypeScript<'p> {
@@ -616,6 +809,9 @@ impl<'p> Lang for TypeScript<'p> {
     const BASIS: Basis = Basis::Type;
     type Func = Func<'p>;
     type Key = Key;
+    /// What a context returns (TC6, `10-tc6` §2): the join of its `return`s' values, or unknown (the layer off, a body the table cannot say).
+    type Ret = Ret;
+    type Counts = Counts<'p>;
 
     fn describe(&self, f: Self::Func) -> DefInfo {
         let info = self.sem.describe(f, self.style);
@@ -629,14 +825,118 @@ impl<'p> Lang for TypeScript<'p> {
         self.keys.borrow().digest(*key)
     }
 
-    fn walk(&mut self, f: Self::Func, key: &Self::Key, cancel: &Cancel) -> Summary<Self> {
+    /// "Nothing yet" (`09-return-values` §5 rule 1, §11.1): its own value, the bottom of every join, not data. Never unknown: an early unknown would stay.
+    fn pending(&self) -> Ret {
+        Ret::Func(Value::nothing())
+    }
+
+    fn widest(&self) -> Ret {
+        Ret::Func(Value::wide())
+    }
+
+    /// A round's value joined with the last (`09-return-values` §5, D92): an object cut at the depth limit is written as less than the object that held it
+    /// (`wrap(e)` with `e.cause` an object two deep), so the walk's own value can go down, and a group whose value goes up and down never settles.
+    ///
+    /// For a file the join is row by row; a `Func` against a file's rows is that value in every row (`Ret::row`), so "nothing yet" joined with the first round is
+    /// the first round.
+    fn grow(&self, last: &Ret, next: Ret) -> Ret {
+        match (last, next) {
+            (Ret::Func(last), Ret::Func(next)) => Ret::Func(join(self, last, &next)),
+            (last, Ret::File(next)) => Ret::File(
+                next.iter()
+                    .enumerate()
+                    .map(|(row, next)| join(self, &last.row(row), next))
+                    .collect(),
+            ),
+            (Ret::File(last), Ret::Func(next)) => {
+                Ret::File(last.iter().map(|last| join(self, last, &next)).collect())
+            }
+        }
+    }
+
+    /// Add what a drawn context's walk counted (`09-return-values` §5.1). The only place that writes `notes`, `handed`, `emptied`, `replaced` and `defs_walked`
+    /// for a walk. In the order the contexts are drawn, breadth-first from the entries: a context walked only for its value is in none of these.
+    fn count(&self, counts: &Counts<'p>) {
+        let mut notes = self.notes.borrow_mut();
+        for (&key, &n) in &counts.walk {
+            add_to(&mut notes, key, n);
+        }
+        // what the body has: the same in every context of the def, so the first context drawn of the def counts it
+        let first = counts
+            .def
+            .is_none_or(|def| self.defs_walked.borrow_mut().insert(def));
+        if first {
+            for (&key, &n) in &counts.body {
+                add_to(&mut notes, key, n);
+            }
+        }
+        drop(notes);
+        Self::merge_handed(&mut self.handed.borrow_mut(), counts.handed.clone());
+        self.emptied
+            .borrow_mut()
+            .extend(counts.emptied.iter().cloned());
+        self.replaced
+            .borrow_mut()
+            .extend(counts.replaced.iter().cloned());
+    }
+
+    fn probe_show(&self, f: Self::Func, key: &Self::Key, ret: Option<&Ret>) -> String {
+        let digest = self.digest(key);
+        let name = self.sem.describe(f, self.style).qname;
+        match ret {
+            Some(ret) => {
+                // an object is a number into the table; a probe wants its members too
+                let objects: Vec<String> = ret
+                    .values()
+                    .iter()
+                    .flat_map(|value| value.known())
+                    .filter_map(|one| match one {
+                        One::Object(id) => {
+                            let data = self.nested.borrow().object(*id).clone();
+                            Some(format!("{id:?} = {data:?}"))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                format!(
+                    "{name} @{:02x}{:02x}{:02x}{:02x} = {ret:?} {objects:?}",
+                    digest[0], digest[1], digest[2], digest[3]
+                )
+            }
+            None => format!(
+                "{name} @{:02x}{:02x}{:02x}{:02x}",
+                digest[0], digest[1], digest[2], digest[3]
+            ),
+        }
+    }
+
+    fn probe_callable(&self, ret: &Ret) -> bool {
+        ret.values().iter().any(|value| {
+            value
+                .known()
+                .iter()
+                .any(|one| !matches!(one, One::Undefined))
+        })
+    }
+
+    fn walk(
+        &self,
+        f: Self::Func,
+        key: &Self::Key,
+        ask: &dyn Ask<Self>,
+        cancel: &Cancel,
+    ) -> Summary<Self> {
         #[cfg(test)]
-        self.walked.push((f, *key));
+        self.walked.borrow_mut().push((f, *key));
+        #[cfg(feature = "__testing")]
+        crate::probe::walked();
         // the layer on: this body's table, read once per program and kept (`Sem::flow`); off, nothing is read at all
         let def = self.sem.def_id(f);
-        // this walk is the def's first in the request, or a later one under another key: body notes count in the first only
-        let first = self.defs_walked.borrow_mut().insert(def);
-        self.first_walk.set(first);
+        // what this walk counts goes into a value of its own, returned in the summary
+        self.walking.borrow_mut().push(Counts {
+            def: Some(def),
+            ..Counts::none()
+        });
         let env = self.layer.and_then(|_| World::flow(self, def)).map(|flow| {
             // what reading the table met of a kind the views do not handle, said at every walk as `walk::body` says the body's own
             self.note_body_n(UNHANDLED_KEY, flow.unhandled);
@@ -645,9 +945,23 @@ impl<'p> Lang for TypeScript<'p> {
             }
             Env::new(flow, def, self.keys.borrow().data(*key).clone())
         });
-        let summary = walk::body(self, f, env.as_ref(), cancel);
-        // outside a walk again
-        self.first_walk.set(true);
+        // the walk's own world: this language, and the handle that answers what other contexts return (`10-tc6` §4)
+        let walking = Walking::new(self, ask, f);
+        let mut summary = walk::body(&walking, f, env.as_ref(), cancel);
+        // what this context gives back. Evaluated before the counts are taken, so what evaluating it counts is this walk's. A cut summary is never reused.
+        // With `Caps::FILES` a file's own code gives back its variables (`10-tc6` §5), solved in this walk's env like any body's rows; a function, the join of its `return`s.
+        summary.returns = match (&env, summary.cut) {
+            (Some(env), None) if def.index().is_none() => file_rows(&walking, env),
+            (Some(env), None) => Ret::Func(returned(&walking, env)),
+            _ => Ret::Func(Value::unknown()),
+        };
+        #[cfg(feature = "__testing")]
+        crate::probe::gave(def, *key, summary.returns.values());
+        summary.counts = self
+            .walking
+            .borrow_mut()
+            .pop()
+            .expect("the counts this walk pushed");
         summary
     }
 }
@@ -692,6 +1006,8 @@ pub(crate) fn graph_and_walk(
     let walked = crate::testing::Walked {
         emptied: solver.lang().emptied_sites(),
         replaced: solver.lang().replaced_sites(),
+        solve: solver.report(),
+        asks: crate::probe::take(),
     };
     Some((graph, walked))
 }
@@ -715,6 +1031,8 @@ fn graph_solved<'p>(
         Entry::File => sem.file_entry(file)?,
         _ => return None,
     };
+    #[cfg(feature = "__testing")]
+    let _ = crate::probe::take();
     let lang = TypeScript::new(sem, opts.marker).with_layer(opts.precision.layer());
     // what the walk of a body says it counted is in `lang`'s notes; what the request itself met (a class entry's construction) is said here
     let ((solver, mut graph), unhandled) = counted(|| {
@@ -1092,7 +1410,16 @@ impl fmt::Display for Breakdown {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    /// The handle of a test that walks one body alone: nothing is asked of it.
+    pub(crate) struct Nothing;
+
+    impl analyzer_core::solve::Ask<TypeScript<'_>> for Nothing {
+        fn returns(&self, _: Func<'_>, _: &KeyId) -> Option<super::Ret> {
+            None
+        }
+    }
+
     use std::collections::HashSet;
     use std::path::Path;
 
@@ -1189,6 +1516,7 @@ mod tests {
                 | Caps::RELEVANCE
                 | Caps::OBJECTS
                 | Caps::INSTANCES
+                | Caps::RETURNS
         );
     }
 
@@ -1199,18 +1527,58 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/two-keys");
         let sem = Sem::open(&root, Path::new("src/main.ts")).unwrap();
         let run = sem.entry("src/main.ts", "run", 0, STYLE).unwrap();
-        let mut lang = TypeScript::new(&sem, STYLE);
+        let lang = TypeScript::new(&sem, STYLE);
         let said = |lang: &TypeScript<'_>, key: &str| lang.notes.borrow().get(key).copied();
-        Lang::walk(&mut lang, run, &KeyId::OPEN, &Cancel::new());
+        // the solver adds what a walk counted where its context is drawn (`Lang::count`): this plays that part
+        let walk = || {
+            let summary = Lang::walk(&lang, run, &KeyId::OPEN, &Nothing, &Cancel::new());
+            lang.count(&summary.counts);
+        };
+        walk();
         assert_eq!(said(&lang, "uncovered_bind"), Some(1), "the first walk");
         // the same def again: its own `bind` is not counted twice
-        Lang::walk(&mut lang, run, &KeyId::OPEN, &Cancel::new());
+        walk();
         assert_eq!(said(&lang, "uncovered_bind"), Some(1), "a later walk");
         // outside a walk: the flag is back, so a body note counts, and a context's note always does
         lang.note_body("probe_body");
         lang.note_walk("probe_walk");
         assert_eq!(said(&lang, "probe_body"), Some(1), "outside a walk");
         assert_eq!(said(&lang, "probe_walk"), Some(1));
+    }
+
+    /// `09-return-values` §5.1: a walk writes nothing into the language; `count` adds what its summary carries. With two summaries of one def, the one walked
+    /// second counted first (the breadth-first order need not be the order of the walks), the def's body notes are counted once, by whichever is counted first,
+    /// and every summary's own notes are counted.
+    #[test]
+    fn counts_are_added_by_count_and_a_def_s_body_notes_only_once() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/two-keys");
+        let sem = Sem::open(&root, Path::new("src/main.ts")).unwrap();
+        let run = sem.entry("src/main.ts", "run", 0, STYLE).unwrap();
+        let lang = TypeScript::new(&sem, STYLE);
+        let said = |key: &str| lang.notes.borrow().get(key).copied();
+        let walk = || Lang::walk(&lang, run, &KeyId::OPEN, &Nothing, &Cancel::new());
+        // two walks of one def, in this order; each notes the body's `uncovered_bind`; each also did something of its own
+        let mut first = walk();
+        let mut second = walk();
+        first.counts.walk.insert("probe_first", 1);
+        second.counts.walk.insert("probe_second", 1);
+        assert_eq!(
+            lang.notes.borrow().len(),
+            0,
+            "a walk counts nothing in the language"
+        );
+        assert!(lang.emptied.borrow().is_empty() && lang.defs_walked.borrow().is_empty());
+        assert_eq!(first.counts.body.get("uncovered_bind"), Some(&1));
+        assert_eq!(second.counts.body.get("uncovered_bind"), Some(&1));
+        // the second walk is the first to be drawn
+        lang.count(&second.counts);
+        assert_eq!(said("uncovered_bind"), Some(1));
+        assert_eq!(said("probe_second"), Some(1));
+        assert_eq!(said("probe_first"), None);
+        lang.count(&first.counts);
+        assert_eq!(said("uncovered_bind"), Some(1), "the body counted once");
+        assert_eq!(said("probe_first"), Some(1), "its own notes counted");
+        assert_eq!(said("probe_second"), Some(1));
     }
 
     #[test]
@@ -1221,8 +1589,8 @@ mod tests {
             let f = sem
                 .entry("src/main.ts", "constArrowCalled", 0, STYLE)
                 .unwrap();
-            let mut lang = TypeScript::new(&sem, STYLE).with_layer(layer);
-            Lang::walk(&mut lang, f, &KeyId::OPEN, &Cancel::new());
+            let lang = TypeScript::new(&sem, STYLE).with_layer(layer);
+            Lang::walk(&lang, f, &KeyId::OPEN, &Nothing, &Cancel::new());
             // `def_id` gives a file a number; it does not read a table
             sem.has_flow(sem.def_id(f))
         };

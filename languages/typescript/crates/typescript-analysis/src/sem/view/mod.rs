@@ -77,10 +77,11 @@ macro_rules! view {
 
 view! {
     /// A node that has an expression: the engine's `expression` handles each of these kinds. It answers `Some` for all of them but `JsxExpression`, which
-    /// holds none in `{}` (an empty attribute or child).
+    /// holds none in `{}` (an empty attribute or child), and for a `ReturnStatement` with none (`return;`).
     HasExpression: PropertyAccessExpression | ElementAccessExpression | ParenthesizedExpression | CallExpression | NewExpression
         | ExpressionWithTypeArguments | ComputedPropertyName | NonNullExpression | TypeAssertionExpression | AsExpression
         | SatisfiesExpression | AwaitExpression | SpreadAssignment | Decorator | JsxExpression | JsxSpreadAttribute | SpreadElement
+        | ReturnStatement
 }
 
 impl HasExpression {

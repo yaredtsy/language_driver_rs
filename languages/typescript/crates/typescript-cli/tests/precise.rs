@@ -39,6 +39,27 @@ fn stderr(out: &Output) -> String {
     String::from_utf8(out.stderr.clone()).unwrap()
 }
 
+/// The text with the number of `summaries reused` (`reuse_hits` in the graph print, and `value_walks`) masked. The count of reuses is a cost, not an answer: a value walk
+/// (the layer on) moves a walk into a reuse, so it differs between `--engine-only` and `--precise`. The tree, the edges and every
+/// other line must stay equal.
+fn mask_reuse(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            if line.contains("summaries reused")
+                || line.contains("reuse_hits")
+                || line.contains("value_walks")
+            {
+                line.chars()
+                    .map(|c| if c.is_ascii_digit() { '#' } else { c })
+                    .collect()
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<String>>()
+        .join("\n")
+}
+
 /// Splits the `Debug` text of a graph at the `language: { … }` block of `stats`: the text with the block cut out, and the
 /// block's entries as `(name, number)` lines. An empty block prints as `language: {},` on one line; a full one prints one
 /// `"name": n,` line per entry between `language: {` and `},`. Any other shape is a failure of this test, not a guess.
@@ -102,12 +123,24 @@ fn precise_prints_what_engine_only_prints() {
             if flags == ["--graph"] {
                 let (plain_rest, plain_language) = split_language(&stdout(&plain));
                 let (precise_rest, precise_language) = split_language(&stdout(&precise));
-                assert_eq!(plain_rest, precise_rest, "stdout outside language: {at}");
+                assert_eq!(
+                    mask_reuse(&plain_rest),
+                    mask_reuse(&precise_rest),
+                    "stdout outside language: {at}"
+                );
                 assert_keeps_entries(&plain_language, &precise_language, &at);
             } else {
-                assert_eq!(stdout(&plain), stdout(&precise), "stdout: {at}");
+                assert_eq!(
+                    mask_reuse(&stdout(&plain)),
+                    mask_reuse(&stdout(&precise)),
+                    "stdout: {at}"
+                );
             }
-            assert_eq!(stderr(&plain), stderr(&precise), "stderr: {at}");
+            assert_eq!(
+                mask_reuse(&stderr(&plain)),
+                mask_reuse(&stderr(&precise)),
+                "stderr: {at}"
+            );
         }
     }
 }

@@ -9,11 +9,12 @@ the context layer
 ├── 5. the rules
 ├── 6. the precision policy  (the table every fixture follows)
 ├── 7. limits: what widens, and what cuts
-├── 8. closures: one decision to make  (Q-RC1)
+├── 8. closures: where their calls show  (D54)
 ├── 9. not built: possible implementations  (D36)
 ├── 10. which file changes in which phase
 ├── 11. how it is tested
-└── 12. the engine's MIR (an option RC0 decides), and a value nobody passed (D60)  (added 2026-11-24)
+├── 12. the engine's MIR (an option RC0 decides), and a value nobody passed (D60)  (added 2026-11-24)
+└── 13. what TypeScript's layer settled since  (added 2026-12-22: read it before any RC phase)
 ```
 
 **Not scheduled** (D3; the roadmap's "measure first"). This is the design layer 1 is built to receive. Each phase has a file of its own;
@@ -109,9 +110,9 @@ pub(crate) struct Key<'p> {
   is always the open key.
 - **Keys are closed.** A `Ty` in a key mentions no type parameter of any function. If a caller's own slot is `None`, what it passes on
   is `None` too. That is what makes a key meaningful away from the caller that built it (rule 1 of §5).
-- **The digest** is a hash of a canonical text of the key: for a type, its path from the crate root with its arguments; for a closure,
+- **The digest** is core's `graph::digest` (XXH3-128 of a value written as canonical JSON; D57) of a canonical form of the key: for a type, its path from the crate root with its arguments; for a closure,
   its enclosing def and its number in source order. Never an engine id, a memory address or a hash-map order (rule 9). S-RC1 decides how
-  the text is produced.
+  a type becomes that text.
 - Const generics and lifetimes are not in the key. Lifetimes never change which function is called; const generics could in theory
   (an impl for `[T; 3]` only), and are a listed limit.
 
@@ -184,12 +185,12 @@ Rule 5 has a test of its own (§11), and it is the reason this layer can be rele
 | a trait's default method | walked per `Self` | RC1 |
 | associated functions and consts through a parameter (`W::new()`) | the impl's, per caller | RC1 |
 | a function item or a closure passed where `F: Fn*` is expected | `F` is in the key like any type | RC2 |
-| `if`, `match`, `if let`, `let else`, `?` | conditions are not evaluated. Every arm starts from the state before it; the arms are joined after | RC3 |
-| a `let` or an assignment to a local | replaces what the local held (a later binding wins, on one path) | RC3 |
-| loops | the body is walked until the state at its head stops changing (sets only grow and are capped), then joined with "did not run". Stricter than pylspt's single pass, because of rule 6 | RC3 |
+| `if`, `match`, `if let`, `let else`, `?` | conditions are not evaluated; what every arm assigns is joined | RC3 |
+| a `let` or an assignment to a local | a `let` makes a new local; an assignment adds to what the local may hold, for the whole body (RS-M14) | RC3 |
+| loops | no rule of their own: an assignment inside one is joined like any other (RS-M14) | RC3 |
 | shadowing | a new local; the engine tells them apart | RC3 |
 | `&x`, `&mut x`, `*x`, parentheses, `as` between pointer kinds, a block's tail, `Box::new(x)` **before** the coercion | transparent: the value of `x` | RC3 |
-| a `&mut` to a tracked local passed to a call, or written through | the local is `Unknown` from there on, on that path. Counted `value_lost_mut_borrow` | RC3; refined in RC6 |
+| a `&mut` to a tracked local passed to a call, or written through | the local is `Unknown` in the whole body (RS-M14). Counted `value_lost_mut_borrow` | RC3; refined in RC6 |
 | a tracked value moved into a closure | the closure's body sees the value it had where the closure is written | RC3 |
 | the result of a call | `Unknown` before RC4; the callee's return value after | RC4 |
 | an erased parameter | starts from the key's slot | RC4 |
@@ -200,7 +201,7 @@ Rule 5 has a test of its own (§11), and it is the reason this layer can be rele
 | `Option`, `Vec`, `Arc`, `Rc`, `HashMap` … holding erased values | `Unknown` | RC6 (the wrapper rule) |
 | `RefCell`, `Mutex`, `Cell`, `OnceCell` holding erased values | `Unknown`: they can change through `&` | stays, unless RC6's numbers ask |
 | statics and consts of erased type | `Unknown` | RC6 |
-| recursion | a recursive call's return value is `Unknown` | RC6 (the fixpoint) |
+| recursion | a recursive call returns what the other paths return: the cycle is walked in rounds, in core (D91) | RC4 |
 | `unsafe` code, raw pointers, `transmute`, `Any::downcast` | `Unknown` | never |
 | const generics, specialization | not in the key | never, unless measured |
 
@@ -213,15 +214,21 @@ Rule 5 has a test of its own (§11), and it is the reason this layer can be rele
 | `KeyPolicy::max_behind` | precision | a larger set becomes `Unknown` | `value_widened_set` |
 | `KeyPolicy::field_depth` | precision | deeper fields are `Unknown` | `value_widened_depth` |
 | `Limits::max_contexts`, `max_depth`, the deadline, cancel | cost | cut, marked, not cached | core's `Stats.cuts` |
-| contexts **per function** | cost | a function that reaches the cap gets no further keys: later ones are cut, marked `Incomplete` | needs a `Cut` value in core, or reuses `MaxContexts` (decided in RC1) |
+| contexts **per function** | cost | a function that reaches the cap gets no further keys: later ones are cut, marked `Incomplete`. Built in core: `Limits::max_contexts_per_function`, off unless a language sets it (TypeScript: 64) | `Cut::MaxContextsPerFunction` |
+| walks made for a value, one inside the other | cost | past `Limits::max_nesting` (256, D92) the walk is cut | `Cut::MaxNesting` |
 
 A precision limit is a function of the key and the code, so two runs agree and results can be cached. Never make a per-function cap
 *widen* (fall back to the open key) instead of cut: which callers arrive first depends on the walk's order, and rule 3 forbids it.
 
-## 8. Closures: one decision to make
+## 8. Closures: where their calls show
 
 A closure is not a def (RS1), and in layer 1 its calls belong to the def it is written in (M13). When RC2 learns that `F` is *that*
-closure, what does `f()` inside `each` show? **Q-RC1.**
+closure, what does `f()` inside `each` show? This was **Q-RC1**.
+
+**Answered by D54 (owner, 2026-11-21): B, from the day a phase builds it. Until then A.** So RC2 is built with A, as written, and the
+closure phase follows it. D58 (2026-11-23) keeps TypeScript on A for now and looks at D54 again before moving anything, because a moved
+closure that leads back to its caller hides its calls (the tree marks recursion by function). Rust's phase waits for that second look.
+Bend has B built, in a narrower form. The comparison below is why it was a question.
 
 | | A: the closure stays with its writer (recommended) | B: the closure moves to its caller (Python's rule) |
 |---|---|---|
@@ -232,8 +239,8 @@ closure, what does `f()` inside `each` show? **Q-RC1.**
 | cost to build | none beyond RC2 | a second kind of summary (the closure's body under the invoking context), and a pass over the graph to remove what moved |
 
 A is the honest, cheap one: nothing is lost, nothing is counted twice, and layer 1's rule simply stays true. B is what a reader of
-callback-heavy code would like best, and its hard part is the same in TypeScript (C3). I recommend A now and B as a later phase designed
-once, for both languages, in `02-tree-rules/`. RS4 already tags each site with its closure, so B needs no change below `walk.rs`.
+callback-heavy code would like best, and its hard part is the same in TypeScript (TC7). B is designed once, for both languages, in
+`02-tree-rules/`. RS4 already tags each site with its closure, so B needs no change below `walk.rs`.
 
 Named functions do not have this question: `each(encode)` under RC2 shows `encode` under `each` (it is called there) **and** keeps the
 `[Passed]` edge under `main` (it is handed over there). D22 already says a def can have both.
@@ -251,12 +258,12 @@ that names the lost road says which part), not to list impls.
 
 | | `sem` | `walk.rs` | `env.rs` | `key.rs` | `calls.rs` | new | core |
 |---|---|---|---|---|---|---|---|
-| RC1 | `Ty`; substitution of a site; impl lookup | `callee_key` returns a real key; `resolve_from_env` answers `TypeParam`, `ImplTrait`, `SelfInTrait` | holds the context's `types` | `Key`, `KeyPolicy` | `digest`; `Options::precision` | | testkit: level per scenario |
+| RC1 | `Ty`; substitution of a site; impl lookup | `callee_key` returns a real key; `resolve_from_env` answers `TypeParam`, `ImplTrait`, `SelfInTrait` | holds the context's `types` | `Key`, `KeyPolicy` | `digest`; `Options::precision` | | testkit: level per scenario (**built**: `Levels::PreciseFor`) |
 | RC2 | callable types; closure refs | answers `FnParam`, `Closure` (called where known by type) | | callables are `Ty`s | | | |
-| RC3 | births (coercions); `sem.flow(f)`: the body as an owned list of events | interprets the events: bind, assign, branch, loop, site | locals → `Value`; `join` | | | `value.rs` | a site can say its `Basis` |
-| RC4 | parameter slots; the hidden type of `impl Trait` | arguments evaluated into the callee's key; a call's value | parameters start from the key | `erased` | | `ret.rs` | the solver hands return values back (a note first) |
+| RC3 | births (coercions); `sem.flow(f)`: the tracked locals and what is assigned to each, owned | resolves a site with the locals' values | locals → `Value`; `join` | | | `value.rs` | nothing (a basis per site waits, RS-M15) |
+| RC4 | parameter slots; the hidden type of `impl Trait` | arguments evaluated into the callee's key; a call's value | parameters start from the key | `erased` | | `ret.rs` | the solver hands return values back (**built**, D91) |
 | RC5 | fields of project types | field reads; record expressions | | `Value::Fields` in slots | | | |
-| RC6 | wrapper types; statics | the wrapper rule; effects | | | | | the fixpoint (from Python's solver, or Rust's own) |
+| RC6 | wrapper types; statics | the wrapper rule; effects | | | | | the fixpoint (**built**, with the return values, D91) |
 
 `lib.rs`, `rust-syntax`, `rust-cli`, the wire, the renderer and the driver do not change in any row.
 
@@ -269,7 +276,7 @@ that names the lost road says which part), not to list impls.
 | **no-reuse mode** (pylspt's): solve with memoization off, so every call walks its callee again, and compare the edge sets | rule 1: a summary really is a function of its key |
 | **determinism**: `assert_deterministic` on the precise graphs; digests equal across two processes | rule 9, and that no engine id leaked into a digest |
 | the context workspace's snapshots flip, phase by phase, from the layer-1 column of §2 to the precise one | each phase's proof |
-| scenarios at `Level::Precise`, **per scenario** | the shared definition of done; needs the testkit change of [`../02-architecture.md`](../02-architecture.md) §9 |
+| scenarios at `Level::Precise`, **per scenario** | the shared definition of done; `Levels::PreciseFor` in the testkit |
 | a real project before and after: contexts, walks, time, and each `open_*` counter | whether the phase was worth it; written in `ENGINE.md` |
 | the frozen `open_*` counts of every policy and context entry (`rust-analysis/tests/snapshots/trees/open_counts.txt`, from RS4 step 9b) | layer 1 never changes how open a site is by accident. A phase that closes sites **on purpose** edits that file in its own commit, and the review reads each changed line |
 
@@ -344,7 +351,8 @@ pub(crate) enum Step<'p> {
 and no state per path ([`03-typescript/12-context-layer/01`](../../03-typescript/12-context-layer/01-where-we-start.md)). If Rust
 takes that rule when this folder is read against TypeScript's (RC0's step 0), the order of statements stops mattering, and the first
 two rows of the table are no longer a gain: what is left for MIR is the births, the `&mut` test and the fields. So S-RC4 is answered
-after step 0, not before.
+after step 0, not before. **Step 0's first pass takes that rule (RS-M14, §13): the first two rows are out, and S-RC4 is about births, the
+`&mut` test and fields.**
 
 My recommendation: run S-RC4 and let its first number decide. MIR is worth its risks only if nearly every body that holds an erased
 local lowers on the three projects **and** the join to layer 1's sites is exact. Otherwise RC3 §2 stands as written, and this section
@@ -433,5 +441,42 @@ impl Pipe {
 
 RC0's S-RC5 measures how often an entry gains something: how many project types with an erased field have a `Default` or a `new`, and
 how many of those fields the init fills itself.
+
+## 13. What TypeScript's layer settled since
+
+This folder was written on 2026-11-12. TypeScript's layer was then designed, built and measured on real projects (TC0–TC5, on by default
+since `typescript-v0.4.0`; TC6, return values, under way). On 2026-12-22 the two were compared **by reading**, decision by decision. This
+is the first pass of RC0's step 0. Nothing here was run on Rust.
+
+### 13.1 What changes in this plan
+
+| TypeScript | For Rust |
+|---|---|
+| **One value per variable**, the join of everything assigned to it (D59, D67). The step that would follow the order of the code was counted first and not built | **Taken (RS-M14).** RC3 loses `Branch`, `Loop` and `Exit`; [RC3 §3.1](05-rc3-local-values.md) says what is left. Rust pays less for it than TypeScript: `let w = …` a second time is a new local, so the usual way to replace a value is still exact |
+| **One basis for the language** (D70) | **Taken (RS-M15).** RC3 step 4 waits |
+| **Return values are in core's solver** (D91): a context asked for its value while it is being walked answers "nothing yet", and the group is walked in rounds until no value changes | Q-RC3 is answered and RC6 B is mostly built. RC4 gives Rust a `Ret`; [RC4 §5](06-rc4-values-across-calls.md), [RC6 B](08-rc6-recursion-and-limits.md) |
+| **What a walk counted travels with its summary** (`Lang::Counts`), because a body can be walked more than once | Rust counts into a `RefCell` map while it walks (`calls.rs`, `notes`). Right today (one walk per context), and it would count twice from RC4 on. A step before RC4's first |
+| **A cap on contexts per function** is built in core, with its own cut | RC1 sets it. A cut there can take away calls that layer 1 shows, because the context is listed and not walked. So "never fewer edges" is asserted where nothing was cut, and the sweep reports the sites lost to a cut |
+| **The cost of a phase is measured, and is not a gate** (D62): the same sweep with the layer off and on, time and peak memory | Taken: each RC phase ends with it, through RS6-5's sweep |
+| **The layer is on by default** from the first tag that carries it, and the old answer stays selectable (D64) | The same is proposed for Rust: `Precision::Default` stays for good (RS-M12), the default flips at the first tag with an RC phase in it. The owner's, at that tag |
+| **A module variable made by a call** cost nine times the rest and was switched off until there is a cache that outlives a request (D93) | A warning for [RC6 C](08-rc6-recursion-and-limits.md): built behind its own switch, measured, then turned on |
+| **A function that the checker says cannot be there** is drawn, counted and marked (D61) | Rust's nearest case: a tracked type that has no impl of the trait it is behind. The compiler excludes it, so it is our mistake or `unsafe`. The lookup answers nothing, the site keeps the engine's answer, and it is counted (`value_without_impl`), which should stay 0 |
+
+### 13.2 What stays as this plan has it
+
+| TypeScript | Why Rust differs, or already agrees |
+|---|---|
+| a set carries `open`: the known members **and** something unknown (its engine's answer is drawn beside them) | Rust keeps rule 6, a set is complete or `Unknown`. In TypeScript the engine's answer beside a known one is often a second real function. In Rust it is the trait's declaration, a leaf, and beside `<Json as Writer>::write` it would only repeat "or another one". **To look at again** if S-RC5's or RC3's numbers show sets lost to one unknown arm |
+| a value before a declared type (D69) | it is about types that lie (`as any`). A closed site in Rust is exact (rule 4) |
+| an object handed to a library is open (D66); a method that may write its own object opens it (D68) | the borrow checker says it better: only a `&mut` can replace what is behind an erased type, so a `&` handed out changes nothing (§4) |
+| a key holds only what can bring a call (D72); no relevance by member (D71) | the same idea is RC1 §5 and RC4 §6, by parameter. By **field** it is not built here either until contexts are the cost |
+| a parameter's default is always joined (D72); a complete object that lacks a member empties the call (D73); a constructor's write replaces a field's initializer (D75) | Rust has no parameter defaults, no missing members, and no field without a value at birth |
+| a function a library made has a variant of its own (D56); stub rows (D82) | later, [RS6 §8](../04-default-resolver/07-rs6-after-the-tag.md) |
+
+### 13.3 What is still owed to step 0
+
+- Python's side: this pass read TypeScript's decisions, and Python's code only where a row needed it.
+- The digest: whether TypeScript's canonical key form can be shared, or only `graph::digest` itself.
+- The numbers TypeScript's `ENGINE.md` has for contexts per def, as a first guess for RC0's histogram.
 
 Next: [`02-rc0-spikes.md`](02-rc0-spikes.md)

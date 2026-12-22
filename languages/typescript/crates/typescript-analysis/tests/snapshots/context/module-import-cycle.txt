@@ -1,0 +1,26 @@
+== callX
+-- off
+callX
+edges:
+callX | x | unresolved function_typed_value
+-- on
+callX
+  work
+    x1
+edges:
+callX | x | call work
+callX | x | unresolved function_typed_value
+work | x1 | call x1
+== callY
+-- off
+callY
+edges:
+callY | y | unresolved function_typed_value
+-- on
+callY
+  other
+    y1
+edges:
+callY | y | call other
+callY | y | unresolved function_typed_value
+other | y1 | call y1

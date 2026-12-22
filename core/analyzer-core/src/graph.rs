@@ -95,6 +95,8 @@ pub enum Cut {
     /// A fixpoint over a group of recursive functions stopped at its round limit: a precision limit, not a cost one. The summary may
     /// have been refined further. Rule 10 asks for it to be marked and counted like any other.
     MaxRounds,
+    /// A walk made for a value was nested deeper than `Limits::max_nesting`: a cost limit.
+    MaxNesting,
 }
 
 impl Cut {
@@ -107,6 +109,7 @@ impl Cut {
             Cut::MaxDepth => "max_depth",
             Cut::MaxNodes => "max_nodes",
             Cut::MaxRounds => "max_rounds",
+            Cut::MaxNesting => "max_nesting",
         }
     }
 }
@@ -298,8 +301,16 @@ pub struct Stats {
     /// marker in two files, D34). A row given twice (same id, file and start) is one def and is not counted; a def given twice counts once.
     pub merged_defs: u64,
     pub unresolved: u64,
+    /// Walks made to answer a question about a value (`Ask::returns`), rounds of a group included. Also counted in `walks`. Left out of the serialized
+    /// output when 0, so a language that never asks serializes as before.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub value_walks: u64,
     /// A language's own counters.
     pub language: BTreeMap<String, u64>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Stats {
@@ -636,6 +647,7 @@ pub(crate) mod tests {
             Cut::MaxDepth,
             Cut::MaxNodes,
             Cut::MaxRounds,
+            Cut::MaxNesting,
         ];
         let names: Vec<&str> = all.iter().map(|c| c.as_str()).collect();
         assert_eq!(
@@ -647,7 +659,8 @@ pub(crate) mod tests {
                 "max_contexts_per_function",
                 "max_depth",
                 "max_nodes",
-                "max_rounds"
+                "max_rounds",
+                "max_nesting"
             ]
         );
     }

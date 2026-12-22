@@ -8,8 +8,7 @@ The plan is `docs/04-rust/04-default-resolver/05-rs4-calls.md` (§3 the sites, �
 engine's side of each row (what rust-analyzer answers, and the numbers) is in `../ENGINE.md`. This file says what was built (RS4 steps
 1–9b, reviewed by 2026-11-19).
 
-**Where a row is checked.** The last cell of a row is read by a test (`crates/rust-analysis/tests/policy.rs`, to be built; TypeScript's
-`typescript-analysis/tests/policy.rs` is the model), so it holds nothing but its words in backticks, in this grammar (the test reads the rows of this first table only, from its `| Row |` header to
+**Where a row is checked.** The last cell of a row is read by a test (`crates/rust-analysis/tests/policy.rs`), so it holds nothing but its words in backticks, in this grammar (the test reads the rows of this first table only, from its `| Row |` header to
 the first line that is not a row; the counters table at the end is not read):
 
 - **groups** separated by `; `;

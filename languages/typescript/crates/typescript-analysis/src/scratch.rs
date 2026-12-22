@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Every folder a test may ask `scratch` for.
-const NAMES: [&str; 8] = [
+const NAMES: [&str; 9] = [
     "seen-paths",
     "stamps",
     "during-a-build",
@@ -16,6 +16,7 @@ const NAMES: [&str; 8] = [
     "view-libs",
     "view-casts",
     "stubs-kept",
+    "flow-returns",
 ];
 
 /// The folder of `name`, empty, and canonical (the OS may spell the temp dir through a link, `/var` is `/private/var` on macOS, and the engine's paths are the

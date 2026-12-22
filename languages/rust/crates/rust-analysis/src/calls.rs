@@ -9,7 +9,7 @@ use std::fmt;
 
 use analyzer_core::edit::MarkerStyle;
 use analyzer_core::graph::{Basis, DefInfo, EdgeTo, Entry, Graph, StableDef};
-use analyzer_core::solve::{Budget, Cancel, Lang, Limits, Solver, Start, Summary};
+use analyzer_core::solve::{Ask, Budget, Cancel, Lang, Limits, Solver, Start, Summary};
 
 use crate::Project;
 use crate::env::Env;
@@ -81,6 +81,8 @@ impl<'p> Lang for Rust<'_, 'p> {
     const BASIS: Basis = Basis::Type;
     type Func = Func<'p>;
     type Key = Key;
+    type Ret = ();
+    type Counts = ();
 
     fn describe(&self, f: Self::Func) -> DefInfo {
         let info = self.sem.describe(f);
@@ -94,7 +96,19 @@ impl<'p> Lang for Rust<'_, 'p> {
         [0; 16]
     }
 
-    fn walk(&mut self, f: Self::Func, _key: &Self::Key, cancel: &Cancel) -> Summary<Self> {
+    fn pending(&self) {}
+
+    fn widest(&self) {}
+
+    fn count(&self, _: &()) {}
+
+    fn walk(
+        &self,
+        f: Self::Func,
+        _key: &Self::Key,
+        _ask: &dyn Ask<Self>,
+        cancel: &Cancel,
+    ) -> Summary<Self> {
         #[cfg(test)]
         walk::probe::walk(self.sem, f);
         walk::body(self, f, &Env, cancel)

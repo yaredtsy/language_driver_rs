@@ -221,11 +221,12 @@ dropped first (§3 point 4). `refresh` does the same by itself when the stamp of
 | | **tag `rust-v0.3.0`** | tier-3 conformance in the driver (`vnoc`) |
 
 **Layer 1 is complete in this repo (2026-11-20, fe29721).** RS1–RS5 built and reviewed; `languages/rust/docs/policy.md` is a test
-(`tests/policy.rs`, 43 row snapshots); swept on terminusdb and ruff (ENGINE.md, "Sweeps of real projects"). Left, none of it code here:
-the tags `rust-v0.2.0` and `rust-v0.3.0` (the owner's; v0.3.0 after tier-3 conformance in the vnoc driver). Later, decided and written
+(`tests/policy.rs`, 43 row snapshots); swept on terminusdb and ruff (ENGINE.md, "Sweeps of real projects"). It was tagged once,
+as `rust-v0.1.0` on `cdc4f42` (2026-11-23), not as the three tags the steps name. What came after the tag is
+[`07-rs6-after-the-tag.md`](07-rs6-after-the-tag.md). Later, decided and written
 down: the user's choice of the `cfg` set (D48, RS3 §3), build-time code (D39), `expand` tokens (D31).
 
-## 8. After the tag: two checks (proposed 2026-11-24, not scheduled)
+## 8. After the tag: two checks (proposed 2026-11-24; their place in the order is in [RS6 §2](07-rs6-after-the-tag.md))
 
 Both come from reading [blaze](https://github.com/indexable-inc/blaze) (2026-11-24), a Rust build tool whose first version sat on
 rust-analyzer as we do. Its main proof of an incremental result is one sentence: *the result after an edit equals the result of
@@ -243,4 +244,4 @@ starting from nothing*. Its list of what rust-analyzer's design costs a tool tha
 > its input, so it runs again, and everything that asked it is checked again. The check is cheap when the answer comes out the same,
 > but it is still a walk over the crate.
 
-Layer 1 ends here. Next: [`../05-context-layer/01-design.md`](../05-context-layer/01-design.md)
+Next: [`07-rs6-after-the-tag.md`](07-rs6-after-the-tag.md)

@@ -104,6 +104,9 @@ enum Repr {
         open: bool,
     },
     Wide,
+    /// "Nothing yet": the value of a context a cycle is still working out (`09-return-values` §5 rule 1 and 6, §11.1). The bottom of `join`, distinct from
+    /// `Set` with no member (data, which has meanings: a string has methods). Reading it gives it back.
+    Nothing,
 }
 
 impl Value {
@@ -123,6 +126,16 @@ impl Value {
         })
     }
 
+    /// "Nothing yet": the identity of `join`, and what every read of it answers (a member, a call, a `new`, a default of it). Where a value leaves the layer
+    /// it reads as data: no member, closed (`known` and `is_open` already say so).
+    pub(crate) fn nothing() -> Value {
+        Value(Repr::Nothing)
+    }
+
+    pub(crate) fn is_nothing(&self) -> bool {
+        matches!(self.0, Repr::Nothing)
+    }
+
     /// Too much to list.
     pub(crate) fn wide() -> Value {
         Value(Repr::Wide)
@@ -137,7 +150,7 @@ impl Value {
     pub(crate) fn known(&self) -> &[One] {
         match &self.0 {
             Repr::Set { known, .. } => known,
-            Repr::Wide => &[],
+            Repr::Wide | Repr::Nothing => &[],
         }
     }
 
@@ -146,6 +159,7 @@ impl Value {
         match &self.0 {
             Repr::Set { open, .. } => *open,
             Repr::Wide => true,
+            Repr::Nothing => false,
         }
     }
 
@@ -165,6 +179,9 @@ impl Value {
         if self.is_wide() {
             return Value::wide();
         }
+        if self.is_nothing() {
+            return Value::nothing();
+        }
         of_capped(
             self.known().iter().copied().filter(|member| *member != one),
             self.is_open(),
@@ -178,6 +195,9 @@ impl Value {
         if self.is_wide() {
             return Value::wide();
         }
+        if self.is_nothing() {
+            return Value::nothing();
+        }
         of_capped(
             self.known().iter().copied().filter(|one| !drop(*one)),
             true,
@@ -190,10 +210,13 @@ impl Value {
         if self.is_wide() {
             return Value::wide();
         }
+        if self.is_nothing() {
+            return Value::nothing();
+        }
         of_capped(self.known().iter().copied().map(f), self.is_open(), MAX_SET)
     }
 
-    /// The least value that holds both: wide if either is; else the union of the members, open if either is, wide past the cap. Pure: whoever joins counts
+    /// The least value that holds both: the other when one is "nothing yet"; wide if either is; else the union of the members, open if either is, wide past the cap. Pure: whoever joins counts
     /// `value_widened_set` when the result is wide and neither side was.
     pub(crate) fn join(&self, other: &Value) -> Value {
         join_capped(self, other, MAX_SET)
@@ -212,6 +235,13 @@ fn of_capped(known: impl IntoIterator<Item = One>, open: bool, cap: usize) -> Va
 }
 
 fn join_capped(a: &Value, b: &Value, cap: usize) -> Value {
+    // "nothing yet" is the identity: whatever the other is (data and unknown included)
+    if a.is_nothing() {
+        return b.clone();
+    }
+    if b.is_nothing() {
+        return a.clone();
+    }
     if a.is_wide() || b.is_wide() {
         return Value::wide();
     }
@@ -263,6 +293,7 @@ mod tests {
         if !values.contains(&Value::wide()) {
             values.push(Value::wide());
         }
+        values.push(Value::nothing());
         values
     }
 
@@ -313,9 +344,29 @@ mod tests {
         for a in &universe() {
             assert_eq!(join(a, &Value::wide()), Value::wide(), "{a:?}");
             assert_eq!(join(&Value::wide(), a), Value::wide(), "{a:?}");
-            assert_eq!(&join(a, &Value::data()), a, "{a:?}");
-            assert_eq!(&join(&Value::data(), a), a, "{a:?}");
+            // "nothing yet" is below data: `join(nothing, data)` is data (the other law, `nothing_yet_is_the_identity_of_join_and_is_not_data`)
+            if !a.is_nothing() {
+                assert_eq!(&join(a, &Value::data()), a, "{a:?}");
+                assert_eq!(&join(&Value::data(), a), a, "{a:?}");
+            }
         }
+    }
+
+    /// "Nothing yet" is the identity of `join`, on every value of the universe (data, unknown and wide included), and not data.
+    #[test]
+    fn nothing_yet_is_the_identity_of_join_and_is_not_data() {
+        for a in &universe() {
+            assert_eq!(&join(a, &Value::nothing()), a, "{a:?}");
+            assert_eq!(&join(&Value::nothing(), a), a, "{a:?}");
+        }
+        assert_ne!(Value::nothing(), Value::data());
+        assert_ne!(Value::nothing(), Value::unknown());
+        assert!(Value::nothing().known().is_empty() && !Value::nothing().is_open());
+        assert!(!Value::nothing().is_wide() && Value::nothing().is_nothing());
+        // the shapes that keep a value keep it
+        assert_eq!(Value::nothing().without(f(0)), Value::nothing());
+        assert_eq!(Value::nothing().map(|one| one), Value::nothing());
+        assert_eq!(Value::nothing().opened_without(|_| true), Value::nothing());
     }
 
     #[test]

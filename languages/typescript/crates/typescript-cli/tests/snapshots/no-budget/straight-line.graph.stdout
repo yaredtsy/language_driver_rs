@@ -502,6 +502,7 @@ Graph {
         frontier: 0,
         merged_defs: 0,
         unresolved: 0,
+        value_walks: 0,
         language: {},
     },
 }

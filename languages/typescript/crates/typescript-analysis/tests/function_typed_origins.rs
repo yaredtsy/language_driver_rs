@@ -8,7 +8,7 @@ mod common;
 use std::path::Path;
 
 use common::{call_graph, cases, open_project};
-use typescript_analysis::{Cancel, Entry, Project};
+use typescript_analysis::{Budget, Cancel, Entry, Options, Project, Session};
 
 const KEYS: [&str; 4] = [
     "function_typed_value_from_parameter",
@@ -95,4 +95,35 @@ fn the_four_add_up_to_the_total_for_every_policy_entry_and_scenario() {
         }
     }
     assert!(with_some > 5, "only {with_some} cases have one");
+}
+
+/// A body walked for its value and not drawn has no edge in the graph and nothing in its counts (`09-return-values` §5.1): at depth 1 `make` is read for what it
+/// returns, and its `later()` is in neither. Drawn, it is one of each.
+#[test]
+fn a_body_walked_only_for_its_value_counts_no_origin() {
+    let root = common::tests_dir().join("fixtures/counted-when-drawn");
+    let session =
+        Session::open(&root, Path::new("src/main.ts"), Options::new(common::STYLE)).unwrap();
+    let at = |depth: Option<u32>| {
+        let graph = session
+            .graph(
+                "src/main.ts",
+                &Entry::Def {
+                    qualname: "main",
+                    occurrence: 0,
+                },
+                &Budget::new(depth, None),
+                &Cancel::new(),
+            )
+            .unwrap();
+        let language = |key: &str| graph.stats.language.get(key).copied().unwrap_or(0);
+        (
+            graph.stats.value_walks,
+            KEYS.map(language),
+            language("function_typed_value"),
+        )
+    };
+    // the default precision is the layer's, which is what asks `make` for its value
+    assert_eq!(at(Some(1)), (1, [0, 0, 0, 0], 0));
+    assert_eq!(at(None), (1, [0, 0, 0, 1], 1));
 }
