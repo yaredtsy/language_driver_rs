@@ -167,11 +167,11 @@ impl World for Walking<'_, '_> {
         World::object_data(self.lang, id)
     }
 
-    /// With `RETURNS` on, a variable of a file is asked of that file's context through the handle (`10-tc6` §5): the row of the variable in what `(file, open
-    /// key)` returns, final or the value so far inside a cycle. Nothing of a file's env is kept across walks (`09-return-values` §6.1). With it off, the env the
-    /// language keeps for the request (`TypeScript::module_value`).
+    /// Behind `Caps::FILES` (with `RETURNS`; step 6, off by default, D93): a variable of a file is asked of that file's context through the handle (`10-tc6`
+    /// §5): the row of the variable in what `(file, open key)` returns, final or the value so far inside a cycle. Nothing of a file's env is kept across walks
+    /// (`09-return-values` §6.1). Otherwise, the env the language keeps for the request (`TypeScript::module_value`).
     fn module_value(&self, var: VarId) -> Value {
-        if !self.lang.knows(Caps::RETURNS) {
+        if !self.lang.asks_files() {
             return World::module_value(self.lang, var);
         }
         let Some(row) = World::flow(self.lang, var.def).and_then(|flow| flow.var_index(var.at))
@@ -196,8 +196,9 @@ impl World for Walking<'_, '_> {
         }
     }
 
+    /// Only when files are asked (`Caps::FILES`, step 6, off by default, D93).
     fn files_read_files(&self) -> bool {
-        self.lang.knows(Caps::RETURNS)
+        self.lang.asks_files()
     }
 
     fn member(&self, class: DefId, name: &str) -> MemberOf {

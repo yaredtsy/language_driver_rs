@@ -74,14 +74,28 @@ impl Precision {
     pub(crate) fn layer(self) -> Option<Caps> {
         match self {
             Precision::Default => None,
-            // a probe of the measures (`TS_PROBE_NO_RETURNS=1`, only in a build with `__testing`): TC5's layer, with `Caps::RETURNS` off
-            #[cfg(feature = "__testing")]
-            Precision::Precise if std::env::var_os("TS_PROBE_NO_RETURNS").is_some() => {
-                Some(Caps::BUILT - Caps::RETURNS)
+            Precision::Precise => {
+                let caps = Caps::BUILT;
+                #[cfg(feature = "__testing")]
+                let caps = probed(caps);
+                Some(caps)
             }
-            Precision::Precise => Some(Caps::BUILT),
         }
     }
+}
+
+/// The probes of the measures, only in a build with `__testing`: `TS_PROBE_FILES=1` adds `Caps::FILES` (step 6, off by default, D93), and
+/// `TS_PROBE_NO_RETURNS=1` takes `Caps::RETURNS` away (TC5's layer). With both set the layer is TC5's: `FILES` does nothing without `RETURNS`
+/// (`TypeScript::asks_files`).
+#[cfg(feature = "__testing")]
+fn probed(mut caps: Caps) -> Caps {
+    if std::env::var_os("TS_PROBE_FILES").is_some() {
+        caps |= Caps::FILES;
+    }
+    if std::env::var_os("TS_PROBE_NO_RETURNS").is_some() {
+        caps -= Caps::RETURNS;
+    }
+    caps
 }
 
 /// The cap on contexts per function (`docs/03-typescript/12-context-layer/03-design.md` §12): Python's `contexts_per_func`.
@@ -137,7 +151,8 @@ pub(crate) struct TypeScript<'p> {
     /// Every list of captured variables of this request (`nested.rs`): a `One::Closure` is a number into it.
     nested: RefCell<Nested>,
     /// The env of each file's own code that a variable of it was asked of (`World::module_value`): made once per request, under the open key, and solved once.
-    /// Looked up, never iterated (rule 9). An `Rc`, so the map's borrow is released before the env is evaluated.
+    /// Used unless files are asked (`asks_files`, off by default, D93). Looked up, never iterated (rule 9). An `Rc`, so the map's borrow is released before the
+    /// env is evaluated.
     modules: RefCell<FxHashMap<DefId, Rc<Env>>>,
     /// What the engine said of each site of each def (`TypeScript::callee_with_facts`), kept for the request when the layer runs: a fact of the program, asked
     /// again at every context of the same def. Looked up, never iterated (rule 9).
@@ -283,6 +298,12 @@ impl<'p> TypeScript<'p> {
     /// Whether the context layer runs with all of `caps`.
     pub(crate) fn knows(&self, caps: Caps) -> bool {
         self.layer.is_some_and(|layer| layer.contains(caps))
+    }
+
+    /// Whether a file's context is asked for the values of its variables (TC6 step 6): the layer knows `RETURNS` and `FILES`. `FILES` is off by default (D93),
+    /// and then a variable of a file is read from the env this language keeps for the request (`modules`). Everything that depends on it asks here.
+    pub(crate) fn asks_files(&self) -> bool {
+        self.knows(Caps::RETURNS | Caps::FILES)
     }
 
     /// The number of the key that holds `data`, interned in this request's `Keys`. A def in it is named by the id the graph gives it. A key that names a def
@@ -725,10 +746,11 @@ fn returned(world: &Walking<'_, '_>, env: &Env) -> Value {
     }
 }
 
-/// What the context of a file's own code gives back: the value of each row of its table (`Flow::vars`), solved in its walk's env. Unknown when the layer does not
-/// know `RETURNS` (nothing reads it then: `World::module_value` takes the other way).
+/// What the context of a file's own code gives back: the value of each row of its table (`Flow::vars`), solved in its walk's env. Behind `Caps::FILES` (step 6,
+/// off by default, D93): when files are not asked (`TypeScript::asks_files`) it is unknown and the rows are not solved (nothing reads it then:
+/// `World::module_value` takes the other way).
 fn file_rows(world: &Walking<'_, '_>, env: &Env) -> Ret {
-    if !world.knows(Caps::RETURNS) {
+    if !world.asks_files() {
         return Ret::Func(Value::unknown());
     }
     Ret::File(crate::eval::variables(world, env))
@@ -736,12 +758,14 @@ fn file_rows(world: &Walking<'_, '_>, env: &Env) -> Ret {
 
 /// What a context gives back (`09-return-values` §6.1, `10-tc6` §5): a function's value, or, for a file's own code, the value of each of its variables.
 ///
+/// The second is step 6's and is behind `Caps::FILES`, off by default (D93): then no file's walk answers `File`.
+///
 /// Why one type for both: the solver's `Lang::Ret` is one type per language, and a file's code is a context like a function's (`Entry::File` is a `Func` with no
 /// outline index). A variable of a file is asked **through the handle**, like a return value, so a value read inside a cycle is the value so far and nothing
 /// is kept past the walk that read it.
 ///
 /// "Nothing yet" and "widest" need no variant of their own: `pending()` is `Func(nothing)` and `widest()` is `Func(wide)`, and a `Func` read as a file means "this
-/// value in every row" (`Ret::row`). A file's walk always answers `File`.
+/// value in every row" (`Ret::row`). With `FILES` on, a file's walk that is not cut answers `File`.
 ///
 /// > 🦀 `Arc<[Value]>` is a shared slice: cloning a `Ret` (the solver keeps one per context and hands copies to askers) copies a pointer, not the rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -924,7 +948,7 @@ impl<'p> Lang for TypeScript<'p> {
         let walking = Walking::new(self, ask, f);
         let mut summary = walk::body(&walking, f, env.as_ref(), cancel);
         // what this context gives back. Evaluated before the counts are taken, so what evaluating it counts is this walk's. A cut summary is never reused.
-        // A file's own code gives back its variables (`10-tc6` §5), solved in this walk's env like any body's rows; a function, the join of its `return`s.
+        // With `Caps::FILES` a file's own code gives back its variables (`10-tc6` §5), solved in this walk's env like any body's rows; a function, the join of its `return`s.
         summary.returns = match (&env, summary.cut) {
             (Some(env), None) if def.index().is_none() => file_rows(&walking, env),
             (Some(env), None) => Ret::Func(returned(&walking, env)),

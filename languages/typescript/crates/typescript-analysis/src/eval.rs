@@ -65,8 +65,9 @@ pub(crate) trait World {
     /// The value of `var`, a variable of a file's own code (`DefId::index` is `None`): its row of that file's table, solved under the open key, kept for the
     /// request. Unknown when the file has no table.
     fn module_value(&self, var: VarId) -> Value;
-    /// Whether the code of one file reads a variable of another file through `module_value` (TC6 step 6: a walk asks that file's context through the solver, and an
-    /// import cycle is a group). A world with no walk to ask through says no, and a variable of another file is unknown there, counted `module_reads_module`.
+    /// Whether the code of one file reads a variable of another file through `module_value` (TC6 step 6, behind `Caps::FILES`, off by default, D93: a walk asks
+    /// that file's context through the solver, and an import cycle is a group). Otherwise, and in a world with no walk to ask through, no: a variable of another
+    /// file is unknown there, counted `module_reads_module`.
     fn files_read_files(&self) -> bool {
         false
     }
@@ -874,8 +875,8 @@ fn function(world: &dyn World, env: &Env, def: DefId, vars: Vars) -> Value {
 
 /// The value of a variable: of a row of this body's table when the layer knows `LOCALS`; of a variable of a def around, the key's entry for it when the layer
 /// knows `CAPTURES`; of a variable at the top of a file, when the layer knows `MODULES`, the world's answer (`World::module_value`) from a function, and unknown
-/// from a file's own code (one module's value does not read another's: counted `module_reads_module`); unknown otherwise (with the bit off the layer is the
-/// one before it, which had no value for that name).
+/// from a file's own code (one module's value does not read another's: counted `module_reads_module`) unless files read files (`World::files_read_files`, step
+/// 6, off by default); unknown otherwise (with the bit off the layer is the one before it, which had no value for that name).
 fn variable(world: &dyn World, env: &Env, id: VarId, vars: Vars) -> Value {
     if id.def == env.def {
         if !world.knows(Caps::LOCALS) {
@@ -903,7 +904,7 @@ fn variable(world: &dyn World, env: &Env, id: VarId, vars: Vars) -> Value {
     Value::unknown()
 }
 
-/// The value of every row of `env`'s table, solved the first time and kept for the walk (`Env::vars`): what a file's own code gives back (`calls::file_rows`).
+/// The value of every row of `env`'s table, solved the first time and kept for the walk (`Env::vars`): what a file's own code gives back with `Caps::FILES` (`calls::file_rows`).
 pub(crate) fn variables(world: &dyn World, env: &Env) -> Arc<[Value]> {
     env.vars
         .get_or_init(|| solve(world, env))

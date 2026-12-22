@@ -31,7 +31,7 @@ fn snapshot_path(id: &str) -> PathBuf {
 }
 
 /// What is wrong with a table, one sentence for each: a row with no fixture, a fixture that is not there, no snapshot, a fixture no row names, a snapshot
-/// no row builds. `tour.flow.txt` is not a row's snapshot (`src/sem/flow/tests.rs` writes it), nor are `locals-off.txt`, `captures-off.txt`, `modules-off.txt`, `relevance-off.txt`, `objects-off.txt` and `instances-off.txt` (`calls/keyed.rs` writes them: every entry with `LOCALS`, `CAPTURES`, `MODULES`, `RELEVANCE`, `OBJECTS`, then `INSTANCES`, off).
+/// no row builds. `tour.flow.txt` is not a row's snapshot (`src/sem/flow/tests.rs` writes it), nor are `locals-off.txt`, `captures-off.txt`, `modules-off.txt`, `relevance-off.txt`, `objects-off.txt` and `instances-off.txt` (`calls/keyed.rs` writes them: every entry with `LOCALS`, `CAPTURES`, `MODULES`, `RELEVANCE`, `OBJECTS`, then `INSTANCES`, off), nor is `files-on.txt` (the same file: step 6's entries with `FILES` on).
 fn problems(table: &str, tests: &Path) -> Vec<String> {
     let rows = rows(table);
     let mut found = Vec::new();
@@ -103,6 +103,7 @@ fn problems(table: &str, tests: &Path) -> Vec<String> {
                     && name != "relevance-off.txt"
                     && name != "objects-off.txt"
                     && name != "instances-off.txt"
+                    && name != "files-on.txt"
             })
             .collect();
         names.sort();

@@ -495,6 +495,47 @@ fn the_instances_bit_off_is_tc4() {
     );
 }
 
+/// The entries of the three rows that TC6 step 6 changed, which `Caps::FILES` is for (D93): `module-call-initializer`, `module-reads-module` and
+/// `module-import-cycle`.
+fn step_6_entries() -> Vec<(String, String, String)> {
+    let rows = [
+        "/module-call-initializer",
+        "/module-reads-module",
+        "/module-import-cycle",
+    ];
+    let found: Vec<_> = every_entry()
+        .into_iter()
+        .filter(|(fixture, ..)| rows.iter().any(|row| fixture.ends_with(row)))
+        .collect();
+    for row in rows {
+        assert!(
+            found.iter().any(|(fixture, ..)| fixture.ends_with(row)),
+            "the table has no row {row}"
+        );
+    }
+    found
+}
+
+/// With `FILES` on (TC6 step 6, off until the cache, D93): the entries of its three rows, written out whole as the bit-off files are, in
+/// `snapshots/context/files-on.txt`. Blessed on step 6 as built, before `FILES` was a bit of its own: what keeps that code alive while the bit is off.
+#[test]
+fn the_files_bit_on_is_step_6() {
+    let mut text = String::new();
+    for (fixture, file, entry) in step_6_entries() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(&fixture);
+        let sem = Sem::open(&root, Path::new(&file)).unwrap();
+        let start = sem
+            .entry(&file, &entry, 0, STYLE)
+            .unwrap_or_else(|| panic!("{fixture}: no entry `{entry}`"));
+        let (_, graph) = solve_from(&sem, start, Some(Caps::BUILT | Caps::FILES));
+        text.push_str(&format!("== {fixture} {entry}\n{graph:?}\n"));
+    }
+    analyzer_testkit::expect_file(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/context/files-on.txt"),
+        &text,
+    );
+}
+
 /// Relevance moves no edge (`07-tc3`, "Relevance"): for every entry of every row, the edges with `RELEVANCE` on and off, each as (from def, site text, call /
 /// pass / construct / external / unresolved target) without digests, are the same set, and the bit never makes more contexts. Only contexts merge.
 #[test]
@@ -533,7 +574,8 @@ fn relevance_changes_no_edge() {
 /// each, and a counter that is 0 is absent from the notes. Also: a write the table has no row for is counted once by the body that has it
 /// (`local-write-unmodelled`'s `main`), and a body whose variables did not settle within the rounds' cap is counted too (no row of the table has one). With
 /// `LOCALS` off nothing is counted at all. `value_widened_depth` (TC3 step 3) is counted where a closure nests past the depth limit: `capture-self`'s `main`
-/// only, and with `CAPTURES` off nowhere. `module_reads_module` (TC3 step 4) is 1 on `module-reads-module`'s `main`, and with `MODULES` off nowhere.
+/// only, and with `CAPTURES` off nowhere. `module_reads_module` (TC3 step 4) is 1 on `module-reads-module`'s `main` and on both entries of
+/// `module-import-cycle`, under `Caps::BUILT` too (D93); with `MODULES` off, or `FILES` on, nowhere.
 #[test]
 fn the_variable_counters_count_where_the_table_says() {
     for (fixture, file, entry) in every_entry() {
@@ -590,12 +632,10 @@ fn the_variable_counters_count_where_the_table_says() {
                 });
             assert_eq!(said(VALUE_WIDENED_DEPTH), widened_depth, "{at}");
             assert_eq!(said(VARIABLE_ADDED_TO_ENGINE), added, "{at}");
-            // TC3 step 4: `first`'s value reads `second`, a variable of another file, once, in the table of `one.ts`; with `MODULES` off nothing reads it. The
-            // layer here has `RETURNS` off (TC6 step 6 answers it through the solver), so `module-import-cycle` says it too: `x` reads `y`, `y` reads `x`
-            let reads_module = (layer.contains(Caps::MODULES)
-                && ((fixture.ends_with("/module-reads-module") && entry == "main")
-                    || fixture.ends_with("/module-import-cycle")))
-            .then_some(1);
+            let reads_module = layer
+                .contains(Caps::MODULES)
+                .then(|| read_of_another_module(&fixture, &entry))
+                .flatten();
             assert_eq!(said(MODULE_READS_MODULE), reads_module, "{at}");
             assert_eq!(
                 said(VARIABLE_ASSIGNED_MORE_THAN_ONCE),
@@ -603,7 +643,30 @@ fn the_variable_counters_count_where_the_table_says() {
                 "{at}"
             );
         }
+        // the whole layer as `Precise` runs it says it too, `FILES` being off (D93); with `FILES` on the other file is asked and nothing is counted
+        for (layer, reads_module) in [
+            (Caps::BUILT, read_of_another_module(&fixture, &entry)),
+            (Caps::BUILT | Caps::FILES, None),
+        ] {
+            let (solver, _) = solve_from(&sem, start, Some(layer));
+            let said = solver
+                .lang()
+                .notes
+                .borrow()
+                .get(MODULE_READS_MODULE)
+                .copied();
+            assert_eq!(said, reads_module, "{fixture} {entry} {layer:?}");
+        }
     }
+}
+
+/// How often `module_reads_module` is counted for an entry of the context table, in a layer that knows `MODULES` and does not ask files: in
+/// `module-reads-module`'s `main`, `first`'s value reads `second`, a variable of another file, once, in the table of `one.ts`; in `module-import-cycle`, `x`
+/// reads `y` or `y` reads `x`, whichever file the entry asks.
+fn read_of_another_module(fixture: &str, entry: &str) -> Option<u64> {
+    ((fixture.ends_with("/module-reads-module") && entry == "main")
+        || fixture.ends_with("/module-import-cycle"))
+    .then_some(1)
 }
 
 /// A target of the graph, written so that a graph's and a summary's can be compared.
@@ -679,16 +742,17 @@ fn nine_functions_make_a_wide_slot() {
 }
 
 /// A context of `graph` walked alone, by a language that remembers nothing, has exactly the edges the graph has leaving it: what the solver kept for a context
-/// is not what an earlier walk left in a cache. Run with the layer as `Precise` runs it (`Caps::BUILT`), so what the walk adds beside the engine is in the
-/// comparison too: the graph drops an edge that is there twice, a walk alone does not. `fixture` is opened on `file` and the graph is the one under `entry`.
-fn each_context_walked_alone(fixture: &str, file: &str, entry: &str) -> usize {
+/// is not what an earlier walk left in a cache. Run with `layer` (`Caps::BUILT` is the layer as `Precise` runs it), so what the walk adds beside the engine
+/// is in the comparison too: the graph drops an edge that is there twice, a walk alone does not. `fixture` is opened on `file` and the graph is the one under
+/// `entry`.
+fn each_context_walked_alone(fixture: &str, file: &str, entry: &str, layer: Caps) -> usize {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
     let sem = Sem::open(&root, Path::new(file)).unwrap();
     let start = sem
         .entry(file, entry, 0, STYLE)
         .unwrap_or_else(|| panic!("{fixture}: no entry `{entry}`"));
-    let (solver, graph) = solve_from(&sem, start, Some(Caps::BUILT));
-    // a file's own code is walked for the values of its variables (TC6 step 6) and is not a node of the graph, and nor is a function only that walk calls
+    let (solver, graph) = solve_from(&sem, start, Some(layer));
+    // with `FILES` on, a file's own code is walked for the values of its variables (TC6 step 6) and is not a node of the graph, and nor is a function only that walk calls
     // (`const handler = make()`: `make` is walked for its value, `main` never reaches it): what is left is every context the graph draws
     let walked: Vec<_> = solver
         .lang()
@@ -709,7 +773,7 @@ fn each_context_walked_alone(fixture: &str, file: &str, entry: &str) -> usize {
         in_graph.sort();
 
         // a fresh language: nothing it remembers is the solver's
-        let fresh = TypeScript::new(&sem, STYLE).with_layer(Some(Caps::BUILT));
+        let fresh = TypeScript::new(&sem, STYLE).with_layer(Some(layer));
         let data = solver.lang().keys.borrow().data(*key).clone();
         // a closure in the key is a number into the solver's table of capture lists: the fresh language starts with a copy of it
         *fresh.nested.borrow_mut() = solver.lang().nested.borrow().clone();
@@ -812,7 +876,11 @@ fn each_context_walked_alone_has_the_edges_of_the_graph() {
         .iter()
         .filter(|(f, ..)| !cycles.contains(&f.as_str()))
     {
-        contexts += each_context_walked_alone(fixture, file, entry);
+        contexts += each_context_walked_alone(fixture, file, entry, Caps::BUILT);
+    }
+    // step 6's rows with `FILES` on, off by default (D93): there a file's own code is walked for values too, which the filter of drawn contexts leaves out
+    for (fixture, file, entry) in step_6_entries() {
+        each_context_walked_alone(&fixture, &file, &entry, Caps::BUILT | Caps::FILES);
     }
     eprintln!(
         "{} entries, {contexts} contexts walked alone",
@@ -1523,8 +1591,8 @@ fn a_cycle_gives_the_same_contexts_and_edges_from_every_entry() {
     assert_eq!(edges_a, edges_b);
 }
 
-/// TC6 step 6, `module-import-cycle`: two files whose variables read each other are one group, so what a file's context gives back does not depend on which of
-/// the two was asked first (`09-return-values` §5). `callX` asks `a.ts` first and `callY` asks `b.ts` first; in the two solves the contexts of `work` and
+/// TC6 step 6 (`Caps::FILES`), `module-import-cycle`: two files whose variables read each other are one group, so what a file's context gives back does not
+/// depend on which of the two was asked first (`09-return-values` §5). `callX` asks `a.ts` first and `callY` asks `b.ts` first; in the two solves the contexts of `work` and
 /// `other` (their digests and edges) and the two files' own code (digest, sites, and the value of each of its variables) are the same.
 #[test]
 fn an_import_cycle_gives_the_same_answer_from_either_entry() {
@@ -1535,7 +1603,7 @@ fn an_import_cycle_gives_the_same_answer_from_either_entry() {
     let sem = &sem;
     let seen = |entry: &str| -> Vec<String> {
         let start = sem.entry("src/main.ts", entry, 0, STYLE).unwrap();
-        let (mut solver, graph) = solve_from(sem, start, Some(Caps::BUILT));
+        let (mut solver, graph) = solve_from(sem, start, Some(Caps::BUILT | Caps::FILES));
         let mut found = Vec::new();
         for context in &graph.contexts {
             let qname = &graph.def(&context.id.func).unwrap().qname;

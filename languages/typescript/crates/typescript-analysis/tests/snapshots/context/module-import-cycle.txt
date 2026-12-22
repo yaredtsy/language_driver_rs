@@ -7,12 +7,9 @@ callX | x | unresolved function_typed_value
 callX
   work
     x1
-  other
-    y1
 edges:
 callX | x | call work
-callX | x | call other
-other | y1 | call y1
+callX | x | unresolved function_typed_value
 work | x1 | call x1
 == callY
 -- off
@@ -21,12 +18,9 @@ edges:
 callY | y | unresolved function_typed_value
 -- on
 callY
-  work
-    x1
   other
     y1
 edges:
-callY | y | call work
 callY | y | call other
+callY | y | unresolved function_typed_value
 other | y1 | call y1
-work | x1 | call x1
